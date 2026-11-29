@@ -1494,7 +1494,7 @@ public class LibroGuardiaUI extends JFrame {
     // ============ Lista de indicativos al escribir (SOLO en banda CB) ============
     // Al teclear en CALLSIGN sale debajo una lista con los indicativos de CB que ya se conocen
     // (la lista BANDA CIUDADANA y los contactos de CB del log), para apuntar más deprisa.
-    private javax.swing.Popup popSugCB;
+    private JWindow popSugCB;
     private JList<String[]> listaSugCB;
     /** Verdadero mientras el ratón está encima de la lista de sugerencias: así no se cierra antes de poder pinchar. */
     private boolean ratonEnSugCB;
@@ -1507,7 +1507,7 @@ public class LibroGuardiaUI extends JFrame {
     boolean sugerenciasCBVisibles() { return popSugCB != null; }
 
     void cerrarSugerenciasCB() {
-        if (popSugCB != null) { popSugCB.hide(); popSugCB = null; }
+        if (popSugCB != null) { popSugCB.setVisible(false); popSugCB.dispose(); popSugCB = null; }
     }
 
     /** Mueve la selección de la lista (+1 abajo, -1 arriba). */
@@ -1652,10 +1652,18 @@ public class LibroGuardiaUI extends JFrame {
         int ancho = Math.max(260, Math.min(430, listaSugCB.getPreferredSize().width + 24));
         sp.setPreferredSize(new Dimension(ancho, Math.min(l.size(), MAX_SUG_CB) * 24 + 6));
         try {
+            // Una ventanita propia encima del campo. Se hace así, y no con los popups de Swing, porque esos
+            // se colocaban por detrás de la ventana principal: la lista se veía, pero el clic iba al campo de texto.
             Point p = txtIndicativo.getLocationOnScreen();
-            popSugCB = javax.swing.PopupFactory.getSharedInstance()
-                    .getPopup(txtIndicativo, sp, p.x, p.y + txtIndicativo.getHeight());
-            popSugCB.show();
+            Dimension tam = sp.getPreferredSize();
+            popSugCB = new JWindow(SwingUtilities.getWindowAncestor(txtIndicativo));
+            popSugCB.setFocusableWindowState(false);   // el teclado se queda en el campo del indicativo
+            popSugCB.setAutoRequestFocus(false);
+            popSugCB.getContentPane().setLayout(new BorderLayout());
+            popSugCB.getContentPane().add(sp, BorderLayout.CENTER);
+            popSugCB.setSize(tam);
+            popSugCB.setLocation(p.x, p.y + txtIndicativo.getHeight());
+            popSugCB.setVisible(true);
         } catch (IllegalComponentStateException fueraDePantalla) {
             popSugCB = null;
         }
@@ -2693,7 +2701,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.54";
+    static final String VERSION_APP = "1.55";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
