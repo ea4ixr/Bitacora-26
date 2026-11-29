@@ -163,8 +163,30 @@ class CuentaBitacora {
             HttpResponse<String> r = httpCuentas.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             return new String[]{String.valueOf(r.statusCode()), r.body()};
         } catch (Exception e) {
-            return new String[]{"0", "{\"error\":\"No hay conexión con bitacora26.es\"}"};
+            return new String[]{"0", "{\"error\":\"" + motivoSinConexion(e).replace("\"", "'") + "\"}"};
         }
+    }
+
+    /** Explica en cristiano por qué no se ha podido hablar con el servidor, en vez de decir siempre lo mismo. */
+    private static String motivoSinConexion(Throwable e) {
+        String base = "No hay conexión con bitacora26.es";
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            String n = t.getClass().getSimpleName(), m = t.getMessage() == null ? "" : t.getMessage();
+            if (t instanceof java.net.UnknownHostException)
+                return base + ": este ordenador no encuentra la dirección. Mira si tienes internet.";
+            if (t instanceof java.net.http.HttpTimeoutException || n.contains("Timeout"))
+                return base + ": el servidor ha tardado demasiado en contestar. Vuelve a intentarlo en un minuto.";
+            if (t instanceof java.net.ConnectException)
+                return base + ": no se ha podido conectar. Puede ser tu red (un cortafuegos o el wifi del móvil).";
+            if (n.contains("CertPath") || n.contains("Validator") || m.contains("certificate") || m.contains("PKIX"))
+                return base + ": falla la comprobación de seguridad. Suele ser la FECHA Y LA HORA del ordenador mal puestas, o un antivirus que se mete por medio.";
+            if (t instanceof javax.net.ssl.SSLException)
+                return base + ": la conexión segura ha fallado. Suele ser un antivirus que revisa las conexiones.";
+            if (t instanceof java.io.IOException && m.contains("GOAWAY"))
+                return base + ": el servidor ha cortado la conexión. Vuelve a intentarlo.";
+        }
+        String m = e.getMessage();
+        return base + (m == null || m.isBlank() ? "." : ": " + m);
     }
 
     private String miPubCuentas() throws Exception {

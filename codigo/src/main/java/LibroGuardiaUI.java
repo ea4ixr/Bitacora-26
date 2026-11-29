@@ -1451,6 +1451,152 @@ public class LibroGuardiaUI extends JFrame {
         }
     }
 
+    // ============ Lista de indicativos al escribir (SOLO en banda CB) ============
+    // Al teclear en CALLSIGN sale debajo una lista con los indicativos de CB que ya se conocen
+    // (la lista BANDA CIUDADANA y los contactos de CB del log), para apuntar más deprisa.
+    private javax.swing.Popup popSugCB;
+    private JList<String[]> listaSugCB;
+    private DefaultListModel<String[]> modeloSugCB;
+    private javax.swing.Timer tempSugCB;
+    private static final int MAX_SUG_CB = 8;
+
+    boolean sugerenciasCBVisibles() { return popSugCB != null; }
+
+    void cerrarSugerenciasCB() {
+        if (popSugCB != null) { popSugCB.hide(); popSugCB = null; }
+    }
+
+    /** Mueve la selección de la lista (+1 abajo, -1 arriba). */
+    private void moverSugerenciaCB(int paso) {
+        if (popSugCB == null || listaSugCB == null || modeloSugCB.isEmpty()) return;
+        int i = listaSugCB.getSelectedIndex() + paso;
+        if (i < 0) i = modeloSugCB.size() - 1;
+        if (i >= modeloSugCB.size()) i = 0;
+        listaSugCB.setSelectedIndex(i);
+        listaSugCB.ensureIndexIsVisible(i);
+    }
+
+    /** Pone en el contacto el indicativo elegido de la lista. */
+    void ponerSugerenciaCB() {
+        if (popSugCB == null || listaSugCB == null) return;
+        String[] e = listaSugCB.getSelectedValue();
+        cerrarSugerenciasCB();
+        if (e == null) return;
+        txtIndicativo.setText(e[0]);
+        txtIndicativo.setCaretPosition(e[0].length());
+        buscarDatosIndicativo(e[0]);
+    }
+
+    /** Busca en la base los indicativos de CB que empiezan por lo escrito. Se llama fuera del hilo de las ventanas. */
+    private java.util.List<String[]> buscarIndicativosCB(String pref) {
+        java.util.List<String[]> r = new ArrayList<>();
+        java.util.Set<String> vistos = new java.util.HashSet<>();
+        String like = pref.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+        try (Connection conn = DatabaseManager.conectar()) {
+            // Primero la lista BANDA CIUDADANA, que es la que se corrige a mano
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT indicativo, COALESCE(nombre,''), COALESCE(qth,'') FROM cb_directorio "
+                            + "WHERE eliminado = 0 AND indicativo LIKE ? ESCAPE '!' "
+                            + "ORDER BY LENGTH(indicativo), indicativo LIMIT ?")) {
+                ps.setString(1, like);
+                ps.setInt(2, MAX_SUG_CB);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) { r.add(new String[]{rs.getString(1), rs.getString(2), rs.getString(3)}); vistos.add(rs.getString(1)); }
+                }
+            }
+            // Y después los contactos de CB del log que no estén ya en la lista
+            if (r.size() < MAX_SUG_CB) {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT UPPER(TRIM(indicativo)) i, COALESCE(nombre,''), COALESCE(qth,'') FROM qsos "
+                                + "WHERE UPPER(banda) = 'CB' AND UPPER(TRIM(indicativo)) LIKE ? ESCAPE '!' "
+                                + "GROUP BY i ORDER BY MAX(id) DESC LIMIT ?")) {
+                    ps.setString(1, like);
+                    ps.setInt(2, MAX_SUG_CB * 2);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next() && r.size() < MAX_SUG_CB) {
+                            String ind = rs.getString(1);
+                            if (ind != null && !ind.isEmpty() && vistos.add(ind)) r.add(new String[]{ind, rs.getString(2), rs.getString(3)});
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            System.err.println("No se pudieron buscar indicativos de CB: " + e.getMessage());
+        }
+        return r;
+    }
+
+    /** Pide las sugerencias (en otro hilo) y, si siguen valiendo, las enseña debajo del indicativo. */
+    private void pedirSugerenciasCB(String pref) {
+        if (tempSugCB != null && tempSugCB.isRunning()) tempSugCB.stop();
+        if (!cat.esBandaCB() || pref.length() < 2) { cerrarSugerenciasCB(); return; }
+        tempSugCB = new javax.swing.Timer(120, ev -> {
+            Thread t = new Thread(() -> {
+                java.util.List<String[]> l = buscarIndicativosCB(pref);
+                SwingUtilities.invokeLater(() -> {
+                    if (txtIndicativo == null || !pref.equals(txtIndicativo.getText().trim())) return;   // ya ha seguido escribiendo
+                    if (!cat.esBandaCB()) { cerrarSugerenciasCB(); return; }
+                    mostrarSugerenciasCB(l);
+                });
+            }, "SugerenciasCB");
+            t.setDaemon(true);
+            t.start();
+        });
+        tempSugCB.setRepeats(false);
+        tempSugCB.start();
+    }
+
+    private void mostrarSugerenciasCB(java.util.List<String[]> l) {
+        cerrarSugerenciasCB();
+        if (l.isEmpty() || txtIndicativo == null || !txtIndicativo.isShowing()) return;
+        if (modeloSugCB == null) {
+            modeloSugCB = new DefaultListModel<>();
+            listaSugCB = new JList<>(modeloSugCB);
+            listaSugCB.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+            listaSugCB.setBackground(TEMA_CAMPO);
+            listaSugCB.setFocusable(false);   // el teclado se queda en el campo del indicativo
+            listaSugCB.setCellRenderer((lista, v, i, sel, foco) -> {
+                JPanel fila = new JPanel(new BorderLayout(8, 0));
+                fila.setBorder(BorderFactory.createEmptyBorder(3, 8, 3, 8));
+                fila.setBackground(sel ? TEMA_FONDO_2 : TEMA_CAMPO);
+                JLabel ind = new JLabel(v[0]);
+                ind.setFont(new Font("Arial", Font.BOLD, 13));
+                ind.setForeground(TEMA_AMBAR);
+                String resto = (v[1] == null ? "" : v[1]) + (v[2] == null || v[2].isEmpty() ? "" : " · " + v[2]);
+                JLabel dat = new JLabel(resto.trim());
+                dat.setFont(new Font("Arial", Font.PLAIN, 12));
+                dat.setForeground(TEMA_TEXTO);
+                fila.add(ind, BorderLayout.WEST);
+                fila.add(dat, BorderLayout.CENTER);
+                return fila;
+            });
+            listaSugCB.addMouseListener(new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) {
+                    int i = listaSugCB.locationToIndex(e.getPoint());
+                    if (i >= 0) { listaSugCB.setSelectedIndex(i); ponerSugerenciaCB(); }
+                }
+            });
+        }
+        modeloSugCB.clear();
+        for (String[] e : l) modeloSugCB.addElement(e);
+        listaSugCB.setSelectedIndex(0);
+        listaSugCB.setVisibleRowCount(Math.min(l.size(), MAX_SUG_CB));
+        JScrollPane sp = new JScrollPane(listaSugCB,
+                ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        sp.setBorder(BorderFactory.createLineBorder(TEMA_AMBAR));
+        sp.getViewport().setBackground(TEMA_CAMPO);
+        int ancho = Math.max(260, Math.min(430, listaSugCB.getPreferredSize().width + 24));
+        sp.setPreferredSize(new Dimension(ancho, Math.min(l.size(), MAX_SUG_CB) * 24 + 6));
+        try {
+            Point p = txtIndicativo.getLocationOnScreen();
+            popSugCB = javax.swing.PopupFactory.getSharedInstance()
+                    .getPopup(txtIndicativo, sp, p.x, p.y + txtIndicativo.getHeight());
+            popSugCB.show();
+        } catch (IllegalComponentStateException fueraDePantalla) {
+            popSugCB = null;
+        }
+    }
+
     /** Ventana con el mapa (calles y ciudades de OpenStreetMap) y la cuadrícula de locators. Devuelve el Grid elegido o null. */
     String elegirGridEnMapa(Component padre, String gridActual, String qth) {
         Window ventana = SwingUtilities.getWindowAncestor(padre);
@@ -2483,7 +2629,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.49";
+    static final String VERSION_APP = "1.50";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -8690,6 +8836,7 @@ public class LibroGuardiaUI extends JFrame {
                     timerDebounce[0].stop();
                 }
 
+                pedirSugerenciasCB(call);
                 if (call.length() < 3) {
                     txtNombre.setText("");
                     txtQth.setText("");
@@ -8707,6 +8854,7 @@ public class LibroGuardiaUI extends JFrame {
         txtIndicativo.addFocusListener(new FocusAdapter() {
             @Override
             public void focusLost(FocusEvent e) {
+                cerrarSugerenciasCB();
                 String call = txtIndicativo.getText().trim();
                 if (call.length() >= 3) {
                     if (timerDebounce[0] != null && timerDebounce[0].isRunning()) {
@@ -8759,16 +8907,29 @@ public class LibroGuardiaUI extends JFrame {
                     txtFreqTx.setText(formatearHzDesdeMHz(info.freq));
                     txtFreqRx.setText(formatearHzDesdeMHz(info.freq));
                 }
+                // En banda ciudadana se usa el indicativo de CB y en las demás el de HF, sin tener que cambiarlo a mano
+                radioclub.ajustarIndicativoALaBanda();
                 if ("CB".equalsIgnoreCase(bandaSeleccionada) && txtIndicativo != null
                         && !txtIndicativo.getText().trim().isEmpty()) {
                     buscarDatosIndicativo(txtIndicativo.getText().trim());
                 }
+                cerrarSugerenciasCB();
             }
         });
 
         KeyAdapter enterListener = new KeyAdapter() {
             @Override
             public void keyPressed(KeyEvent e) {
+                // Con la lista de indicativos abierta, las flechas, Intro y Esc son para la lista
+                if (e.getSource() == txtIndicativo && sugerenciasCBVisibles()) {
+                    switch (e.getKeyCode()) {
+                        case KeyEvent.VK_DOWN -> { moverSugerenciaCB(1); e.consume(); return; }
+                        case KeyEvent.VK_UP -> { moverSugerenciaCB(-1); e.consume(); return; }
+                        case KeyEvent.VK_ESCAPE -> { cerrarSugerenciasCB(); e.consume(); return; }
+                        case KeyEvent.VK_ENTER -> { ponerSugerenciaCB(); e.consume(); return; }
+                        default -> { }
+                    }
+                }
                 if (e.getKeyCode() == KeyEvent.VK_ENTER) {
                     guardarQSO();
                 }

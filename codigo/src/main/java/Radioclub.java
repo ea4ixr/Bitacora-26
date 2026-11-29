@@ -78,6 +78,12 @@ class Radioclub {
     private static final String[] CLAVES_RC_SYNC = {"RADIOCLUB_NOMBRE", "RADIOCLUB_IND_CB", "RADIOCLUB_IND_HF", "RADIOCLUB_IND_ESP", "RADIOCLUB_QTH", "RADIOCLUB_GRID", "RADIOCLUB_WEB", "RC_DIP_FTP", "RC_DIP_DRIVE", "RC_DRIVE_RAIZ"};
     JLabel lblSync;
     private volatile String ultimoProblemaSync;
+    // Avisos del FTP: un fallo suelto (la red del móvil, un corte) no debe pintar la barra de rojo.
+    // Solo se avisa a partir del tercero seguido, y se dice a qué hora fue la última sincronización buena.
+    private boolean avisoCuentaPulsable;
+    private volatile int fallosSeguidosFtp;
+    private volatile String horaUltimaSyncBuena = "";
+    private static final int FALLOS_ANTES_DE_AVISAR = 3;
     private volatile boolean socioNuevoPorSync;
     private java.security.KeyPair llaveDisp;
     private final java.util.concurrent.atomic.AtomicBoolean syncEnCola = new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -113,7 +119,18 @@ class Radioclub {
             lblSync.setText(texto == null ? " " : texto);
             pintarCuentaAtras();
             lblSync.setForeground(color == null ? app.TEMA_TEXTO : color);
-            lblSync.setToolTipText(texto != null && texto.contains("rechazados") ? textoRechazos() : null);
+            boolean cuenta = texto != null && texto.contains("pulsa aquí");
+            lblSync.setCursor(Cursor.getPredefinedCursor(cuenta ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
+            lblSync.setToolTipText(texto != null && texto.contains("rechazados") ? textoRechazos()
+                    : cuenta ? "Pulsa para crear tu cuenta de Bitácora 26 o entrar con la que ya tengas" : null);
+            if (!avisoCuentaPulsable) {
+                avisoCuentaPulsable = true;
+                lblSync.addMouseListener(new java.awt.event.MouseAdapter() {
+                    @Override public void mouseClicked(java.awt.event.MouseEvent e) {
+                        if (lblSync.getText() != null && lblSync.getText().contains("pulsa aquí")) app.cuentaB26.avisarSincronizarSinCuenta();
+                    }
+                });
+            }
         });
     }
 
@@ -513,7 +530,8 @@ class Radioclub {
         proximaSyncMs = System.currentTimeMillis() + 120_000;   // la cuenta atrás vuelve a empezar
         if (!syncActivo()) return;
         if (!app.cuentaB26.sincronizarPermitido()) {
-            actualizarEstadoSync("Radioclub: parado. Hace falta una cuenta de Bitácora 26 (gratuita)", new Color(255, 110, 90));
+            actualizarEstadoSync("Radioclub: parado. Hace falta una cuenta de Bitácora 26 (gratuita) · pulsa aquí para crearla",
+                    new Color(255, 110, 90));
             return;
         }
         // Actualización obligatoria: con una versión más antigua que la mínima no se sincroniza con el radioclub
@@ -530,7 +548,16 @@ class Radioclub {
             sincronizarRadioclubEnCarpeta();
             if (syncTerminoBien) llevarAlFtp(ftp);
         } catch (Exception ex) {
-            actualizarEstadoSync("Radioclub (FTP): " + (ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage()), new Color(255, 110, 90));
+            fallosSeguidosFtp++;
+            String motivo = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+            if (fallosSeguidosFtp < FALLOS_ANTES_DE_AVISAR) {
+                // Puede ser un corte de un momento: se vuelve a intentar en dos minutos y no se asusta a nadie
+                System.out.println("[Radioclub FTP] intento fallido " + fallosSeguidosFtp + ": " + motivo);
+                return;
+            }
+            actualizarEstadoSync("Radioclub (FTP): sin conexión desde hace un rato ("
+                    + motivo + ")" + (horaUltimaSyncBuena.isEmpty() ? "" : " · última sincronización correcta a las " + horaUltimaSyncBuena),
+                    new Color(255, 110, 90));
         }
     }
 
@@ -831,11 +858,18 @@ class Radioclub {
         }
         String hora = new java.text.SimpleDateFormat("HH:mm").format(new java.util.Date());
         syncTerminoBien = true;
+        fallosSeguidosFtp = 0;          // ha ido bien: el aviso rojo desaparece solo
+        horaUltimaSyncBuena = hora;
+        // Si todavía no tiene cuenta, se le recuerda con tiempo en vez de pararse de golpe un día
+        int diasCuenta = app.cuentaB26.hayCuenta() ? -1 : app.cuentaB26.diasSinCuentaRestantes();
         String txt = "Radioclub: sincronizado " + hora
                 + (recibidos > 0 ? " · recibidos " + recibidos : "") + (enviados > 0 ? " · enviados " + enviados : "")
                 + (pendientes > 0 ? " · " + pendientes + " pendientes" : "") + (rechazados > 0 ? " · " + rechazados + " rechazados" : "")
-                + (deshechos > 0 ? " · " + deshechos + " cambios sin permiso deshechos" : "");
-        actualizarEstadoSync(txt, rechazados > 0 ? new Color(255, 110, 90) : pendientes > 0 ? app.TEMA_AMBAR : app.cat.VERDE_ENCENDIDO);
+                + (deshechos > 0 ? " · " + deshechos + " cambios sin permiso deshechos" : "")
+                + (diasCuenta > 0 ? " · te quedan " + diasCuenta + (diasCuenta == 1 ? " día" : " días")
+                   + " para crear tu cuenta (gratuita) · pulsa aquí" : "");
+        actualizarEstadoSync(txt, rechazados > 0 ? new Color(255, 110, 90)
+                : (pendientes > 0 || diasCuenta > 0) ? app.TEMA_AMBAR : app.cat.VERDE_ENCENDIDO);
         if (hayCambiosRecibidos) SwingUtilities.invokeLater(this::refrescarTrasSincronizar);
         SwingUtilities.invokeLater(this::ofrecerActivarCargo);
         subirClaveRCALaCuenta();   // la cuenta lleva el radioclub (para los demás ordenadores de la persona)
@@ -1450,8 +1484,40 @@ class Radioclub {
     /** Cuánto lleva la sincronización que está en marcha (0 a 100), para la ventana del arranque. */
     volatile int progresoSync = 0;
 
+    /**
+     * Una sola vez: mete en la lista BANDA CIUDADANA los indicativos CB de los socios y de los operadores
+     * que ya estaban guardados. Antes solo entraban al crearlos, así que los de siempre se habían quedado fuera.
+     */
+    private void completarListaCBUnaVez() {
+        if (!LibroGuardiaUI.ConfigApp.get("CB_DIRECTORIO_COMPLETADO", "").isEmpty()) return;
+        int puestos = 0;
+        try {
+            for (String id : app.obtenerListaOperadores()) {
+                String[] d = app.leerDatosOperador(id);
+                if (d != null && d.length >= 4 && !d[1].isBlank()) { app.anadirOperadorCBAlDirectorio(d); puestos++; }
+            }
+            try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar();
+                 Statement st = conn.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT ind_hf, ind_cb, nombre, qth FROM socios WHERE ind_cb IS NOT NULL AND TRIM(ind_cb) <> ''")) {
+                while (rs.next()) {
+                    app.anadirOperadorCBAlDirectorio(new String[]{
+                            rs.getString(1) == null ? "" : rs.getString(1), rs.getString(2),
+                            rs.getString(3) == null ? "" : rs.getString(3), rs.getString(4) == null ? "" : rs.getString(4)});
+                    puestos++;
+                }
+            } catch (Exception sinSocios) {
+                // en un ordenador sin radioclub no hay tabla de socios: no pasa nada
+            }
+            LibroGuardiaUI.ConfigApp.put("CB_DIRECTORIO_COMPLETADO", "1");
+            if (puestos > 0) System.out.println("[BANDA CIUDADANA] indicativos repasados: " + puestos);
+        } catch (Exception e) {
+            System.err.println("No se pudo completar la lista BANDA CIUDADANA: " + e.getMessage());
+        }
+    }
+
     /** Al arrancar: primero el radioclub y luego mis ordenadores (una detrás de otra), con una ventanita y una barra ámbar. */
     void sincronizarAlArrancar() {
+        completarListaCBUnaVez();
         arrancarSyncPeriodica();
         boolean rc = syncActivo(), op = syncOpActivo();
         if (!rc && !op) return;
@@ -3669,6 +3735,19 @@ class Radioclub {
         String cuenta = app.cuentaB26.cuentaB26DeOperador(id);
         if (cuenta.isEmpty()) {
             boolean hayRc = radioclubConfigurado() || !LibroGuardiaUI.ConfigApp.get("RADIOCLUB_NOMBRE", "").trim().isEmpty();
+            // Si el operador ES el propio radioclub, no tiene sentido decirle que le pida la contraseña al radioclub
+            if (esIndicativoDelRadioclub(id)) {
+                JOptionPane.showMessageDialog(padre,
+                        "El indicativo " + id + " es el del propio radioclub, y no tiene cuenta Bitácora 26,\n"
+                      + "así que no hay ningún correo al que mandar un código.\n\n"
+                      + "Puedes hacer esto:\n"
+                      + "  • Si eres superadministrador, entra con tu indicativo de operador y cambia ahí la contraseña\n"
+                      + "    del radioclub: Mi Estación → Radioclub → Datos del radioclub.\n"
+                      + "  • O crea una cuenta Bitácora 26 para el radioclub (Mi Estación → Operador), y la próxima vez\n"
+                      + "    se podrá recuperar con el correo.",
+                        "He olvidado mi contraseña", JOptionPane.INFORMATION_MESSAGE);
+                return false;
+            }
             JOptionPane.showMessageDialog(padre, hayRc
                     ? "El operador " + id + " no tiene cuenta Bitácora 26, así que no se le puede mandar un código al correo.\n\n"
                       + "Pide a " + nombreRadioclub() + " (o a un superadministrador) una contraseña temporal:\n"
@@ -3750,8 +3829,10 @@ class Radioclub {
             String k = "OPERADOR_FICHA_" + id + "_";
             LibroGuardiaUI.ConfigApp.put(k + "HF", d[0]); LibroGuardiaUI.ConfigApp.put(k + "CB", d[1]); LibroGuardiaUI.ConfigApp.put(k + "NOMBRE", d[2]);
             LibroGuardiaUI.ConfigApp.put(k + "QTH", d[3]); LibroGuardiaUI.ConfigApp.put(k + "GRID", d[4]);
-            app.anadirOperadorCBAlDirectorio(d);
         }
+        // El indicativo CB del socio va SIEMPRE a la lista BANDA CIUDADANA, no solo la primera vez
+        // (antes, si el operador ya estaba, su CB nunca llegaba a la lista)
+        app.anadirOperadorCBAlDirectorio(d);
         LibroGuardiaUI.ConfigApp.put("OPERADOR_FICHA_" + id + "_SOCIO", "1");
         try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM socios WHERE (? <> '' AND UPPER(ind_hf) = ?) OR (? <> '' AND UPPER(ind_cb) = ?)")) {
             ps.setString(1, d[0]); ps.setString(2, d[0]); ps.setString(3, d[1]); ps.setString(4, d[1]);
@@ -4461,6 +4542,28 @@ class Radioclub {
         }
     }
 
+    /**
+     * Pone solo el indicativo que toca a la banda: en banda ciudadana el de CB, y en las demás el de HF.
+     * Si el que está puesto ya vale para esa banda (por ejemplo el ESPECIAL en HF), no se toca.
+     */
+    void ajustarIndicativoALaBanda() {
+        if (!app.modoRadioclub || app.cbIndicativoRC == null || app.cbIndicativoRC.getItemCount() == 0) return;
+        boolean cb = app.cat != null && app.cat.esBandaCB();
+        Object sel = app.cbIndicativoRC.getSelectedItem();
+        String actual = sel == null ? "" : sel.toString();
+        if (cb ? actual.startsWith("CB:") : !actual.startsWith("CB:")) return;   // el que hay ya vale
+        String[] quiero = cb ? new String[]{"CB:"} : new String[]{"HF:", "ESPECIAL:"};
+        for (String pre : quiero) {
+            for (int i = 0; i < app.cbIndicativoRC.getItemCount(); i++) {
+                if (app.cbIndicativoRC.getItemAt(i).startsWith(pre)) {
+                    app.cbIndicativoRC.setSelectedIndex(i);
+                    return;
+                }
+            }
+        }
+        // Si el radioclub no tiene indicativo para esa banda, se queda el que estaba
+    }
+
     /** Muestra u oculta los controles del modo radioclub según el estado actual. */
     void actualizarControlesRadioclub() {
         if (app.chkModoRadioclub == null) return;
@@ -4527,13 +4630,15 @@ class Radioclub {
         boolean vistaRC = esVistaRadioclubSeleccionada();
         boolean actRC = esActividadDelRadioclub(num);
         app.modoRadioclub = radioclubConfigurado() && (vistaRC || actRC);
-        String buscado = actRC ? indicativoRcDeActividad(num) : "";
-        if (buscado.isEmpty()) buscado = LibroGuardiaUI.ConfigApp.get("RADIOCLUB_IND_ELEGIDO", "");
+        String deLaActividad = actRC ? indicativoRcDeActividad(num) : "";
+        String buscado = deLaActividad.isEmpty() ? LibroGuardiaUI.ConfigApp.get("RADIOCLUB_IND_ELEGIDO", "") : deLaActividad;
         recargarDesplegableIndicativoRC();
         for (int i = 0; i < app.cbIndicativoRC.getItemCount(); i++) {
             String it = app.cbIndicativoRC.getItemAt(i);
             if (it.equals(buscado) || it.startsWith(buscado + ":")) { app.cbIndicativoRC.setSelectedIndex(i); break; }
         }
+        // Si la actividad no dice con qué indicativo se hace, lo pone la banda (CB o HF)
+        if (deLaActividad.isEmpty()) ajustarIndicativoALaBanda();
         actualizarControlesRadioclub();
     }
 
