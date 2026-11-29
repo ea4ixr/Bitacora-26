@@ -143,6 +143,45 @@ public class LibroGuardiaUI extends JFrame {
     static String operadorActual = ConfigApp.get("OPERADOR_ACTUAL", "");
 
     public static final String NOMBRE_APP = "Libro de Guardia";   // nombre de la carpeta de datos: NO cambiar (ahí está la BD)
+
+    /**
+     * Vigilante de cuelgues: comprueba cada segundo que la ventana responde. Si deja de responder
+     * durante 10 segundos, escribe en Documentos\Libro de Guardia\congelado.txt lo que está haciendo
+     * cada hilo en ese momento. Solo mira; no cambia nada del programa.
+     */
+    static void arrancarVigilanteDeCuelgues() {
+        Thread v = new Thread(() -> {
+            final java.util.concurrent.atomic.AtomicLong respondio = new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
+            boolean yaAvisado = false;
+            while (true) {
+                try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+                SwingUtilities.invokeLater(() -> respondio.set(System.currentTimeMillis()));
+                long parado = System.currentTimeMillis() - respondio.get();
+                if (parado < 10_000) { yaAvisado = false; continue; }
+                if (yaAvisado) continue;
+                yaAvisado = true;
+                try {
+                    File dir = new File(System.getProperty("user.home"), "Documents" + File.separator + NOMBRE_APP);
+                    dir.mkdirs();
+                    StringBuilder b = new StringBuilder();
+                    b.append("=== La ventana lleva ").append(parado / 1000).append(" segundos sin responder · ")
+                     .append(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new java.util.Date()))
+                     .append(" · version ").append(VERSION_APP).append(" ===\n\n");
+                    for (Map.Entry<Thread, StackTraceElement[]> e : Thread.getAllStackTraces().entrySet()) {
+                        Thread t = e.getKey();
+                        b.append("--- ").append(t.getName()).append("  [").append(t.getState()).append("]\n");
+                        for (StackTraceElement l : e.getValue()) b.append("    ").append(l).append('\n');
+                        b.append('\n');
+                    }
+                    java.nio.file.Files.writeString(new File(dir, "congelado.txt").toPath(), b.toString(), StandardCharsets.UTF_8);
+                    System.out.println("[Vigilante] La ventana no responde: escrito congelado.txt");
+                } catch (Exception ignored) { }
+            }
+        }, "VigilanteCuelgues");
+        v.setDaemon(true);
+        v.setPriority(Thread.MIN_PRIORITY + 1);
+        v.start();
+    }
     public static final String NOMBRE_VISIBLE = "Bitácora 26";   // nombre que se ve en la aplicación
     public static final String NOMBRE_FICHERO_BD = "libro_guardia.db";
 
@@ -1172,6 +1211,7 @@ public class LibroGuardiaUI extends JFrame {
         // Compartir con el radioclub: al arrancar y al cerrar (y cuando se quiera, con el botón "Sincronizar" del LOG Radioclub)
         // Mis ordenadores: al arrancar (y al cerrar, o con el botón "Sincronizar" del LOG Principal)
         // Al arrancar se hacen una detrás de otra (radioclub y luego mis ordenadores), con una ventanita de progreso
+        arrancarVigilanteDeCuelgues();   // si la ventana se queda pillada, deja escrito en qué se ha quedado
         javax.swing.Timer primeraSync = new javax.swing.Timer(5000, e -> radioclub.sincronizarAlArrancar());
         primeraSync.setRepeats(false);
         primeraSync.start();
@@ -2629,7 +2669,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.50";
+    static final String VERSION_APP = "1.51";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
