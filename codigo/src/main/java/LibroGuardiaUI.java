@@ -1479,9 +1479,7 @@ public class LibroGuardiaUI extends JFrame {
         try (Connection conn = DatabaseManager.conectar();
              PreparedStatement ps = conn.prepareStatement(
                      "INSERT INTO cb_directorio (indicativo, nombre, qth, eliminado, corte) VALUES (?, ?, ?, 0, 0) "
-                             + "ON CONFLICT(indicativo) DO UPDATE SET "
-                             + "nombre = CASE WHEN excluded.nombre <> '' THEN excluded.nombre ELSE nombre END, "
-                             + "qth = CASE WHEN excluded.qth <> '' THEN excluded.qth ELSE qth END, eliminado = 0")) {
+                             + "ON CONFLICT(indicativo, nombre, qth) DO UPDATE SET eliminado = 0")) {
             ps.setString(1, cb);
             ps.setString(2, nombre);
             ps.setString(3, qth);
@@ -2701,7 +2699,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.59";
+    static final String VERSION_APP = "1.60";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -5504,14 +5502,13 @@ public class LibroGuardiaUI extends JFrame {
         final boolean esCB = "CB".equalsIgnoreCase(String.valueOf(cbBanda.getSelectedItem()));
         // En CB el mismo indicativo puede ser de varias personas (distinto QRA o QTH): se juntan la lista de
         // Banda Ciudadana y los contactos guardados, y si hay más de uno se elige en el desplegable
-        final String[] datosCB = esCB ? buscarEnDirectorioCB(call) : null;
+        final List<String[]> datosCB = esCB ? buscarEnDirectorioCB(call) : new ArrayList<>();
 
-        // En banda ciudadana manda la lista BANDA CIUDADANA: si el indicativo está ahí, se usa ese y ya está.
-        // (Antes se juntaba con los contactos antiguos del log y salían varias formas de escribir lo mismo.)
-        if (esCB && datosCB != null) {
-            List<String[]> soloCB = new ArrayList<>();
-            soloCB.add(new String[]{datosCB[0], datosCB[1], ""});
-            buscarDatosIndicativoConCoincidencias(call, true, soloCB);
+        // En banda ciudadana manda la lista BANDA CIUDADANA: si el indicativo está ahí, se usa lo que diga
+        // y no se mezcla con los contactos antiguos del log. Si hay varias personas con ese indicativo,
+        // se eligen en el desplegable Nombre.
+        if (esCB && !datosCB.isEmpty()) {
+            buscarDatosIndicativoConCoincidencias(call, true, new ArrayList<>(datosCB));
             return;
         }
 
@@ -5550,12 +5547,12 @@ public class LibroGuardiaUI extends JFrame {
             }
         } catch (Exception ignored) {
         }
-        if (datosCB != null) {
+        for (String[] d : datosCB) {
             boolean yaEsta = false;
             for (String[] ex : coincidencias) {
-                if (igualParaLaLista(ex[0], datosCB[0]) && igualParaLaLista(ex[1], datosCB[1])) { yaEsta = true; break; }
+                if (igualParaLaLista(ex[0], d[0]) && igualParaLaLista(ex[1], d[1])) { yaEsta = true; break; }
             }
-            if (!yaEsta) coincidencias.add(0, new String[]{datosCB[0], datosCB[1], ""});
+            if (!yaEsta) coincidencias.add(0, new String[]{d[0], d[1], ""});
         }
 
         if (coincidencias.isEmpty()) {
@@ -5641,22 +5638,27 @@ public class LibroGuardiaUI extends JFrame {
         }
     }
 
-    /** Nombre y QTH de un indicativo en la lista de Banda Ciudadana, o null si no está o no tiene datos. */
-    private String[] buscarEnDirectorioCB(String call) {
-        String sql = "SELECT nombre, qth FROM cb_directorio WHERE indicativo = ? AND eliminado = 0";
+    /**
+     * Las personas que hay en la lista de Banda Ciudadana con ese indicativo. En CB el mismo indicativo
+     * lo pueden usar varias, así que puede devolver más de una. Lista vacía si no está.
+     */
+    private List<String[]> buscarEnDirectorioCB(String call) {
+        List<String[]> r = new ArrayList<>();
+        String sql = "SELECT COALESCE(nombre,''), COALESCE(qth,'') FROM cb_directorio "
+                + "WHERE indicativo = ? AND eliminado = 0 ORDER BY nombre, qth";
         try (Connection conn = DatabaseManager.conectar();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, call);
             try (ResultSet rs = ps.executeQuery()) {
-                if (rs.next()) {
+                while (rs.next()) {
                     String nombre = txtCB(rs.getString(1));
                     String qth = txtCB(rs.getString(2));
-                    if (!nombre.isEmpty() || !qth.isEmpty()) return new String[]{nombre, qth};
+                    if (!nombre.isEmpty() || !qth.isEmpty()) r.add(new String[]{nombre, qth, ""});
                 }
             }
         } catch (Exception ignored) {
         }
-        return null;
+        return r;
     }
 
     /** Mantiene al día la lista de Banda Ciudadana con los contactos CB guardados (sin mostrar errores). */
@@ -5998,10 +6000,15 @@ public class LibroGuardiaUI extends JFrame {
         List<String[]> opciones = new ArrayList<>();
         boolean dirCB = false;   // ¿el primero de "opciones" viene de la lista BANDA CIUDADANA?
         if (esCB) {
-            try (PreparedStatement ps = conn.prepareStatement("SELECT COALESCE(nombre,''), COALESCE(qth,'') FROM cb_directorio WHERE indicativo = ? AND eliminado = 0")) {
+            try (PreparedStatement ps = conn.prepareStatement("SELECT COALESCE(nombre,''), COALESCE(qth,'') FROM cb_directorio "
+                    + "WHERE indicativo = ? AND eliminado = 0 ORDER BY nombre, qth")) {
                 ps.setString(1, call);
                 try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next() && !rs.getString(1).trim().isEmpty()) { opciones.add(new String[]{rs.getString(1).trim(), rs.getString(2).trim(), ""}); dirCB = true; }
+                    while (rs.next()) {
+                        if (rs.getString(1).trim().isEmpty()) continue;
+                        opciones.add(new String[]{rs.getString(1).trim(), rs.getString(2).trim(), ""});
+                        dirCB = true;
+                    }
                 }
             }
         }
@@ -6494,21 +6501,14 @@ public class LibroGuardiaUI extends JFrame {
                     String banda = c.getOrDefault("BAND", "").trim().toUpperCase();
                     if (!banda.isEmpty() && !banda.equals("11M") && !banda.equals("CB")) { ignorados++; continue; }
                     String nom = txtCB(c.getOrDefault("NAME", "")), qth = txtCB(c.getOrDefault("QTH", ""));
-                    String[] antes = null;
-                    try (PreparedStatement ps = conn.prepareStatement("SELECT nombre, qth, eliminado FROM cb_directorio WHERE indicativo = ?")) {
-                        ps.setString(1, call);
-                        try (ResultSet rs = ps.executeQuery()) { if (rs.next()) antes = new String[]{txtCB(rs.getString(1)), txtCB(rs.getString(2)), String.valueOf(rs.getInt(3))}; }
+                    // La ficha es indicativo + QRA + QTH: si esa misma ya está, no se toca; si no, es otra persona
+                    boolean estaYa = false;
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "SELECT 1 FROM cb_directorio WHERE indicativo = ? AND nombre = ? AND qth = ? AND eliminado = 0")) {
+                        ps.setString(1, call); ps.setString(2, nom); ps.setString(3, qth);
+                        try (ResultSet rs = ps.executeQuery()) { estaYa = rs.next(); }
                     }
-                    if (antes == null || "1".equals(antes[2])) {
-                        upsertIndicativoCB(conn, call, nom, qth);
-                        nuevos++;
-                    } else {
-                        String nn = nom.isEmpty() ? antes[0] : nom, qq = qth.isEmpty() ? antes[1] : qth;
-                        if ((!nn.equals(antes[0]) || !qq.equals(antes[1])) && radioclub.tengoPermiso("LISTACB")) {   // sin permiso solo se añaden los nuevos
-                            upsertIndicativoCB(conn, call, nn, qq);
-                            cambiados++;
-                        }
-                    }
+                    if (!estaYa) { upsertIndicativoCB(conn, call, nom, qth); nuevos++; }
                 }
             }
         } catch (Exception ex) {
@@ -10479,7 +10479,9 @@ public class LibroGuardiaUI extends JFrame {
     private void propagarEdicionADirectorioCB(String exprIndicativo, String campo, String valor) {
         if (!campo.equals("nombre") && !campo.equals("qth")) return;
         String v = valor == null ? "" : valor.trim().toUpperCase();
+        // Si ese indicativo lo usan varias personas, no se toca la lista: no se sabría a cuál de ellas
         String sql = "UPDATE cb_directorio SET " + campo + " = ? WHERE eliminado = 0 AND indicativo = " + exprIndicativo
+                + " AND (SELECT COUNT(*) FROM cb_directorio d2 WHERE d2.indicativo = " + exprIndicativo + " AND d2.eliminado = 0) = 1"
                 + " AND EXISTS (SELECT 1 FROM qsos WHERE indicativo = " + exprIndicativo + " AND UPPER(banda) = 'CB')";
         try (Connection conn = DatabaseManager.conectar();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -10607,7 +10609,9 @@ public class LibroGuardiaUI extends JFrame {
      */
     int sincronizarDirectorioCB(Connection conn, boolean reactivarBorrados) throws Exception {
         int anadidos = 0;
-        Map<String, String[]> deQsos = new LinkedHashMap<>();
+        // Cada persona es indicativo + QRA + QTH: el mismo indicativo puede ser de varias.
+        // Se guarda también el id del último contacto, para saber si es posterior a un borrado a mano.
+        Map<String, Object[]> deQsos = new LinkedHashMap<>();
         try (Statement st = conn.createStatement();
              ResultSet rs = st.executeQuery(
                      // Solo los contactos de CB del LOG Radioclub y de las actividades del radioclub
@@ -10616,12 +10620,10 @@ public class LibroGuardiaUI extends JFrame {
             while (rs.next()) {
                 String ind = txtCB(rs.getString(2));
                 if (ind.isEmpty()) continue;
-                String[] f = deQsos.computeIfAbsent(ind, k -> new String[]{"", "", "0"});
-                String nombre = txtCB(rs.getString(3));
-                String qth = txtCB(rs.getString(4));
-                if (!nombre.isEmpty()) f[0] = nombre;
-                if (!qth.isEmpty()) f[1] = qth;
-                f[2] = String.valueOf(rs.getLong(1));
+                String nombre = txtCB(rs.getString(3)), qth = txtCB(rs.getString(4));
+                if (nombre.isEmpty() && qth.isEmpty()) continue;
+                deQsos.put(ind + "\u0001" + nombre + "\u0001" + qth,
+                        new Object[]{ind, nombre, qth, rs.getLong(1)});
             }
         }
 
@@ -10629,8 +10631,8 @@ public class LibroGuardiaUI extends JFrame {
         try (Statement st = conn.createStatement();
              ResultSet rs = st.executeQuery("SELECT indicativo, nombre, qth, eliminado, corte FROM cb_directorio")) {
             while (rs.next()) {
-                dir.put(txtCB(rs.getString(1)), new Object[]{txtCB(rs.getString(2)), txtCB(rs.getString(3)),
-                        rs.getInt(4), rs.getLong(5)});
+                String k = txtCB(rs.getString(1)) + "\u0001" + txtCB(rs.getString(2)) + "\u0001" + txtCB(rs.getString(3));
+                dir.put(k, new Object[]{rs.getInt(4), rs.getLong(5)});
             }
         }
 
@@ -10638,38 +10640,26 @@ public class LibroGuardiaUI extends JFrame {
         conn.setAutoCommit(false);
         try (PreparedStatement ins = conn.prepareStatement(
                 "INSERT INTO cb_directorio (indicativo, nombre, qth, eliminado, corte) VALUES (?, ?, ?, 0, 0)");
-             PreparedStatement upd = conn.prepareStatement(
-                     "UPDATE cb_directorio SET nombre = ?, qth = ?, eliminado = 0 WHERE indicativo = ?")) {
-            for (Map.Entry<String, String[]> e : deQsos.entrySet()) {
-                String ind = e.getKey();
-                String[] f = e.getValue();
-                Object[] d = dir.get(ind);
+             PreparedStatement rea = conn.prepareStatement(
+                     "UPDATE cb_directorio SET eliminado = 0, corte = 0 WHERE indicativo = ? AND nombre = ? AND qth = ?")) {
+            for (Map.Entry<String, Object[]> e : deQsos.entrySet()) {
+                Object[] f = e.getValue();
+                Object[] d = dir.get(e.getKey());
                 if (d == null) {
-                    ins.setString(1, ind);
-                    ins.setString(2, f[0]);
-                    ins.setString(3, f[1]);
+                    ins.setString(1, (String) f[0]);
+                    ins.setString(2, (String) f[1]);
+                    ins.setString(3, (String) f[2]);
                     ins.executeUpdate();
                     anadidos++;
-                } else if ((Integer) d[2] == 1) {
-                    // Borrado de la lista: reaparece si hay contactos posteriores al borrado
+                } else if ((Integer) d[0] == 1) {
+                    // Quitada de la lista a mano: vuelve si hay contactos posteriores al borrado,
                     // o si se pide expresamente con el botón Actualizar
-                    if (reactivarBorrados || Long.parseLong(f[2]) > (Long) d[3]) {
-                        upd.setString(1, f[0]);
-                        upd.setString(2, f[1]);
-                        upd.setString(3, ind);
-                        upd.executeUpdate();
+                    if (reactivarBorrados || (Long) f[3] > (Long) d[1]) {
+                        rea.setString(1, (String) f[0]);
+                        rea.setString(2, (String) f[1]);
+                        rea.setString(3, (String) f[2]);
+                        rea.executeUpdate();
                         anadidos++;
-                    }
-                } else {
-                    String n = (String) d[0];
-                    String q = (String) d[1];
-                    String nn = n.isEmpty() ? f[0] : n;
-                    String qq = q.isEmpty() ? f[1] : q;
-                    if (!nn.equals(n) || !qq.equals(q)) {
-                        upd.setString(1, nn);
-                        upd.setString(2, qq);
-                        upd.setString(3, ind);
-                        upd.executeUpdate();
                     }
                 }
             }
@@ -10848,9 +10838,11 @@ public class LibroGuardiaUI extends JFrame {
             sincronizarDirectorioCB(conn);
             try (Statement st = conn.createStatement();
                  ResultSet rs = st.executeQuery(
-                         "SELECT indicativo, nombre, qth FROM cb_directorio WHERE eliminado = 0 ORDER BY indicativo ASC")) {
+                         "SELECT indicativo, nombre, qth, id FROM cb_directorio WHERE eliminado = 0 "
+                                 + "ORDER BY indicativo ASC, nombre ASC, qth ASC")) {
                 while (rs.next()) {
-                    filas.add(new String[]{txtCB(rs.getString(1)), txtCB(rs.getString(2)), txtCB(rs.getString(3))});
+                    filas.add(new String[]{txtCB(rs.getString(1)), txtCB(rs.getString(2)), txtCB(rs.getString(3)),
+                            String.valueOf(rs.getLong(4))});
                 }
             }
         } catch (Exception ex) {
@@ -10863,7 +10855,7 @@ public class LibroGuardiaUI extends JFrame {
         try {
             modeloCB.setRowCount(0);
             for (String[] f : filas) {
-                modeloCB.addRow(new Object[]{f[0], f[1], f[2], f[0]});
+                modeloCB.addRow(new Object[]{f[0], f[1], f[2], f[3]});   // la columna oculta es el id de la ficha
             }
         } finally {
             cargandoCB = false;
@@ -10984,45 +10976,50 @@ public class LibroGuardiaUI extends JFrame {
         }
     }
 
+    /** Guarda el cambio de una ficha de la lista. «clave» es el id de la ficha, no el indicativo. */
     private void guardarEdicionCB(String clave, String ind, String nombre, String qth, int col) {
+        long id;
+        try { id = Long.parseLong(clave.trim()); } catch (Exception noEsId) { return; }
         try (Connection conn = DatabaseManager.conectar()) {
-            if (col == 0 && !ind.equals(clave)) {
-                if (ind.isEmpty()) return;
-                try (PreparedStatement ps = conn.prepareStatement(
-                        "SELECT 1 FROM cb_directorio WHERE indicativo = ? AND eliminado = 0")) {
-                    ps.setString(1, ind);
-                    try (ResultSet rs = ps.executeQuery()) {
-                        if (rs.next()) {
-                            JOptionPane.showMessageDialog(this, "El indicativo " + ind + " ya está en la lista.",
-                                    "Indicativo repetido", JOptionPane.WARNING_MESSAGE);
-                            return;
-                        }
-                    }
-                }
-                long corte = maxIdQsos(conn);
-                conn.setAutoCommit(false);
-                try {
-                    try (PreparedStatement ps = conn.prepareStatement(
-                            "UPDATE cb_directorio SET eliminado = 1, corte = ? WHERE indicativo = ?")) {
-                        ps.setLong(1, corte);
-                        ps.setString(2, clave);
-                        ps.executeUpdate();
-                    }
-                    upsertIndicativoCB(conn, ind, nombre, qth);
-                    conn.commit();
-                } catch (Exception ex) {
-                    conn.rollback();
-                    throw ex;
-                }
-            } else {
-                try (PreparedStatement ps = conn.prepareStatement(
-                        "UPDATE cb_directorio SET nombre = ?, qth = ? WHERE indicativo = ?")) {
-                    ps.setString(1, nombre);
-                    ps.setString(2, qth);
-                    ps.setString(3, clave);
-                    ps.executeUpdate();
+            // Cómo estaba antes, para poder poner al día los contactos de esa misma persona
+            String indAntes = "", nomAntes = "", qthAntes = "";
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT indicativo, COALESCE(nombre,''), COALESCE(qth,'') FROM cb_directorio WHERE id = ?")) {
+                ps.setLong(1, id);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) return;
+                    indAntes = txtCB(rs.getString(1)); nomAntes = txtCB(rs.getString(2)); qthAntes = txtCB(rs.getString(3));
                 }
             }
+            if (ind.isEmpty()) return;
+            // Otra ficha igual (mismo indicativo, QRA y QTH) sí es repetida; con distinto QRA o QTH, no.
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT 1 FROM cb_directorio WHERE indicativo = ? AND UPPER(TRIM(COALESCE(nombre,''))) = ? "
+                            + "AND UPPER(TRIM(COALESCE(qth,''))) = ? AND eliminado = 0 AND id <> ?")) {
+                ps.setString(1, ind);
+                ps.setString(2, nombre);
+                ps.setString(3, qth);
+                ps.setLong(4, id);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        JOptionPane.showMessageDialog(this,
+                                "Ya está en la lista " + ind + " con ese mismo QRA y QTH.",
+                                "Ficha repetida", JOptionPane.WARNING_MESSAGE);
+                        cargarVistaBandaCiudadana();
+                        return;
+                    }
+                }
+            }
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "UPDATE cb_directorio SET indicativo = ?, nombre = ?, qth = ? WHERE id = ?")) {
+                ps.setString(1, ind);
+                ps.setString(2, nombre);
+                ps.setString(3, qth);
+                ps.setLong(4, id);
+                ps.executeUpdate();
+            }
+            // Manda la lista: los contactos de ESA persona se ponen al día
+            aplicarListaCBALosContactos(conn, indAntes, nomAntes, qthAntes, ind, nombre, qth);
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "Error al guardar el cambio: " + ex.getMessage(),
                     "Error", JOptionPane.ERROR_MESSAGE);
@@ -11043,9 +11040,7 @@ public class LibroGuardiaUI extends JFrame {
         if (i.isEmpty() || (n.isEmpty() && q.isEmpty())) return;
         try (PreparedStatement ps = conn.prepareStatement(
                 "INSERT INTO cb_directorio (indicativo, nombre, qth, eliminado, corte) VALUES (?, ?, ?, 0, 0) "
-                        + "ON CONFLICT(indicativo) DO UPDATE SET "
-                        + "nombre = CASE WHEN TRIM(COALESCE(nombre,'')) = '' THEN excluded.nombre ELSE nombre END, "
-                        + "qth = CASE WHEN TRIM(COALESCE(qth,'')) = '' THEN excluded.qth ELSE qth END")) {
+                        + "ON CONFLICT(indicativo, nombre, qth) DO NOTHING")) {
             ps.setString(1, i);
             ps.setString(2, n);
             ps.setString(3, q);
@@ -11055,43 +11050,48 @@ public class LibroGuardiaUI extends JFrame {
         }
     }
 
+    /**
+     * Mete una ficha en la lista. La ficha es el trío indicativo + QRA + QTH: si ya existe esa misma, no se repite;
+     * si cambia el QRA o el QTH, es otra persona y se añade aparte.
+     */
     private void upsertIndicativoCB(Connection conn, String ind, String nombre, String qth) throws Exception {
         try (PreparedStatement ps = conn.prepareStatement(
                 "INSERT INTO cb_directorio (indicativo, nombre, qth, eliminado, corte) VALUES (?, ?, ?, 0, 0) " +
-                        "ON CONFLICT(indicativo) DO UPDATE SET nombre = excluded.nombre, qth = excluded.qth, eliminado = 0")) {
+                        "ON CONFLICT(indicativo, nombre, qth) DO UPDATE SET eliminado = 0, corte = 0")) {
             ps.setString(1, ind);
             ps.setString(2, nombre);
             ps.setString(3, qth);
             ps.executeUpdate();
         }
-        aplicarListaCBALosContactos(conn, ind, nombre, qth);
     }
 
     /**
-     * Manda la lista BANDA CIUDADANA: cuando en ella se cambia el nombre o el QTH de un indicativo,
-     * los contactos de CB que ya estaban guardados con ese indicativo se ponen al día.
+     * Manda la lista BANDA CIUDADANA: cuando se corrige una ficha, los contactos de CB de ESA persona
+     * (los que tenían el indicativo, el QRA y el QTH de antes) se ponen al día con los datos nuevos.
+     * Como el mismo indicativo lo pueden usar varias personas, nunca se tocan los contactos de las demás.
      * Devuelve cuántos contactos han cambiado.
      */
-    int aplicarListaCBALosContactos(Connection conn, String ind, String nombre, String qth) {
-        String i = ind == null ? "" : ind.trim().toUpperCase();
-        String n = nombre == null ? "" : nombre.trim().toUpperCase();
-        String q = qth == null ? "" : qth.trim().toUpperCase();
-        if (i.isEmpty() || (n.isEmpty() && q.isEmpty())) return 0;
+    int aplicarListaCBALosContactos(Connection conn, String indAntes, String nomAntes, String qthAntes,
+                                    String indNuevo, String nomNuevo, String qthNuevo) {
+        String ia = txtCB(indAntes), na = txtCB(nomAntes), qa = txtCB(qthAntes);
+        String in = txtCB(indNuevo), nn = txtCB(nomNuevo), qn = txtCB(qthNuevo);
+        if (ia.isEmpty() || in.isEmpty()) return 0;
+        if (ia.equals(in) && na.equals(nn) && qa.equals(qn)) return 0;   // no ha cambiado nada
         try (PreparedStatement ps = conn.prepareStatement(
-                "UPDATE qsos SET "
-                        + "nombre = CASE WHEN ? <> '' THEN ? ELSE nombre END, "
-                        + "qth    = CASE WHEN ? <> '' THEN ? ELSE qth END "
-                        + "WHERE UPPER(TRIM(indicativo)) = ? AND UPPER(TRIM(COALESCE(banda,''))) = 'CB' "
-                        + "AND (( ? <> '' AND UPPER(TRIM(COALESCE(nombre,''))) <> ? ) "
-                        + "  OR ( ? <> '' AND UPPER(TRIM(COALESCE(qth,'')))    <> ? ))")) {
-            ps.setString(1, n); ps.setString(2, n);
-            ps.setString(3, q); ps.setString(4, q);
-            ps.setString(5, i);
-            ps.setString(6, n); ps.setString(7, n);
-            ps.setString(8, q); ps.setString(9, q);
+                "UPDATE qsos SET indicativo = ?, nombre = ?, qth = ? "
+                        + "WHERE UPPER(TRIM(COALESCE(banda,''))) = 'CB' "
+                        + "AND UPPER(TRIM(indicativo)) = ? "
+                        + "AND UPPER(TRIM(COALESCE(nombre,''))) = ? "
+                        + "AND UPPER(TRIM(COALESCE(qth,''))) = ?")) {
+            ps.setString(1, in);
+            ps.setString(2, nn);
+            ps.setString(3, qn);
+            ps.setString(4, ia);
+            ps.setString(5, na);
+            ps.setString(6, qa);
             return ps.executeUpdate();
         } catch (Exception ex) {
-            System.err.println("No se pudieron poner al día los contactos de " + i + ": " + ex.getMessage());
+            System.err.println("No se pudieron poner al día los contactos de " + ia + ": " + ex.getMessage());
             return 0;
         }
     }
@@ -11116,18 +11116,25 @@ public class LibroGuardiaUI extends JFrame {
                 continue;
             }
             try (Connection conn = DatabaseManager.conectar()) {
+                String nomNuevo = txtCB(txtNom.getText()), qthNuevo = txtCB(txtQ.getText());
+                // En CB el mismo indicativo lo pueden usar varias personas: solo se repite si coinciden
+                // el indicativo, el QRA y el QTH.
                 try (PreparedStatement ps = conn.prepareStatement(
-                        "SELECT 1 FROM cb_directorio WHERE indicativo = ? AND eliminado = 0")) {
+                        "SELECT 1 FROM cb_directorio WHERE indicativo = ? AND UPPER(TRIM(COALESCE(nombre,''))) = ? "
+                                + "AND UPPER(TRIM(COALESCE(qth,''))) = ? AND eliminado = 0")) {
                     ps.setString(1, ind);
+                    ps.setString(2, nomNuevo);
+                    ps.setString(3, qthNuevo);
                     try (ResultSet rs = ps.executeQuery()) {
                         if (rs.next()) {
-                            JOptionPane.showMessageDialog(this, "El indicativo " + ind + " ya está en la lista.",
-                                    "Indicativo repetido", JOptionPane.WARNING_MESSAGE);
+                            JOptionPane.showMessageDialog(this,
+                                    "Ya está en la lista " + ind + " con ese mismo QRA y QTH.",
+                                    "Ficha repetida", JOptionPane.WARNING_MESSAGE);
                             continue;
                         }
                     }
                 }
-                upsertIndicativoCB(conn, ind, txtCB(txtNom.getText()), txtCB(txtQ.getText()));
+                upsertIndicativoCB(conn, ind, nomNuevo, qthNuevo);
             } catch (Exception ex) {
                 JOptionPane.showMessageDialog(this, "Error al agregar el indicativo: " + ex.getMessage(),
                         "Error", JOptionPane.ERROR_MESSAGE);
@@ -11145,13 +11152,18 @@ public class LibroGuardiaUI extends JFrame {
         if (!radioclub.pedirPermisoRC(this, "LISTACB", "borrar contactos de BANDA CIUDADANA")) return;
 
         List<String> claves = new ArrayList<>();
+        List<String> nombresFicha = new ArrayList<>();
         for (int f : filas) {
             int m = tablaQSOs.convertRowIndexToModel(f);
-            claves.add(txtCB(modeloCB.getValueAt(m, 3)));
+            claves.add(txtCB(modeloCB.getValueAt(m, 3)));   // id de la ficha
+            String nf = txtCB(modeloCB.getValueAt(m, 0));
+            String qra = txtCB(modeloCB.getValueAt(m, 1));
+            if (!qra.isEmpty()) nf = nf + " · " + qra;
+            nombresFicha.add(nf);
         }
 
         int resp = JOptionPane.showConfirmDialog(this,
-                "¿Quitar " + (claves.size() == 1 ? "el indicativo " + claves.get(0) : claves.size() + " indicativos")
+                "¿Quitar " + (nombresFicha.size() == 1 ? nombresFicha.get(0) : nombresFicha.size() + " fichas")
                         + " de la lista de Banda Ciudadana?\n\nLos contactos del log no se borran.",
                 "Confirmar", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
         if (resp != JOptionPane.YES_OPTION) return;
@@ -11160,7 +11172,7 @@ public class LibroGuardiaUI extends JFrame {
             long corte = maxIdQsos(conn);
             conn.setAutoCommit(false);
             try (PreparedStatement ps = conn.prepareStatement(
-                    "UPDATE cb_directorio SET eliminado = 1, corte = ? WHERE indicativo = ?")) {
+                    "UPDATE cb_directorio SET eliminado = 1, corte = ? WHERE id = ?")) {
                 for (String clave : claves) {
                     ps.setLong(1, corte);
                     ps.setString(2, clave);
@@ -13442,6 +13454,36 @@ public class LibroGuardiaUI extends JFrame {
                         "qth TEXT DEFAULT '', " +
                         "eliminado INTEGER DEFAULT 0, " +
                         "corte INTEGER DEFAULT 0)");
+
+                // En CB el mismo indicativo lo pueden usar varias personas (distinto QRA o QTH). La tabla antigua
+                // solo dejaba una ficha por indicativo, así que se rehace para que admita varias. Se hace una sola
+                // vez: si ya está rehecha, no se toca nada. No se pierde ninguna ficha de las que hubiera.
+                boolean yaRehecha = false;
+                try (Statement st2 = conn.createStatement();
+                     ResultSet rs = st2.executeQuery("SELECT COUNT(*) FROM pragma_table_info('cb_directorio') WHERE name = 'id'")) {
+                    yaRehecha = rs.next() && rs.getInt(1) > 0;
+                }
+                if (!yaRehecha) {
+                    try (Statement st3 = conn.createStatement()) {
+                        st3.execute("DROP TABLE IF EXISTS cb_directorio_nueva");
+                        st3.execute("CREATE TABLE cb_directorio_nueva (" +
+                                "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+                                "indicativo TEXT NOT NULL, " +
+                                "nombre TEXT DEFAULT '', " +
+                                "qth TEXT DEFAULT '', " +
+                                "eliminado INTEGER DEFAULT 0, " +
+                                "corte INTEGER DEFAULT 0, " +
+                                "UNIQUE(indicativo, nombre, qth))");
+                        st3.execute("INSERT INTO cb_directorio_nueva (indicativo, nombre, qth, eliminado, corte) " +
+                                "SELECT indicativo, COALESCE(nombre,''), COALESCE(qth,''), COALESCE(eliminado,0), COALESCE(corte,0) FROM cb_directorio");
+                        st3.execute("DROP TABLE cb_directorio");
+                        st3.execute("ALTER TABLE cb_directorio_nueva RENAME TO cb_directorio");
+                        System.out.println("[BANDA CIUDADANA] lista preparada para varias personas con el mismo indicativo");
+                    } catch (Exception fallo) {
+                        System.err.println("[BANDA CIUDADANA] no se pudo preparar la lista: " + fallo);
+                    }
+                }
+                try { stmt.execute("CREATE INDEX IF NOT EXISTS idx_cb_dir_ind ON cb_directorio(indicativo)"); } catch (Exception ignored) { }
 
                 try { stmt.execute("CREATE INDEX IF NOT EXISTS idx_qsos_operador_act ON qsos(operador, actividad)"); } catch (Exception ignored) {}
 

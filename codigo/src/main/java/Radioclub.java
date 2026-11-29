@@ -481,16 +481,29 @@ class Radioclub {
             }
         }
         // Lista BANDA CIUDADANA: se comparte con todos los socios (indicativo, nombre y QTH)
+        // El mismo indicativo lo pueden usar varias personas: la primera va en nom/qth (como siempre, para que
+        // las versiones antiguas lo sigan entendiendo) y las demás en n2/q2, n3/q3...
+        java.util.Map<String, java.util.List<String[]>> porIndicativo = new java.util.LinkedHashMap<>();
         try (Statement st = conn.createStatement();
-             ResultSet rs = st.executeQuery("SELECT indicativo, nombre, qth FROM cb_directorio WHERE eliminado = 0")) {
+             ResultSet rs = st.executeQuery("SELECT indicativo, nombre, qth FROM cb_directorio WHERE eliminado = 0 "
+                     + "ORDER BY indicativo, nombre, qth")) {
             while (rs.next()) {
                 String ind = app.txtCB(rs.getString(1));
                 if (ind.isEmpty()) continue;
-                java.util.SortedMap<String, String> m = new java.util.TreeMap<>();
-                m.put("nom", app.txtCB(rs.getString(2)));
-                m.put("qth", app.txtCB(rs.getString(3)));
-                r.get("CB").put(ind, codificar(m));
+                porIndicativo.computeIfAbsent(ind, k -> new ArrayList<>())
+                        .add(new String[]{app.txtCB(rs.getString(2)), app.txtCB(rs.getString(3))});
             }
+        }
+        for (Map.Entry<String, java.util.List<String[]>> e : porIndicativo.entrySet()) {
+            java.util.List<String[]> gente = e.getValue();
+            java.util.SortedMap<String, String> m = new java.util.TreeMap<>();
+            m.put("nom", gente.get(0)[0]);
+            m.put("qth", gente.get(0)[1]);
+            for (int i = 1; i < gente.size(); i++) {
+                m.put("n" + (i + 1), gente.get(i)[0]);
+                m.put("q" + (i + 1), gente.get(i)[1]);
+            }
+            r.get("CB").put(e.getKey(), codificar(m));
         }
         return r;
     }
@@ -1556,9 +1569,7 @@ class Radioclub {
                 conn.setAutoCommit(false);
                 try (PreparedStatement ps = conn.prepareStatement(
                         "INSERT INTO cb_directorio (indicativo, nombre, qth, eliminado, corte) VALUES (?, ?, ?, 0, 0) "
-                                + "ON CONFLICT(indicativo) DO UPDATE SET "
-                                + "nombre = CASE WHEN excluded.nombre <> '' THEN excluded.nombre ELSE nombre END, "
-                                + "qth = CASE WHEN excluded.qth <> '' THEN excluded.qth ELSE qth END, eliminado = 0")) {
+                                + "ON CONFLICT(indicativo, nombre, qth) DO UPDATE SET eliminado = 0")) {
                     for (String[] d : pendientes) {
                         String cb = d[1] == null ? "" : d[1].trim().toUpperCase();
                         if (cb.isEmpty()) continue;
@@ -2843,26 +2854,29 @@ class Radioclub {
                         }
                         return 1;
                     }
-                    String nom = app.txtCB(x.getOrDefault("nom", "")), qth = app.txtCB(x.getOrDefault("qth", ""));
-                    Integer eliminado = null;
-                    try (PreparedStatement ps = conn.prepareStatement("SELECT eliminado FROM cb_directorio WHERE indicativo = ?")) {
-                        ps.setString(1, ind);
-                        try (ResultSet rs = ps.executeQuery()) { if (rs.next()) eliminado = rs.getInt(1); }
-                    }
-                    if (eliminado != null && eliminado == 1) return 2;   // quitado a mano de la lista en este ordenador
-                    if (eliminado == null) {
-                        try (PreparedStatement ps = conn.prepareStatement("INSERT INTO cb_directorio (indicativo, nombre, qth, eliminado, corte) VALUES (?, ?, ?, 0, 0)")) {
-                            ps.setString(1, ind); ps.setString(2, nom); ps.setString(3, qth); ps.executeUpdate();
+                    // Cada persona del registro es una ficha: nom/qth y, si las hay, n2/q2, n3/q3...
+                    java.util.List<String[]> gente = new ArrayList<>();
+                    gente.add(new String[]{app.txtCB(x.getOrDefault("nom", "")), app.txtCB(x.getOrDefault("qth", ""))});
+                    for (int i = 2; x.containsKey("n" + i) || x.containsKey("q" + i); i++)
+                        gente.add(new String[]{app.txtCB(x.getOrDefault("n" + i, "")), app.txtCB(x.getOrDefault("q" + i, ""))});
+                    boolean algunaPuesta = false;
+                    for (String[] g : gente) {
+                        Integer eliminado = null;
+                        try (PreparedStatement ps = conn.prepareStatement(
+                                "SELECT eliminado FROM cb_directorio WHERE indicativo = ? AND nombre = ? AND qth = ?")) {
+                            ps.setString(1, ind); ps.setString(2, g[0]); ps.setString(3, g[1]);
+                            try (ResultSet rs = ps.executeQuery()) { if (rs.next()) eliminado = rs.getInt(1); }
                         }
-                    } else {
-                        try (PreparedStatement ps = conn.prepareStatement("UPDATE cb_directorio SET nombre = CASE WHEN ? <> '' THEN ? ELSE nombre END, "
-                                + "qth = CASE WHEN ? <> '' THEN ? ELSE qth END WHERE indicativo = ?")) {
-                            ps.setString(1, nom); ps.setString(2, nom); ps.setString(3, qth); ps.setString(4, qth); ps.setString(5, ind);
-                            ps.executeUpdate();
+                        if (eliminado != null && eliminado == 1) continue;   // quitada a mano en este ordenador
+                        if (eliminado == null) {
+                            try (PreparedStatement ps = conn.prepareStatement(
+                                    "INSERT INTO cb_directorio (indicativo, nombre, qth, eliminado, corte) VALUES (?, ?, ?, 0, 0)")) {
+                                ps.setString(1, ind); ps.setString(2, g[0]); ps.setString(3, g[1]); ps.executeUpdate();
+                            }
                         }
+                        algunaPuesta = true;
                     }
-                    // Manda la lista: los contactos de CB ya guardados con ese indicativo se ponen al día
-                    app.aplicarListaCBALosContactos(conn, ind, nom, qth);
+                    if (!algunaPuesta) return 2;
                 }
                 case "RCCLAVE" -> {
                     if (!borrar) {
