@@ -1496,6 +1496,10 @@ public class LibroGuardiaUI extends JFrame {
     // (la lista BANDA CIUDADANA y los contactos de CB del log), para apuntar más deprisa.
     private javax.swing.Popup popSugCB;
     private JList<String[]> listaSugCB;
+    /** Verdadero mientras el ratón está encima de la lista de sugerencias: así no se cierra antes de poder pinchar. */
+    private boolean ratonEnSugCB;
+    /** Verdadero mientras se está poniendo un indicativo elegido de la lista: así la lista no se vuelve a abrir sola. */
+    private boolean poniendoSugCB;
     private DefaultListModel<String[]> modeloSugCB;
     private javax.swing.Timer tempSugCB;
     private static final int MAX_SUG_CB = 8;
@@ -1522,9 +1526,14 @@ public class LibroGuardiaUI extends JFrame {
         String[] e = listaSugCB.getSelectedValue();
         cerrarSugerenciasCB();
         if (e == null) return;
-        txtIndicativo.setText(e[0]);
-        txtIndicativo.setCaretPosition(e[0].length());
-        buscarDatosIndicativo(e[0]);
+        poniendoSugCB = true;
+        try {
+            txtIndicativo.setText(e[0]);
+            txtIndicativo.setCaretPosition(e[0].length());
+            buscarDatosIndicativo(e[0]);
+        } finally {
+            SwingUtilities.invokeLater(() -> poniendoSugCB = false);
+        }
     }
 
     /** Busca en la base los indicativos de CB que empiezan por lo escrito. Se llama fuera del hilo de las ventanas. */
@@ -1569,6 +1578,7 @@ public class LibroGuardiaUI extends JFrame {
     /** Pide las sugerencias (en otro hilo) y, si siguen valiendo, las enseña debajo del indicativo. */
     private void pedirSugerenciasCB(String pref) {
         if (tempSugCB != null && tempSugCB.isRunning()) tempSugCB.stop();
+        if (poniendoSugCB) return;   // acaba de elegirse uno de la lista: no hay que volver a abrirla
         if (!cat.esBandaCB() || pref.length() < 2) { cerrarSugerenciasCB(); return; }
         tempSugCB = new javax.swing.Timer(120, ev -> {
             Thread t = new Thread(() -> {
@@ -1611,9 +1621,23 @@ public class LibroGuardiaUI extends JFrame {
                 return fila;
             });
             listaSugCB.addMouseListener(new MouseAdapter() {
+                @Override public void mouseEntered(MouseEvent e) { ratonEnSugCB = true; }
+                @Override public void mouseExited(MouseEvent e) { ratonEnSugCB = false; }
                 @Override public void mousePressed(MouseEvent e) {
                     int i = listaSugCB.locationToIndex(e.getPoint());
-                    if (i >= 0) { listaSugCB.setSelectedIndex(i); ponerSugerenciaCB(); }
+                    if (i >= 0) {
+                        listaSugCB.setSelectedIndex(i);
+                        ratonEnSugCB = false;
+                        ponerSugerenciaCB();
+                        txtIndicativo.requestFocusInWindow();
+                    }
+                }
+            });
+            // Se marca la fila por la que pasa el ratón, para ver cuál se va a elegir
+            listaSugCB.addMouseMotionListener(new java.awt.event.MouseMotionAdapter() {
+                @Override public void mouseMoved(MouseEvent e) {
+                    int i = listaSugCB.locationToIndex(e.getPoint());
+                    if (i >= 0 && i != listaSugCB.getSelectedIndex()) listaSugCB.setSelectedIndex(i);
                 }
             });
         }
@@ -2669,7 +2693,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.52";
+    static final String VERSION_APP = "1.53";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -8894,6 +8918,8 @@ public class LibroGuardiaUI extends JFrame {
         txtIndicativo.addFocusListener(new FocusAdapter() {
             @Override
             public void focusLost(FocusEvent e) {
+                // Si el ratón está encima de la lista, el usuario va a pinchar una fila: no se cierra todavía
+                if (ratonEnSugCB) return;
                 cerrarSugerenciasCB();
                 String call = txtIndicativo.getText().trim();
                 if (call.length() >= 3) {
