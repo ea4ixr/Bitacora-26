@@ -13,6 +13,10 @@ on:
         description: Dejarla sin publicar (borrador)
         type: boolean
         default: false
+      solo_probar:
+        description: Solo probar que se construye (no publica nada)
+        type: boolean
+        default: false
 
 jobs:
   construir:
@@ -45,6 +49,7 @@ jobs:
           Write-Host "Version: $ver"
 
       - name: Comprobar que esa version no esta ya publicada
+        if: ${{ !inputs.solo_probar }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -116,7 +121,18 @@ jobs:
           Compress-Archive -Path 'salida/Bitacora 26/app' -DestinationPath 'salida/Bitacora26-actualizacion.zip' -Force
           Get-ChildItem salida/*.zip | ForEach-Object { "{0}  {1:N1} MB" -f $_.Name, ($_.Length/1MB) }
 
+      - name: Guardar los ZIP para mirarlos (solo al probar)
+        if: ${{ inputs.solo_probar }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: prueba-zips
+          path: |
+            codigo/salida/Bitacora 26.zip
+            codigo/salida/Bitacora26-actualizacion.zip
+          retention-days: 3
+
       - name: Publicar la version en GitHub
+        if: ${{ !inputs.solo_probar }}
         env:
           GH_TOKEN: ${{ github.token }}
           NOTAS: ${{ inputs.notas }}
