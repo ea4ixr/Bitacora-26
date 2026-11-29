@@ -2861,6 +2861,8 @@ class Radioclub {
                             ps.executeUpdate();
                         }
                     }
+                    // Manda la lista: los contactos de CB ya guardados con ese indicativo se ponen al día
+                    app.aplicarListaCBALosContactos(conn, ind, nom, qth);
                 }
                 case "RCCLAVE" -> {
                     if (!borrar) {

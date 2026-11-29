@@ -2701,7 +2701,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.58";
+    static final String VERSION_APP = "1.59";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -11063,6 +11063,36 @@ public class LibroGuardiaUI extends JFrame {
             ps.setString(2, nombre);
             ps.setString(3, qth);
             ps.executeUpdate();
+        }
+        aplicarListaCBALosContactos(conn, ind, nombre, qth);
+    }
+
+    /**
+     * Manda la lista BANDA CIUDADANA: cuando en ella se cambia el nombre o el QTH de un indicativo,
+     * los contactos de CB que ya estaban guardados con ese indicativo se ponen al día.
+     * Devuelve cuántos contactos han cambiado.
+     */
+    int aplicarListaCBALosContactos(Connection conn, String ind, String nombre, String qth) {
+        String i = ind == null ? "" : ind.trim().toUpperCase();
+        String n = nombre == null ? "" : nombre.trim().toUpperCase();
+        String q = qth == null ? "" : qth.trim().toUpperCase();
+        if (i.isEmpty() || (n.isEmpty() && q.isEmpty())) return 0;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE qsos SET "
+                        + "nombre = CASE WHEN ? <> '' THEN ? ELSE nombre END, "
+                        + "qth    = CASE WHEN ? <> '' THEN ? ELSE qth END "
+                        + "WHERE UPPER(TRIM(indicativo)) = ? AND UPPER(TRIM(COALESCE(banda,''))) = 'CB' "
+                        + "AND (( ? <> '' AND UPPER(TRIM(COALESCE(nombre,''))) <> ? ) "
+                        + "  OR ( ? <> '' AND UPPER(TRIM(COALESCE(qth,'')))    <> ? ))")) {
+            ps.setString(1, n); ps.setString(2, n);
+            ps.setString(3, q); ps.setString(4, q);
+            ps.setString(5, i);
+            ps.setString(6, n); ps.setString(7, n);
+            ps.setString(8, q); ps.setString(9, q);
+            return ps.executeUpdate();
+        } catch (Exception ex) {
+            System.err.println("No se pudieron poner al día los contactos de " + i + ": " + ex.getMessage());
+            return 0;
         }
     }
 
