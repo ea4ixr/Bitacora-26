@@ -2701,7 +2701,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.55";
+    static final String VERSION_APP = "1.56";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -5506,6 +5506,15 @@ public class LibroGuardiaUI extends JFrame {
         // Banda Ciudadana y los contactos guardados, y si hay más de uno se elige en el desplegable
         final String[] datosCB = esCB ? buscarEnDirectorioCB(call) : null;
 
+        // En banda ciudadana manda la lista BANDA CIUDADANA: si el indicativo está ahí, se usa ese y ya está.
+        // (Antes se juntaba con los contactos antiguos del log y salían varias formas de escribir lo mismo.)
+        if (esCB && datosCB != null) {
+            List<String[]> soloCB = new ArrayList<>();
+            soloCB.add(new String[]{datosCB[0], datosCB[1], ""});
+            buscarDatosIndicativoConCoincidencias(call, true, soloCB);
+            return;
+        }
+
         List<String[]> coincidencias = new ArrayList<>();
         String sql = "SELECT nombre, qth, grid FROM qsos WHERE indicativo = ? AND (nombre != '' OR qth != '' OR grid != '') ORDER BY nombre ASC";
         try (Connection conn = DatabaseManager.conectar();
@@ -5519,11 +5528,13 @@ public class LibroGuardiaUI extends JFrame {
 
                     if (nombreBD == null || nombreBD.isEmpty()) continue;
 
+                    // Es la misma persona si coinciden nombre y QTH (sin mirar mayúsculas ni espacios de más).
+                    // El grid no cuenta: si uno lo tiene y el otro no, se queda el que lo tenga, pero no se repite la línea.
                     boolean duplicado = false;
                     for (String[] existente : coincidencias) {
-                        if (existente[0].equalsIgnoreCase(nombreBD)
-                                && (existente[1] == null ? "" : existente[1]).equalsIgnoreCase(qthBD == null ? "" : qthBD)
-                                && (existente[2] == null ? "" : existente[2]).equalsIgnoreCase(gridBD == null ? "" : gridBD)) {
+                        if (igualParaLaLista(existente[0], nombreBD) && igualParaLaLista(existente[1], qthBD)) {
+                            if ((existente[2] == null || existente[2].isEmpty()) && gridBD != null && !gridBD.isEmpty())
+                                existente[2] = gridBD;
                             duplicado = true;
                             break;
                         }
@@ -5542,7 +5553,7 @@ public class LibroGuardiaUI extends JFrame {
         if (datosCB != null) {
             boolean yaEsta = false;
             for (String[] ex : coincidencias) {
-                if (ex[0].equalsIgnoreCase(datosCB[0]) && ex[1].equalsIgnoreCase(datosCB[1])) { yaEsta = true; break; }
+                if (igualParaLaLista(ex[0], datosCB[0]) && igualParaLaLista(ex[1], datosCB[1])) { yaEsta = true; break; }
             }
             if (!yaEsta) coincidencias.add(0, new String[]{datosCB[0], datosCB[1], ""});
         }
@@ -5669,6 +5680,13 @@ public class LibroGuardiaUI extends JFrame {
         panelNombreContenedor.repaint();
     }
 
+    /** Dos textos son lo mismo para la lista si solo cambian las mayúsculas o los espacios de más. */
+    private static boolean igualParaLaLista(String a, String b) {
+        String x = a == null ? "" : a.trim().replaceAll("\\s+", " ");
+        String y = b == null ? "" : b.trim().replaceAll("\\s+", " ");
+        return x.equalsIgnoreCase(y);
+    }
+
     private void mostrarDesplegableNombres(List<String[]> opciones) {
         opcionesNombres.clear();
         cbNombres.removeAllItems();
@@ -5680,6 +5698,7 @@ public class LibroGuardiaUI extends JFrame {
             String grid = op[2] != null ? op[2] : "";
 
             String etiqueta = qth.isEmpty() ? nombre : nombre + " — " + qth;
+            if (opcionesNombres.containsKey(etiqueta)) continue;   // la misma línea no se pone dos veces
             cbNombres.addItem(etiqueta);
             opcionesNombres.put(etiqueta, new String[]{nombre, qth, grid});
         }
