@@ -2701,7 +2701,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.56";
+    static final String VERSION_APP = "1.57";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -10307,6 +10307,8 @@ public class LibroGuardiaUI extends JFrame {
                 pstmt.setString(22, comentario);
                 pstmt.executeUpdate();
             }
+            // Banda ciudadana: el indicativo nuevo entra en la lista BANDA CIUDADANA, para tenerlo la próxima vez
+            apuntarEnDirectorioCB(conn, indicativo, nombre, qth);
             subirQsoAutomatico(uuid);   // a los servicios online que tengan marcada la casilla
             cuentaB26.contactoGuardado();   // Bitácora 26: se sube enseguida y, si está marcado, se manda mi QSL
             // Contacto del radioclub (LOG Radioclub o actividad del radioclub): se envía al radioclub en ese momento
@@ -11021,6 +11023,30 @@ public class LibroGuardiaUI extends JFrame {
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "Error al guardar el cambio: " + ex.getMessage(),
                     "Error", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    /**
+     * Apunta en la lista BANDA CIUDADANA un indicativo con el que se acaba de hacer un contacto en CB.
+     * Si ya está, NO se le cambia lo que haya escrito a mano: solo se rellenan el nombre o el QTH si estaban vacíos.
+     */
+    private void apuntarEnDirectorioCB(Connection conn, String ind, String nombre, String qth) {
+        if (!"CB".equalsIgnoreCase(String.valueOf(cbBanda.getSelectedItem()))) return;
+        String i = ind == null ? "" : ind.trim().toUpperCase();
+        String n = nombre == null ? "" : nombre.trim().toUpperCase();
+        String q = qth == null ? "" : qth.trim().toUpperCase();
+        if (i.isEmpty() || (n.isEmpty() && q.isEmpty())) return;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO cb_directorio (indicativo, nombre, qth, eliminado, corte) VALUES (?, ?, ?, 0, 0) "
+                        + "ON CONFLICT(indicativo) DO UPDATE SET "
+                        + "nombre = CASE WHEN TRIM(COALESCE(nombre,'')) = '' THEN excluded.nombre ELSE nombre END, "
+                        + "qth = CASE WHEN TRIM(COALESCE(qth,'')) = '' THEN excluded.qth ELSE qth END")) {
+            ps.setString(1, i);
+            ps.setString(2, n);
+            ps.setString(3, q);
+            ps.executeUpdate();
+        } catch (Exception ex) {
+            System.err.println("No se pudo apuntar " + i + " en la lista BANDA CIUDADANA: " + ex.getMessage());
         }
     }
 
