@@ -54,8 +54,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = "v${{ steps.v.outputs.version }}"
-          $existe = gh release view $v --repo ${{ github.repository }} 2>$null
-          if ($LASTEXITCODE -eq 0) { throw "La version $v ya esta publicada: cambia VERSION_APP antes de volver a lanzar esto." }
+          gh release view $v --repo ${{ github.repository }} 2>$null | Out-Null
+          $yaEsta = ($LASTEXITCODE -eq 0)
+          $global:LASTEXITCODE = 0
+          if ($yaEsta) { throw "La version $v ya esta publicada: cambia VERSION_APP antes de volver a lanzar esto." }
+          exit 0
 
       - name: Compilar con Maven
         run: mvn -B -ntp clean package
