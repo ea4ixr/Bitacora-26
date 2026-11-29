@@ -1481,6 +1481,51 @@ class Radioclub {
     private final java.util.concurrent.atomic.AtomicBoolean syncOpEnCola = new java.util.concurrent.atomic.AtomicBoolean(false);
     JButton btnSincronizarOp;
 
+    /**
+     * Repasa las actividades del radioclub y cambia el indicativo que no corresponde a su banda:
+     * las de banda ciudadana se quedan con el de CB y las demás con el de radioaficionado.
+     * Se hace en segundo plano, y solo cambia las que están mal.
+     */
+    private void corregirIndicativosDeActividades() {
+        if (!radioclubConfigurado()) return;
+        Thread t = new Thread(() -> {
+            String cb = LibroGuardiaUI.ConfigApp.get("RADIOCLUB_IND_CB", "").trim().toUpperCase();
+            String hf = LibroGuardiaUI.ConfigApp.get("RADIOCLUB_IND_HF", "").trim().toUpperCase();
+            if (cb.isEmpty() && hf.isEmpty()) return;
+            int cambiadas = 0;
+            try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar()) {
+                java.util.List<Object[]> arreglos = new ArrayList<>();
+                try (Statement st = conn.createStatement();
+                     ResultSet rs = st.executeQuery("SELECT numeral, COALESCE(banda_simple,''), COALESCE(indicativo_rc,''), COALESCE(tipo,'SIMPLE') "
+                             + "FROM actividades WHERE COALESCE(radioclub,0) = 1")) {
+                    while (rs.next()) {
+                        int num = rs.getInt(1);
+                        String banda = rs.getString(2).trim().toUpperCase();
+                        String ind = rs.getString(3).trim().toUpperCase();
+                        if (banda.isEmpty() || ind.isEmpty()) continue;          // por puntos o sin indicativo: no se toca
+                        boolean esCB = "CB".equals(banda);
+                        boolean indEsCB = !cb.isEmpty() && ind.equals(cb);
+                        if (esCB == indEsCB) continue;                            // ya está bien
+                        String bueno = esCB ? cb : hf;                            // el ESPECIAL en HF se respeta (no entra aquí)
+                        if (bueno.isEmpty() || bueno.equals(ind)) continue;       // no hay con qué arreglarlo
+                        arreglos.add(new Object[]{bueno, num});
+                    }
+                }
+                if (arreglos.isEmpty()) return;
+                try (PreparedStatement ps = conn.prepareStatement("UPDATE actividades SET indicativo_rc = ? WHERE numeral = ?")) {
+                    for (Object[] a : arreglos) { ps.setString(1, (String) a[0]); ps.setInt(2, (Integer) a[1]); ps.addBatch(); cambiadas++; }
+                    ps.executeBatch();
+                }
+                System.out.println("[RADIOCLUB] actividades con el indicativo corregido segun su banda: " + cambiadas);
+                SwingUtilities.invokeLater(this::actualizarModoRadioclubSegunSeleccion);
+            } catch (Exception e) {
+                System.err.println("No se pudieron repasar los indicativos de las actividades: " + e.getMessage());
+            }
+        }, "IndicativosActividades");
+        t.setDaemon(true);
+        t.start();
+    }
+
     /** Cuánto lleva la sincronización que está en marcha (0 a 100), para la ventana del arranque. */
     volatile int progresoSync = 0;
 
@@ -1540,6 +1585,7 @@ class Radioclub {
     /** Al arrancar: primero el radioclub y luego mis ordenadores (una detrás de otra), con una ventanita y una barra ámbar. */
     void sincronizarAlArrancar() {
         completarListaCBUnaVez();
+        corregirIndicativosDeActividades();
         arrancarSyncPeriodica();
         boolean rc = syncActivo(), op = syncOpActivo();
         if (!rc && !op) return;
@@ -4562,6 +4608,42 @@ class Radioclub {
                 break;
             }
         }
+    }
+
+    /**
+     * Deja en el desplegable solo los indicativos que valen para esa banda: en banda ciudadana el de CB,
+     * y en las demás el de HF o el ESPECIAL. Devuelve falso si el radioclub no tiene ninguno para esa banda.
+     * Con banda vacía (actividades por puntos, que no tienen una sola banda) se dejan todos.
+     */
+    boolean filtrarIndicativosPorBanda(JComboBox<String> combo, String banda) {
+        if (combo == null) return true;
+        java.util.List<String> todos = opcionesIndicativoRadioclub();
+        boolean cb = "CB".equalsIgnoreCase(banda == null ? "" : banda.trim());
+        boolean sinBanda = banda == null || banda.isBlank();
+        Object antes = combo.getSelectedItem();
+        java.util.List<String> valen = new ArrayList<>();
+        for (String o : todos) {
+            if (sinBanda) valen.add(o);
+            else if (cb && o.startsWith("CB:")) valen.add(o);
+            else if (!cb && !o.startsWith("CB:")) valen.add(o);
+        }
+        combo.removeAllItems();
+        for (String o : valen) combo.addItem(o);
+        if (valen.isEmpty()) return false;
+        // Si el que estaba sigue valiendo, se respeta
+        if (antes != null && valen.contains(antes.toString())) combo.setSelectedItem(antes.toString());
+        else combo.setSelectedIndex(0);
+        return true;
+    }
+
+    /** Lo que se le dice al usuario cuando el radioclub no tiene indicativo para esa banda. */
+    String faltaIndicativoPara(String banda) {
+        boolean cb = "CB".equalsIgnoreCase(banda == null ? "" : banda.trim());
+        return cb
+                ? "Esta actividad es de banda ciudadana, pero " + nombreRadioclub() + " no tiene indicativo de CB.\n\n"
+                  + "Ponlo en Mi Estación → Radioclub → Datos del radioclub y vuelve a intentarlo."
+                : "Esta actividad no es de banda ciudadana, pero " + nombreRadioclub() + " no tiene indicativo de radioaficionado.\n\n"
+                  + "Ponlo en Mi Estación → Radioclub → Datos del radioclub y vuelve a intentarlo.";
     }
 
     /**

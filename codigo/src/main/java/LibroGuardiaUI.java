@@ -2693,7 +2693,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.53";
+    static final String VERSION_APP = "1.54";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -7154,10 +7154,24 @@ public class LibroGuardiaUI extends JFrame {
         filaIndRCAct.add(cbIndRCAct);
         filaIndRCAct.setVisible(false);
 
+        // El indicativo tiene que ir con la banda: en CB el de banda ciudadana, y en las demás el de radioaficionado
+        JLabel avisoIndRC = new JLabel(" ");
+        avisoIndRC.setForeground(new Color(255, 150, 90));
+        avisoIndRC.setFont(avisoIndRC.getFont().deriveFont(Font.PLAIN, 11f));
+        filaIndRCAct.add(avisoIndRC);
+        Runnable ajustarIndRC = () -> {
+            if (!chkActividadRC.isSelected()) { avisoIndRC.setText(" "); return; }
+            String banda = rbSimple.isSelected() && cbBandaSimple.getSelectedItem() != null
+                    ? cbBandaSimple.getSelectedItem().toString() : "";
+            boolean hay = radioclub.filtrarIndicativosPorBanda(cbIndRCAct, banda);
+            avisoIndRC.setText(hay ? " " : "  ⚠ el radioclub no tiene indicativo para esta banda");
+        };
+
         // En las de puntos no hace falta banda ni modo (salen de la tabla de puntos)
         Runnable verBandaModo = () -> {
             filaBandaModo.setVisible(rbSimple.isSelected());
             filaIndRCAct.setVisible(chkActividadRC.isSelected());
+            ajustarIndRC.run();
             tarjetaSimple.repaint();
             tarjetaPuntos.repaint();
             dialogo.pack();
@@ -7165,6 +7179,7 @@ public class LibroGuardiaUI extends JFrame {
         rbSimple.addItemListener(ev -> verBandaModo.run());
         rbPuntos.addItemListener(ev -> verBandaModo.run());
         chkActividadRC.addActionListener(ev -> verBandaModo.run());
+        cbBandaSimple.addActionListener(ev -> ajustarIndRC.run());
 
         int y = 0;
         JPanel filaNombre = new JPanel(new BorderLayout(14, 0));
@@ -7239,6 +7254,13 @@ public class LibroGuardiaUI extends JFrame {
                             "Aviso", JOptionPane.WARNING_MESSAGE);
                     return;
                 }
+            }
+
+            // No se crea una actividad del radioclub sin un indicativo que valga para su banda
+            if (chkActividadRC.isSelected() && cbIndRCAct.getItemCount() == 0) {
+                JOptionPane.showMessageDialog(dialogo, radioclub.faltaIndicativoPara(bandaSimple),
+                        "Actividad del radioclub", JOptionPane.WARNING_MESSAGE);
+                return;
             }
 
             int nuevoNumeral;
@@ -7778,17 +7800,26 @@ public class LibroGuardiaUI extends JFrame {
             g.gridx = 1; g.weightx = 1;
             p.add((Component) filas[i][1], g);
         }
+        // El indicativo tiene que ir con la banda: en CB el de banda ciudadana, y en las demás el de radioaficionado
+        Runnable ajustarIndRc = () -> {
+            if (!(hayRc && chkRc.isSelected())) return;
+            String bandaAhora = cbTipo.getSelectedIndex() == 0 && cbBandaA.getSelectedItem() != null
+                    ? cbBandaA.getSelectedItem().toString() : "";
+            radioclub.filtrarIndicativosPorBanda(cbIndRc, bandaAhora);
+        };
         Runnable visibles = () -> {
             boolean simple = cbTipo.getSelectedIndex() == 0;
             lblBanda.setVisible(simple); cbBandaA.setVisible(simple);
             lblModo.setVisible(simple); cbModoA.setVisible(simple);
             chkRc.setVisible(hayRc);
             lblIndRc.setVisible(hayRc && chkRc.isSelected()); cbIndRc.setVisible(hayRc && chkRc.isSelected());
+            ajustarIndRc.run();
             Window w = SwingUtilities.getWindowAncestor(p);
             if (w != null) w.pack();
         };
         cbTipo.addActionListener(e -> visibles.run());
         chkRc.addActionListener(e -> visibles.run());
+        cbBandaA.addActionListener(e -> ajustarIndRc.run());
         visibles.run();
 
         int r = JOptionPane.showConfirmDialog(padre, p, "Modificar actividad", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
@@ -7800,6 +7831,13 @@ public class LibroGuardiaUI extends JFrame {
             return false;
         }
         boolean porPuntos = cbTipo.getSelectedIndex() == 1;
+        // No se guarda una actividad del radioclub sin un indicativo que valga para su banda
+        if (hayRc && chkRc.isSelected() && cbIndRc.getItemCount() == 0) {
+            JOptionPane.showMessageDialog(padre,
+                    radioclub.faltaIndicativoPara(porPuntos ? "" : String.valueOf(cbBandaA.getSelectedItem())),
+                    "Actividad del radioclub", JOptionPane.WARNING_MESSAGE);
+            return false;
+        }
         String internoNuevo = nombreNuevo + " #" + numeral;
         try (Connection conn = DatabaseManager.conectar()) {
             conn.setAutoCommit(false);
