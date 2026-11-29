@@ -920,6 +920,14 @@ public class LibroGuardiaUI extends JFrame {
                     JMenuItem itemEliminar = new JMenuItem("Eliminar contacto");
                     itemEliminar.addActionListener(a -> eliminarQSOsSeleccionados());
                     menu.add(itemEliminar);
+                    // Rehacer el diploma de este contacto con los datos que tiene ahora
+                    {
+                        final int idDip = (int) idObj;
+                        JMenuItem itemDiploma = new JMenuItem("Rehacer diploma");
+                        itemDiploma.setToolTipText("Vuelve a crear el diploma de este contacto con los datos que tiene ahora en el log");
+                        itemDiploma.addActionListener(a -> rehacerDiplomaDeContacto(idDip, true));
+                        menu.add(itemDiploma);
+                    }
                     // Subir (o volver a subir) este contacto a los servicios online marcados
                     JMenuItem itemSubir = new JMenuItem("Subir a los servicios online");
                     final int idSubir = (int) idObj;
@@ -1023,6 +1031,7 @@ public class LibroGuardiaUI extends JFrame {
                                 String.valueOf(modeloTabla.getValueAt(row, 3)), false);
                         actualizarQSOEnBaseDatos(idQso, "fecha", u[0]);
                         actualizarQSOEnBaseDatos(idQso, "hora", u[1]);
+                        rehacerDiplomaDeContacto(idQso, false);   // la fecha y la hora salen en el diploma
                         return;
                     }
                     String nuevoValor = (String) modeloTabla.getValueAt(row, column);
@@ -1041,6 +1050,8 @@ public class LibroGuardiaUI extends JFrame {
                     if (campoBD.equals("nombre") || campoBD.equals("qth")) {
                         propagarEdicionADirectorioCB("(SELECT indicativo FROM qsos WHERE id = " + idQso + ")", campoBD, nuevoValor);
                     }
+                    // Si lo corregido sale en el diploma, el diploma se rehace con los datos nuevos
+                    if (campoSaleEnElDiploma(campoBD)) rehacerDiplomaDeContacto(idQso, false);
                 }
             }
         });
@@ -2699,7 +2710,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.60";
+    static final String VERSION_APP = "1.61";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -10337,6 +10348,61 @@ public class LibroGuardiaUI extends JFrame {
             JOptionPane.showMessageDialog(this,
                     "Error al guardar en la base de datos: " + ex.getMessage(),
                     "Error", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    /** Campos del contacto que salen en el diploma: si cambia alguno, el diploma hay que rehacerlo. */
+    private static final java.util.Set<String> CAMPOS_DEL_DIPLOMA =
+            java.util.Set.of("indicativo", "nombre", "qth", "banda", "modo", "fecha", "hora", "freq_tx",
+                    "rst_sent", "rst_rcvd");
+
+    /** ¿Ese campo del contacto sale en el diploma? */
+    static boolean campoSaleEnElDiploma(String campo) {
+        return campo != null && CAMPOS_DEL_DIPLOMA.contains(campo.trim().toLowerCase());
+    }
+
+    /**
+     * Rehace el diploma de un contacto con los datos que tiene ahora en el log.
+     * Se usa al corregir un contacto y con la opción «Rehacer diploma» del botón derecho.
+     * Devuelve false si ese contacto no lleva diploma (la actividad no lo tiene configurado).
+     */
+    boolean rehacerDiplomaDeContacto(int idQso, boolean avisarSiNoHay) {
+        try (Connection conn = DatabaseManager.conectar();
+             PreparedStatement ps = conn.prepareStatement(
+                     "SELECT indicativo, fecha, hora, banda, modo, COALESCE(rst_sent,''), COALESCE(rst_rcvd,''), "
+                             + "COALESCE(qth,''), COALESCE(nombre,''), COALESCE(freq_tx,''), COALESCE(actividad,''), "
+                             + "COALESCE(actividad_numeral,0) FROM qsos WHERE id = ?")) {
+            ps.setInt(1, idQso);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) return false;
+                int numeral = rs.getInt(12);
+                if (numeral <= 0 || ConfigApp.get("DIPLOMA_CFG_" + numeral, "").isEmpty()) {
+                    if (avisarSiNoHay) JOptionPane.showMessageDialog(this,
+                            "Este contacto no lleva diploma: su actividad no tiene ninguno configurado.",
+                            "Rehacer diploma", JOptionPane.INFORMATION_MESSAGE);
+                    return false;
+                }
+                Map<String, String> q = new HashMap<>();
+                q.put("CALL", rs.getString(1) == null ? "" : rs.getString(1).trim().toUpperCase());
+                String f = rs.getString(2) == null ? "" : rs.getString(2);
+                String[] fp = f.split("/");
+                q.put("QSO_DATE", fp.length == 3 ? fp[2] + fp[1] + fp[0] : f.replace("-", ""));
+                q.put("TIME_ON", rs.getString(3) == null ? "" : rs.getString(3).replace(":", ""));
+                q.put("BAND", rs.getString(4) == null ? "" : rs.getString(4));
+                q.put("MODE", rs.getString(5) == null ? "" : rs.getString(5));
+                q.put("RST_SENT", rs.getString(6));
+                q.put("RST_RCVD", rs.getString(7));
+                q.put("QTH", rs.getString(8));
+                q.put("NAME", rs.getString(9));
+                if (!rs.getString(10).isBlank()) q.put("FREQ", rs.getString(10).trim());
+                GeneradorDiplomaUI.generarAutomatico(numeral, nombreVisibleDeActividad(rs.getString(11)), q,
+                        msg -> SwingUtilities.invokeLater(() -> { if (lblEstado != null) lblEstado.setText(msg); }), true);
+                return true;
+            }
+        } catch (Exception ex) {
+            if (avisarSiNoHay) JOptionPane.showMessageDialog(this,
+                    "No se pudo rehacer el diploma: " + ex.getMessage(), "Rehacer diploma", JOptionPane.ERROR_MESSAGE);
+            return false;
         }
     }
 

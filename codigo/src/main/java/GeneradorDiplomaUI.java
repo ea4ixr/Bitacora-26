@@ -1052,6 +1052,15 @@ public class GeneradorDiplomaUI extends JFrame {
      * Uno por indicativo: si ya existe el PDF de ese indicativo, no se hace otra vez.
      */
     public static void generarAutomatico(int numeral, String actividadVisible, Map<String, String> qso, java.util.function.Consumer<String> aviso) {
+        generarAutomatico(numeral, actividadVisible, qso, aviso, false);
+    }
+
+    /**
+     * Crea el diploma de un contacto. Con rehacer = true se vuelve a crear aunque el PDF ya exista
+     * (se usa al corregir un contacto y con la opción «Rehacer diploma» del botón derecho).
+     */
+    public static void generarAutomatico(int numeral, String actividadVisible, Map<String, String> qso,
+                                         java.util.function.Consumer<String> aviso, boolean rehacer) {
         String cfg = LibroGuardiaUI.ConfigApp.get("DIPLOMA_CFG_" + numeral, "");
         if (cfg.isEmpty() || qso.getOrDefault("CALL", "").isEmpty()) return;
         SwingUtilities.invokeLater(() -> {
@@ -1079,7 +1088,7 @@ public class GeneradorDiplomaUI extends JFrame {
                     String actL = activacion.replaceAll("[\\\\/:*?\"<>|]", "_");
                     String callL = call.replaceAll("[\\\\/:*?\"<>|]", "_");
                     File pdf = new File(destino, !actL.isEmpty() ? callL + " - " + actL + ".pdf" : callL + ".pdf");
-                    if (pdf.exists()) return;   // ese indicativo ya tiene su diploma
+                    if (pdf.exists() && !rehacer) return;   // ese indicativo ya tiene su diploma
                     String problema = gen.comprobarTipografias(java.util.List.of(qso));
                     if (problema != null) {
                         aviso.accept("Diploma de " + call + " no creado: " + problema.replace("\n", " "));
