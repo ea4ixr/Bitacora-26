@@ -388,15 +388,16 @@ final class ProximasActividades {
         }
         JButton bCal = AprenderCw.botonPrin("A mi calendario…");
         bCal.setToolTipText("Añade esta actividad a tu calendario (Google, Outlook, iPhone…)");
+        // Pregunta con botones (el menú desplegable no respondía al pinchar en esta ventana)
         bCal.addActionListener(e -> {
-            JPopupMenu m = new JPopupMenu();
-            JMenuItem g = new JMenuItem("Google Calendar (se abre con la actividad rellenada: pulsa Guardar)");
-            g.addActionListener(x -> abrirNavegador(googleCal(a)));
-            JMenuItem o = new JMenuItem("Outlook, iPhone u otro calendario (guardar .ics y abrirlo)");
-            o.addActionListener(x -> guardarIcs(bCal, a));
-            m.add(g);
-            m.add(o);
-            m.show(bCal, 0, bCal.getHeight());
+            Object[] op = {"Google Calendar", "Outlook, iPhone u otro (.ics)", "Cancelar"};
+            int r = JOptionPane.showOptionDialog(SwingUtilities.getWindowAncestor(bCal),
+                    "<html>¿A qué calendario quieres añadir <b>" + a.nombre() + "</b>?<br><br>"
+                            + "· <b>Google Calendar</b>: se abre en el navegador con la actividad rellenada; pulsa <b>Guardar</b>.<br>"
+                            + "· <b>Outlook, iPhone u otro</b>: se guarda un archivo .ics y se abre con tu calendario.</html>",
+                    "A mi calendario", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, op, op[0]);
+            if (r == 0) abrirNavegador(googleCal(a));
+            else if (r == 1) guardarIcs(bCal, a);
         });
         bts.add(bCal);
         boolean av = avisar().contains(a.aid());

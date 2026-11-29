@@ -72,21 +72,98 @@ public class ControlEmisora {
     }
 
     // ======================= EMISORAS CONFIGURADAS (Configuración > Emisoras) =======================
-    private static final String[] MODELOS_EMISORA = {"Kenwood TS-870", "Kenwood TS-570", "Yaesu FT-891", "Yaesu FT-857", "Otra (solo frecuencia y modo)"};
+    // Versión 1.49: todas las emisoras, con conexión directa (sin OmniRig). Las que no están probadas con la emisora
+    // de verdad (todas menos TS-870, TS-570 y FT-891) se ven en la lista con la marca «EN PRUEBAS».
+    private static final String[] MODELOS_EMISORA = {
+            // Kenwood
+            "Kenwood TS-870", "Kenwood TS-570", "Kenwood TS-590S", "Kenwood TS-590SG", "Kenwood TS-2000", "Kenwood TS-480", "Kenwood TS-890S",
+            "Kenwood TS-850", "Kenwood TS-450S", "Kenwood TS-690S", "Kenwood TS-950S / TS-950SDX", "Kenwood TS-50S", "Kenwood TS-140S",
+            "Kenwood TS-680S", "Kenwood TS-940S",
+            // Yaesu de CAT nuevo (texto)
+            "Yaesu FT-891", "Yaesu FT-991 / FT-991A", "Yaesu FT-710", "Yaesu FTDX10", "Yaesu FTDX101D", "Yaesu FTDX101MP",
+            "Yaesu FT-DX3000", "Yaesu FT-DX1200", "Yaesu FT-DX5000", "Yaesu FT-DX9000", "Yaesu FT-2000", "Yaesu FT-950", "Yaesu FT-450 / FT-450D",
+            // Yaesu «todo modo»
+            "Yaesu FT-817 / FT-818", "Yaesu FT-857 / FT-857D", "Yaesu FT-897 / FT-897D", "Yaesu FT-847",
+            // Yaesu de HF antiguas
+            "Yaesu FT-840", "Yaesu FT-890", "Yaesu FT-900", "Yaesu FT-600", "Yaesu FT-920", "Yaesu FT-990 (ROM 1.3)", "Yaesu FT-1000D",
+            "Yaesu FT-1000MP / MARK-V", "Yaesu FT-100 / FT-100D",
+            // Icom
+            "Icom IC-7300", "Icom IC-7300MK2", "Icom IC-705", "Icom IC-9700", "Icom IC-7610", "Icom IC-7100", "Icom IC-905", "Icom IC-7851",
+            "Icom IC-7760", "Icom IC-7000", "Icom IC-7200", "Icom IC-7410", "Icom IC-7600", "Icom IC-7700", "Icom IC-7800", "Icom IC-9100",
+            "Icom IC-718", "Icom IC-746", "Icom IC-746PRO", "Icom IC-756", "Icom IC-756PRO", "Icom IC-756PROII", "Icom IC-756PROIII",
+            "Icom IC-703", "Icom IC-706", "Icom IC-706MKII", "Icom IC-706MKIIG", "Icom IC-910", "Icom IC-735", "Icom IC-820H", "Icom IC-821H",
+            // Xiegu (hablan como Icom)
+            "Xiegu G90 (CI-V como Icom)", "Xiegu X6100 (CI-V como Icom)", "Xiegu X6200 (CI-V como Icom)", "Xiegu X5105 (CI-V como Icom)",
+            "Xiegu X108G (CI-V como Icom)",
+            // Elecraft y otras compatibles con Kenwood
+            "Elecraft K3 / K3S", "Elecraft KX3", "Elecraft KX2", "Elecraft K4", "Elecraft K2",
+            "Lab599 TX-500", "QRP Labs QDX / QMX",
+            "Otra (solo frecuencia y modo)"};
+
+    /** Lista de modelos: las que no están probadas con la emisora de verdad llevan detrás «EN PRUEBAS» (en ámbar). */
+    private JComboBox<String> comboModelos() {
+        JComboBox<String> cb = new JComboBox<>(MODELOS_EMISORA);
+        cb.setMaximumRowCount(16);
+        cb.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
+                String m = String.valueOf(value);
+                boolean enPruebas = !m.startsWith("Otra") && !RigDirecto.probada(m);
+                String color = String.format("#%06X", app.TEMA_AMBAR.getRGB() & 0xFFFFFF);
+                Object texto = enPruebas ? "<html>" + m + " &nbsp;<font color='" + color + "'><b>EN PRUEBAS</b></font></html>" : m;
+                return super.getListCellRendererComponent(list, texto, index, isSelected, cellHasFocus);
+            }
+        });
+        return cb;
+    }
+
+    /** Aviso para las emisoras en pruebas (hechas según el manual, sin probar con la emisora de verdad). */
+    static String avisoEnPruebas(String m) {
+        if (m == null || m.startsWith("Otra") || RigDirecto.probada(m)) return "";
+        return "EN PRUEBAS: hecha según el manual de la emisora, todavía sin probar con una de verdad. Si te funciona (o no), avísanos.";
+    }
+
+    /** Elecraft: hablan casi como la Kenwood TS-870 (mismas órdenes de texto), con su propio AGC. */
+    static boolean esElecraft(String m) { return m.startsWith("Elecraft"); }
+
+    /** Icom (y Xiegu, que hablan como Icom): órdenes CI-V en bytes, no en texto. */
+    static boolean esIcom(String m) { return m.startsWith("Icom") || m.startsWith("Xiegu"); }
+
+    /** Dirección CI-V de fábrica de cada modelo (la que viene puesta en el menú CI-V de la emisora), comprobada con Hamlib. */
+    static int direccionCiv(String m) { return RigDirecto.direccionCiv(m); }
+
+    /** Yaesu con el CAT «nuevo» (texto que acaba en ";", como la FT-891). Cada modelo con sus órdenes (ver RigDirecto). */
+    static boolean esYaesuNuevo(String m) { return RigDirecto.esYaesuTexto(m); }
+
+    /** Kenwood modernas (TS-590, TS-2000, TS-480): como la TS-570, pero AG y SQ llevan un 0 delante del valor. */
+    static boolean esKenwoodNuevo(String m) { return m.contains("TS-590") || m.contains("TS-2000") || m.contains("TS-480"); }
+
+    /** Nombre corto del modelo (para los avisos): «TS-590SG», «FT-991A»… */
+    static String modeloCorto(String m) { return m.replaceFirst("^(Kenwood|Yaesu|Icom|Elecraft)\\s+", ""); }
 
     /** Una emisora de la lista: nombre que le pone el usuario, modelo y número de Rig en OmniRig. */
     static class EmisoraConfig {
         String nombre, modelo;
         int rig;
         boolean activa = true;   // activa = tiene su propia pestaña junto al MAPA
+        // Conexión: "O" = por OmniRig (como siempre), "D" = directa por su puerto COM (sin OmniRig)
+        String conexion = "O", puerto = "";
+        int baudios = 0;
+        boolean directa() { return "D".equals(conexion) && RigDirecto.admite(modelo) && !puerto.isBlank() && baudios > 0; }
         EmisoraConfig(String nombre, String modelo, int rig) { this.nombre = nombre; this.modelo = modelo; this.rig = rig; }
-        boolean es570() { return modelo.contains("570"); }
-        boolean es891() { return modelo.contains("891"); }
-        boolean conMandos() { return modelo.contains("870") || modelo.contains("570") || modelo.contains("891"); }
+        boolean es570() { return modelo.contains("570") || esKenwoodNuevo(modelo); }   // las Kenwood modernas usan sus mismos filtros
+        boolean es891() { return modelo.contains("FT-891"); }   // solo la FT-891 tiene sus mandos y órdenes propias
+        boolean conMandos() {
+            return modelo.contains("TS-870") || es570() || es891() || esYaesuNuevo(modelo) || RigDirecto.icomConMandos(modelo)
+                    || (esElecraft(modelo) && !modelo.contains("K2"));
+        }
     }
 
     private boolean panelEs570 = false;
     private boolean panelEs891 = false;
+    private boolean panelYaesuGen = false;   // Yaesu de CAT nuevo que no es la FT-891: panel con las órdenes comprobadas
+    private boolean panelKenwoodNuevo = false;   // TS-590 / TS-2000 / TS-480: "AG0xxx;" y "SQ0xxx;"
+    private String panelModelo = "";
     // Yaesu FT-891: anchos de filtro (orden SH, la opción 01 es el primer valor) y desplazamiento IF (orden IS)
     private static final int[] FT891_SSB_ANCHO = {200, 400, 600, 850, 1100, 1350, 1500, 1650, 1800, 1950, 2100,
             2200, 2300, 2400, 2500, 2600, 2700, 2800, 2900, 3000, 3200};
@@ -99,8 +176,9 @@ public class ControlEmisora {
 
     /** Con qué se pregunta (y se reconoce la respuesta) de una orden: "AG" o, en la FT-891, "AG0". */
     private String claveLectura(String orden) {
+        if (panelKenwoodNuevo && (orden.startsWith("AG0") || orden.startsWith("SQ0"))) return orden.substring(0, 3);
         if (panelEs891 && orden.length() >= 4 && (orden.startsWith("CO0") || orden.startsWith("BP0"))) return orden.substring(0, 4);
-        if (panelEs891 && orden.length() >= 3 && Character.isDigit(orden.charAt(2))
+        if ((panelEs891 || panelYaesuGen) && orden.length() >= 3 && Character.isDigit(orden.charAt(2))
                 && FT891_CON_P1.contains(orden.substring(0, 2))) return orden.substring(0, 3);
         return orden.substring(0, 2);
     }
@@ -117,6 +195,11 @@ public class ControlEmisora {
             try { rig = Integer.parseInt(c[2].trim()); } catch (NumberFormatException e) { rig = 1; }
             EmisoraConfig e = new EmisoraConfig(c[0], c[1], Math.max(1, Math.min(4, rig)));
             if (c.length >= 4) e.activa = !"0".equals(c[3].trim());
+            if (c.length >= 7) {
+                e.conexion = "D".equals(c[4].trim()) ? "D" : "O";
+                e.puerto = c[5].trim();
+                try { e.baudios = Integer.parseInt(c[6].trim()); } catch (NumberFormatException ignored) { }
+            }
             lista.add(e);
         }
         return lista;
@@ -127,6 +210,8 @@ public class ControlEmisora {
         for (EmisoraConfig e : lista) {
             if (sb.length() > 0) sb.append("\n");
             sb.append(e.nombre.replace("|", " ").replace("\n", " ")).append("|").append(e.modelo).append("|").append(e.rig).append("|").append(e.activa ? "1" : "0");
+            if ("D".equals(e.conexion) || !e.puerto.isBlank())
+                sb.append("|").append(e.conexion).append("|").append(e.puerto).append("|").append(e.baudios);
         }
         LibroGuardiaUI.ConfigApp.put("EMISORAS", sb.toString());
         emisoraActivaLeida = false;
@@ -153,7 +238,7 @@ public class ControlEmisora {
     /** ¿Se leen los mandos (S-meter, filtros...) de la emisora? */
     private boolean leerMandosDeEmisora() {
         EmisoraConfig activa = emisoraActiva();
-        if (activa != null) return activa.conMandos();
+        if (activa != null) return activa.conMandos() && !esIcom(activa.modelo);   // a las Icom no se les preguntan (CI-V)
         String mod = modeloRig == null ? "" : modeloRig.toUpperCase();
         return mod.contains("870");
     }
@@ -224,12 +309,64 @@ public class ControlEmisora {
             if (sel >= 0 && sel < modelo.size()) jl.setSelectedIndex(sel);
         };
         pintarLista.run();
+        // Cada emisora como una tarjeta (como en el boceto): antena, nombre, «OmniRig · Rig N», EN USO / ACTIVA y lápiz
+        final Color FONDO_PASO = new Color(36, 50, 74), FONDO_TARJ = new Color(27, 38, 56), BORDE = new Color(62, 80, 108), SUAVE = new Color(169, 186, 211);
+        jl.setBackground(FONDO_PASO);
+        jl.setFixedCellHeight(58);
+        jl.setCellRenderer((list, valor, idx, elegida, foco) -> {
+            EmisoraConfig em = idx < lista.size() ? lista.get(idx) : null;
+            boolean enUso = idx == activa[0];
+            JPanel tarj = new JPanel(new BorderLayout(10, 0)) {
+                @Override protected void paintComponent(Graphics g) {
+                    Graphics2D g2 = (Graphics2D) g.create();
+                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    g2.setColor(FONDO_PASO);
+                    g2.fillRect(0, 0, getWidth(), getHeight());
+                    g2.setColor(elegida ? new Color(36, 54, 82) : FONDO_TARJ);
+                    g2.fillRoundRect(1, 3, getWidth() - 3, getHeight() - 7, 14, 14);
+                    g2.setColor(enUso ? LibroGuardiaUI.TEMA_AMBAR : elegida ? SUAVE : BORDE);
+                    g2.setStroke(new BasicStroke(enUso ? 2f : 1f));
+                    g2.drawRoundRect(1, 3, getWidth() - 3, getHeight() - 7, 14, 14);
+                    // antena
+                    g2.setColor(enUso ? LibroGuardiaUI.TEMA_AMBAR : SUAVE);
+                    g2.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    int cx = 24, cy = getHeight() / 2;
+                    g2.drawLine(cx, cy - 6, cx - 6, cy + 11);
+                    g2.drawLine(cx, cy - 6, cx + 6, cy + 11);
+                    g2.drawLine(cx - 4, cy + 5, cx + 4, cy + 5);
+                    g2.fillOval(cx - 2, cy - 9, 5, 5);
+                    g2.drawArc(cx - 9, cy - 15, 18, 14, 30, 120);
+                    g2.dispose();
+                }
+            };
+            tarj.setOpaque(false);
+            tarj.setBorder(BorderFactory.createEmptyBorder(6, 46, 6, 12));
+            JPanel textos = new JPanel(new GridLayout(2, 1));
+            textos.setOpaque(false);
+            JLabel n = new JLabel(em == null ? String.valueOf(valor) : em.nombre);
+            n.setFont(new Font("Arial", Font.PLAIN, 14));
+            n.setForeground(new Color(232, 238, 248));
+            JLabel sub = new JLabel(em == null ? "" : em.directa() ? "Directa · " + em.puerto + " · " + em.baudios : "OmniRig · Rig " + em.rig);
+            sub.setFont(new Font("Arial", Font.PLAIN, 12));
+            sub.setForeground(SUAVE);
+            textos.add(n); textos.add(sub);
+            tarj.add(textos, BorderLayout.CENTER);
+            JPanel der = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 9));
+            der.setOpaque(false);
+            if (enUso) der.add(etiquetaEmisora("EN USO", LibroGuardiaUI.TEMA_AMBAR, FONDO_TARJ));
+            if (em != null) der.add(em.activa ? etiquetaEmisora("ACTIVA", new Color(31, 90, 58), new Color(191, 232, 204))
+                    : etiquetaEmisora("NO ACTIVA", new Color(55, 66, 84), SUAVE));
+            JLabel lapiz = new JLabel("  ✎");
+            lapiz.setFont(new Font("Dialog", Font.PLAIN, 16));
+            lapiz.setForeground(new Color(232, 238, 248));
+            der.add(lapiz);
+            tarj.add(der, BorderLayout.EAST);
+            return tarj;
+        });
 
-        JLabel ayuda = new JLabel("<html>Cada emisora <b>ACTIVA</b> tiene su propia pestaña junto al MAPA: al pulsarla, el programa pasa a comunicar con ella.<br>"
-                + "El <b>Rig</b> es el número que tiene esa emisora en OmniRig (Rig 1 o Rig 2).<br>"
-                + "<b>Kenwood TS-570:</b> en OmniRig hay que configurarla como <b>TS-2000</b>.</html>");
+        JLabel ayuda = new JLabel("Pincha una para usarla. Cada emisora activa tiene su pestaña junto al MAPA.");
         ayuda.setFont(new Font("Arial", Font.PLAIN, 12));
-        ayuda.setBorder(BorderFactory.createEmptyBorder(10, 12, 0, 12));
+        ayuda.setForeground(SUAVE);
 
         JButton btnAnadir = new JButton("Añadir"), btnEditar = new JButton("Editar"), btnBorrar = new JButton("Borrar");
         JButton btnUsar = new JButton("Usar esta emisora"), btnCerrar = new JButton("Cerrar");
@@ -290,11 +427,24 @@ public class ControlEmisora {
         });
         btnCerrar.addActionListener(e -> dialogo.dispose());
         jl.addMouseListener(new MouseAdapter() {
-            @Override public void mouseClicked(MouseEvent e) { if (e.getClickCount() == 2) btnEditar.doClick(); }
+            @Override public void mouseClicked(MouseEvent e) {
+                int i = jl.locationToIndex(e.getPoint());
+                if (i < 0 || !jl.getCellBounds(i, i).contains(e.getPoint())) return;
+                if (e.getClickCount() == 2 || e.getX() > jl.getWidth() - 40) { jl.setSelectedIndex(i); btnEditar.doClick(); }   // lápiz o doble clic: editar
+            }
         });
-
-        JPanel botones = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        for (JButton b : new JButton[]{btnAnadir, btnEditar, btnBorrar, btnActivar, btnUsar, btnCerrar}) botones.add(b);
+        btnAnadir.setText("+ Añadir emisora");
+        btnActivar.setText("Activar / desactivar");
+        btnUsar.setBackground(new Color(34, 139, 34));
+        btnUsar.setForeground(Color.WHITE);
+        btnUsar.setFont(btnUsar.getFont().deriveFont(Font.BOLD));
+        JPanel botones = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 8));
+        JButton btnInforme = new JButton("Mi emisora no funciona");
+        btnInforme.setToolTipText("Envía a Bitácora 26 el registro de la conexión con la emisora para ver qué falla y corregirlo");
+        btnInforme.addActionListener(e -> enviarInformeCat(dialogo));
+        botones.add(btnInforme);
+        botones.add(btnCerrar);
+        botones.add(btnUsar);
         // Qué OmniRig usar (si en el ordenador están instalados el 1 y el 2)
         String[] versiones = {"AUTO", "1", "2"};
         JComboBox<String> cbOmni = new JComboBox<>(new String[]{"El que diga Windows (como hasta ahora)",
@@ -310,6 +460,7 @@ public class ControlEmisora {
                     "OmniRig", JOptionPane.INFORMATION_MESSAGE);
         });
         JPanel filaOmni = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        filaOmni.setOpaque(false);
         filaOmni.add(new JLabel("OmniRig que usa Bitácora 26:"));
         filaOmni.add(cbOmni);
         // Conectar el CAT solo al abrir el programa (con la emisora en uso), o no
@@ -317,10 +468,41 @@ public class ControlEmisora {
                 !"0".equals(LibroGuardiaUI.ConfigApp.get("CAT_AUTO_ARRANQUE", "1")));
         chkCatAuto.setToolTipText("Marcado: al abrir el programa se conecta solo con la emisora en uso. Sin marcar: pulsa «Conectar CAT» cuando quieras.");
         chkCatAuto.addActionListener(e -> LibroGuardiaUI.ConfigApp.put("CAT_AUTO_ARRANQUE", chkCatAuto.isSelected() ? "1" : "0"));
-        filaOmni.add(Box.createHorizontalStrut(18));
-        filaOmni.add(chkCatAuto);
-        JScrollPane sp = new JScrollPane(jl);
-        sp.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createEmptyBorder(0, 12, 0, 12), sp.getBorder()));
+        chkCatAuto.setOpaque(false);
+        JScrollPane spLista = new JScrollPane(jl);
+        spLista.setBorder(null);
+        spLista.getViewport().setBackground(FONDO_PASO);
+        spLista.setPreferredSize(new Dimension(600, Math.max(2, Math.min(5, lista.size())) * 58));
+        // Paso 1 · Mis emisoras
+        JPanel paso1 = pasoEmisoras("1 · Mis emisoras");
+        JPanel filaBot1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        filaBot1.setOpaque(false);
+        filaBot1.add(btnAnadir); filaBot1.add(btnActivar); filaBot1.add(btnBorrar);
+        JPanel c1 = new JPanel(new BorderLayout(0, 6));
+        c1.setOpaque(false);
+        c1.add(ayuda, BorderLayout.NORTH);
+        c1.add(spLista, BorderLayout.CENTER);
+        c1.add(filaBot1, BorderLayout.SOUTH);
+        paso1.add(c1, BorderLayout.CENTER);
+        // Paso 2 · Conexión
+        JPanel paso2 = pasoEmisoras("2 · Configuración de OmniRig en Bitácora 26");
+        JPanel c2 = new JPanel(new GridLayout(3, 1, 0, 2));
+        c2.setOpaque(false);
+        JLabel nota570 = new JLabel("Kenwood TS-570: en OmniRig hay que configurarla como TS-2000.");
+        nota570.setFont(new Font("Arial", Font.PLAIN, 12));
+        nota570.setForeground(SUAVE);
+        JPanel filaChk = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
+        filaChk.setOpaque(false);
+        filaChk.add(chkCatAuto);
+        c2.add(filaOmni); c2.add(filaChk); c2.add(nota570);
+        paso2.add(c2, BorderLayout.CENTER);
+        JPanel pasos = new JPanel();
+        pasos.setLayout(new BoxLayout(pasos, BoxLayout.Y_AXIS));
+        pasos.setBorder(BorderFactory.createEmptyBorder(10, 12, 0, 12));
+        pasos.add(paso1);
+        pasos.add(Box.createVerticalStrut(10));
+        pasos.add(paso2);
+        JPanel sp = pasos;
         // Sin ninguna emisora: en vez de la lista vacía, una bienvenida con un solo botón (como en la propuesta)
         JPanel bienvenida = new JPanel(new GridBagLayout());
         GridBagConstraints gb = new GridBagConstraints();
@@ -368,9 +550,8 @@ public class ControlEmisora {
         Runnable verVacia = () -> {
             boolean vacia = lista.isEmpty();
             cartasEm.show(centroEm, vacia ? "VACIA" : "LISTA");
-            ayuda.setVisible(!vacia);
             if (pie[0] != null) pie[0].setVisible(!vacia);
-            if (pie[0] != null) dialogo.setSize(vacia ? new Dimension(720, 390) : new Dimension(860, 420));
+            if (pie[0] != null) { if (vacia) dialogo.setSize(new Dimension(720, 390)); else { spLista.setPreferredSize(new Dimension(600, Math.max(2, Math.min(5, lista.size())) * 58)); dialogo.pack(); dialogo.setSize(Math.max(720, dialogo.getWidth()), dialogo.getHeight()); } }
         };
         modelo.addListDataListener(new javax.swing.event.ListDataListener() {
             public void intervalAdded(javax.swing.event.ListDataEvent e) { verVacia.run(); }
@@ -378,17 +559,89 @@ public class ControlEmisora {
             public void contentsChanged(javax.swing.event.ListDataEvent e) { verVacia.run(); }
         });
         verVacia.run();
-        dialogo.add(ayuda, BorderLayout.NORTH);
         dialogo.add(centroEm, BorderLayout.CENTER);
-        JPanel pieEmisoras = new JPanel(new GridLayout(2, 1));
-        pieEmisoras.add(filaOmni);
-        pieEmisoras.add(botones);
+        JPanel pieEmisoras = new JPanel(new BorderLayout());
+        pieEmisoras.setBorder(BorderFactory.createEmptyBorder(0, 6, 6, 6));
+        pieEmisoras.add(botones, BorderLayout.EAST);
         dialogo.add(pieEmisoras, BorderLayout.SOUTH);
         pie[0] = pieEmisoras;
         verVacia.run();
         dialogo.setLocationRelativeTo(app);
         dialogo.setVisible(true);
         rehacerPestanasEmisora();   // al cerrar: una pestaña por cada emisora activa
+    }
+
+    /** Caja de un paso (fondo azul oscuro y título en ámbar), como en el resto del programa. */
+    static JPanel pasoEmisoras(String titulo) {
+        JPanel p = new JPanel(new BorderLayout(0, 6)) {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(new Color(36, 50, 74));
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 16, 16);
+                g2.dispose();
+            }
+        };
+        p.setOpaque(false);
+        p.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+        JLabel t = new JLabel(titulo);
+        t.setFont(new Font("Arial", Font.BOLD, 14));
+        t.setForeground(LibroGuardiaUI.TEMA_AMBAR);
+        p.add(t, BorderLayout.NORTH);
+        return p;
+    }
+
+    /** Un paso de Configurar Cascada: filas «texto | control» y una explicación en gris al final. */
+    private static JPanel pasoCascada(String titulo, Object[][] filas, String ayuda) {
+        JPanel paso = pasoEmisoras(titulo);
+        JPanel cuerpo = new JPanel(new GridBagLayout());
+        cuerpo.setOpaque(false);
+        GridBagConstraints g = new GridBagConstraints();
+        g.insets = new Insets(3, 0, 3, 8);
+        g.anchor = GridBagConstraints.WEST;
+        int y = 0;
+        for (Object[] f : filas) {
+            g.gridy = y++;
+            if (f[0] == null) {
+                g.gridx = 0; g.gridwidth = 2; g.fill = GridBagConstraints.NONE; g.weightx = 0;
+                cuerpo.add((Component) f[1], g);
+                g.gridwidth = 1;
+                continue;
+            }
+            g.gridx = 0; g.fill = GridBagConstraints.NONE; g.weightx = 0;
+            Component et = f[0] instanceof Component c ? c : new JLabel(String.valueOf(f[0]));
+            if (et instanceof JComponent jc) jc.setPreferredSize(new Dimension(220, jc.getPreferredSize().height));
+            cuerpo.add(et, g);
+            g.gridx = 1; g.fill = GridBagConstraints.HORIZONTAL; g.weightx = 1;
+            cuerpo.add((Component) f[1], g);
+        }
+        JLabel nota = new JLabel(ayuda);
+        nota.setFont(new Font("Arial", Font.PLAIN, 12));
+        nota.setForeground(new Color(169, 186, 211));
+        g.gridy = y; g.gridx = 0; g.gridwidth = 2; g.fill = GridBagConstraints.NONE; g.weightx = 0;
+        g.insets = new Insets(6, 0, 0, 0);
+        cuerpo.add(nota, g);
+        paso.add(cuerpo, BorderLayout.CENTER);
+        paso.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return paso;
+    }
+
+    /** Etiqueta redondeada (EN USO, ACTIVA...). */
+    private static JLabel etiquetaEmisora(String texto, Color fondo, Color letra) {
+        JLabel l = new JLabel(texto) {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(fondo);
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), getHeight(), getHeight());
+                g2.dispose();
+                super.paintComponent(g);
+            }
+        };
+        l.setFont(new Font("Arial", Font.BOLD, 11));
+        l.setForeground(letra);
+        l.setBorder(BorderFactory.createEmptyBorder(3, 9, 3, 9));
+        return l;
     }
 
     /** Ventanita para escribir el nombre, el modelo y el Rig de una emisora. Devuelve null si se cancela. */
@@ -414,8 +667,15 @@ public class ControlEmisora {
 
     /** Cómo se llama el modelo en la lista de OmniRig («Rig type»). */
     private static String tipoOmniRig(String modelo) {
-        return modelo.contains("570") ? "TS-2000" : modelo.contains("870") ? "TS-870" : modelo.contains("891") ? "FT-891"
-                : modelo.contains("857") ? "FT-857" : "el modelo de tu emisora";
+        if (modelo.contains("570")) return "TS-2000";
+        if (modelo.contains("TS-590SG")) return "TS-590SG";
+        if (modelo.contains("TS-590")) return "TS-590S";
+        if (modelo.contains("Kenwood") || modelo.contains("Yaesu")) return modeloCorto(modelo).replace(" / ", " o ");
+        if (modelo.startsWith("Icom")) return modeloCorto(modelo);
+        if (esElecraft(modelo)) return modelo.contains("K4") ? "K4" : modelo.contains("KX") ? "KX3" : "K3";
+        if (modelo.contains("G90")) return "IC-7000 (la G90 habla como Icom; dirección CI-V 70h)";
+        if (modelo.contains("X6100")) return "IC-705 (la X6100 habla como Icom; dirección CI-V 70h)";
+        return "el modelo de tu emisora";
     }
 
     /**
@@ -462,20 +722,27 @@ public class ControlEmisora {
         final int rig = rigLibre;
 
         // ---- Paso 1: marca y modelo
-        JComboBox<String> cbModelo = new JComboBox<>(MODELOS_EMISORA);
+        JComboBox<String> cbModelo = comboModelos();
         JTextField txtNombre = new JTextField(18);
         app.aplicarFiltroMayusculas(txtNombre);
         Runnable nombrePorDefecto = () -> {
             String m = String.valueOf(cbModelo.getSelectedItem());
             txtNombre.setText(m.startsWith("Otra") ? "MI EMISORA" : m.substring(m.indexOf(' ') + 1).toUpperCase());
         };
-        cbModelo.addActionListener(e -> nombrePorDefecto.run());
+        JLabel lblEnPruebas = texto.apply(" ");
+        lblEnPruebas.setForeground(app.TEMA_AMBAR);
+        Runnable verEnPruebas = () -> {
+            String aviso = avisoEnPruebas(String.valueOf(cbModelo.getSelectedItem()));
+            lblEnPruebas.setText("<html><div style='width:470px'>" + (aviso.isEmpty() ? "&nbsp;" : aviso) + "</div></html>");
+        };
+        cbModelo.addActionListener(e -> { nombrePorDefecto.run(); verEnPruebas.run(); });
         nombrePorDefecto.run();
+        verEnPruebas.run();
         JLabel lMarca = new JLabel("Marca y modelo:"), lNom = new JLabel("Nombre:");
         lNom.setPreferredSize(lMarca.getPreferredSize());
         JPanel p1 = columna.apply(new JComponent[]{
                 texto.apply("Elige la marca y el modelo de tu emisora. El nombre es el que verás en su pestaña (puedes cambiarlo)."),
-                filaH.apply(new JComponent[]{lMarca, cbModelo}), filaH.apply(new JComponent[]{lNom, txtNombre})});
+                filaH.apply(new JComponent[]{lMarca, cbModelo}), filaH.apply(new JComponent[]{lNom, txtNombre}), lblEnPruebas});
         pasos.add(p1, "1");
 
         // ---- Paso 2: puerto (se busca solo) y OmniRig
@@ -483,8 +750,46 @@ public class ControlEmisora {
         lblPuertos.setFont(new Font("Arial", Font.BOLD, 13));
         JLabel lblQuePoner = texto.apply("");
         java.util.concurrent.CountDownLatch soltarOmni = new java.util.concurrent.CountDownLatch(1);
+        // Conexión: directa (recomendada, si el modelo ya la tiene) o por OmniRig
+        JToggleButton tgDirectaA = new JToggleButton("Directa (recomendada)"), tgOmniA = new JToggleButton("Por OmniRig");
+        ButtonGroup grupoConA = new ButtonGroup();
+        for (JToggleButton t : new JToggleButton[]{tgDirectaA, tgOmniA}) {
+            estiloCtrl(t);
+            t.setFont(new Font("Arial", Font.BOLD, 12));
+            t.setMargin(new Insets(4, 10, 4, 10));
+            grupoConA.add(t);
+        }
+        JComboBox<String> cbPuertoA = new JComboBox<>();
+        // El desplegable se llena en el paso 2, cuando la ventana ya está hecha: sin esto se quedaría
+        // del ancho que tenía vacío (una rendija) y no se verían los puertos
+        cbPuertoA.setPrototypeDisplayValue("COM888");
+        JLabel lblDirecta = texto.apply("En «Probar» busco yo solo la velocidad: no hace falta abrir OmniRig ni saber los baudios.");
+        JPanel filaPuertoA = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        filaPuertoA.add(new JLabel("Puerto:"));
+        filaPuertoA.add(cbPuertoA);
+        JPanel[] filaOmniA = new JPanel[1];
+        Runnable verConexion = () -> {
+            boolean puede = RigDirecto.admite(String.valueOf(cbModelo.getSelectedItem()));
+            tgDirectaA.setEnabled(puede);
+            tgDirectaA.setToolTipText(puede ? null : "La conexión directa llegará más adelante para este modelo. De momento, por OmniRig.");
+            if (!puede) tgOmniA.setSelected(true);
+            boolean dir = tgDirectaA.isSelected();
+            filaPuertoA.setVisible(dir);
+            lblDirecta.setVisible(dir);
+            lblQuePoner.setVisible(!dir);
+            if (filaOmniA[0] != null) filaOmniA[0].setVisible(!dir);
+        };
+        tgDirectaA.addActionListener(e -> verConexion.run());
+        tgOmniA.addActionListener(e -> verConexion.run());
         Runnable buscarPuertos = () -> {
             java.util.List<String> l = puertosSerie();
+            Object antes = cbPuertoA.getSelectedItem();
+            cbPuertoA.removeAllItems();
+            for (String c : l) cbPuertoA.addItem(c);
+            if (antes != null && l.contains(antes.toString())) cbPuertoA.setSelectedItem(antes);
+            cbPuertoA.setEnabled(!l.isEmpty());
+            filaPuertoA.revalidate();
+            filaPuertoA.repaint();
             lblPuertos.setForeground(l.isEmpty() ? new Color(255, 120, 110) : VERDE_ENCENDIDO);
             lblPuertos.setText("<html><div style='width:440px'>" + (l.isEmpty() ? "No encuentro ningún puerto: revisa el cable USB (y su driver) y pulsa «Buscar otra vez»."
                     : "Puerto encontrado: " + String.join(", ", l) + (l.size() > 1 ? "<br><font size='3'>(si no sabes cuál es: desenchufa el cable, pulsa «Buscar otra vez» y mira cuál desaparece)</font>" : ""))
@@ -522,9 +827,11 @@ public class ControlEmisora {
             t.setDaemon(true);
             t.start();
         });
+        filaOmniA[0] = filaH.apply(new JComponent[]{bOmni, lblOmni});
         JPanel p2 = columna.apply(new JComponent[]{
+                filaH.apply(new JComponent[]{tgDirectaA, tgOmniA}),
                 texto.apply("Conecta la emisora con su cable y enciéndela. Busco el puerto (COM) donde está:"),
-                lblPuertos, filaH.apply(new JComponent[]{bBuscar}), lblQuePoner, filaH.apply(new JComponent[]{bOmni, lblOmni})});
+                lblPuertos, filaH.apply(new JComponent[]{bBuscar}), filaPuertoA, lblDirecta, lblQuePoner, filaOmniA[0]});
         pasos.add(p2, "2");
 
         // ---- Paso 3: Probar (se lee la frecuencia; no se manda nada a la emisora)
@@ -535,10 +842,40 @@ public class ControlEmisora {
         bProbar.setBackground(app.TEMA_AMBAR);
         bProbar.setForeground(new Color(27, 20, 4));
         final boolean[] probadaBien = {false};
+        final int[] baudiosEncontrados = {0};
         bProbar.addActionListener(e -> {
             bProbar.setEnabled(false);
             lblPrueba.setForeground(app.TEMA_TEXTO);
             lblPrueba.setText("Leyendo la emisora…");
+            if (tgDirectaA.isSelected()) {
+                Object com = cbPuertoA.getSelectedItem();
+                String mod = String.valueOf(cbModelo.getSelectedItem());
+                Thread t = new Thread(() -> {
+                    String res;
+                    boolean bien = false;
+                    try {
+                        if (com == null) throw new Exception("no hay ningún puerto COM: revisa el cable (paso 2)");
+                        if (app.catConectado && RigDirecto.actual != null) throw new Exception("primero desconecta el CAT");
+                        long[] r = RigDirecto.buscarVelocidad(mod, com.toString(), txt -> SwingUtilities.invokeLater(() -> lblPrueba.setText(txt)));
+                        baudiosEncontrados[0] = (int) r[0];
+                        bien = true;
+                        res = "✓ Funciona: leo " + String.format(java.util.Locale.GERMANY, "%,d", r[1]) + " Hz (" + com + " a " + r[0] + " baudios)";
+                    } catch (Exception ex) {
+                        res = "✗ " + ex.getMessage();
+                    }
+                    final String fres = res;
+                    final boolean fbien = bien;
+                    SwingUtilities.invokeLater(() -> {
+                        probadaBien[0] = fbien;
+                        bProbar.setEnabled(true);
+                        lblPrueba.setForeground(fbien ? VERDE_ENCENDIDO : new Color(255, 120, 110));
+                        lblPrueba.setText("<html><div style='width:470px'>" + fres + "</div></html>");
+                    });
+                }, "AsistenteProbarDirecta");
+                t.setDaemon(true);
+                t.start();
+                return;
+            }
             Thread t = new Thread(() -> {
                 String res;
                 boolean bien = false;
@@ -582,7 +919,7 @@ public class ControlEmisora {
                 filaH.apply(new JComponent[]{bProbar}), lblPrueba});
         pasos.add(p3, "3");
 
-        String[] titulos = {"Paso 1 de 3 · Marca y modelo", "Paso 2 de 3 · Puerto", "Paso 3 de 3 · Probar"};
+        String[] titulos = {"Paso 1 de 3 · Marca y modelo", "Paso 2 de 3 · Conexión", "Paso 3 de 3 · Probar"};
         int[] paso = {1};
         JButton bAtras = new JButton("Atrás"), bSig = new JButton("Siguiente"), bCancelar = new JButton("Cancelar");
         final EmisoraConfig[] resultado = {null};
@@ -591,7 +928,12 @@ public class ControlEmisora {
             titulo.setText(titulos[paso[0] - 1]);
             bAtras.setEnabled(paso[0] > 1);
             bSig.setText(paso[0] == 3 ? "Terminar" : "Siguiente");
-            if (paso[0] == 2) buscarPuertos.run();
+            if (paso[0] == 2) {
+                if (tgDirectaA.getSelectedObjects() == null && tgOmniA.getSelectedObjects() == null) tgDirectaA.setSelected(true);
+                buscarPuertos.run();
+                verConexion.run();
+            }
+            if (paso[0] == 3) probadaBien[0] = false;
         };
         bAtras.addActionListener(e -> { paso[0]--; verPaso.run(); });
         bSig.addActionListener(e -> {
@@ -601,6 +943,11 @@ public class ControlEmisora {
                     "Añadir mi emisora", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
             EmisoraConfig nueva = new EmisoraConfig(txtNombre.getText().trim().replace("|", " ").toUpperCase(), String.valueOf(cbModelo.getSelectedItem()), rig);
             nueva.activa = true;
+            if (tgDirectaA.isSelected() && tgDirectaA.isEnabled() && cbPuertoA.getSelectedItem() != null) {
+                nueva.conexion = "D";
+                nueva.puerto = cbPuertoA.getSelectedItem().toString();
+                nueva.baudios = baudiosEncontrados[0] > 0 ? baudiosEncontrados[0] : RigDirecto.baudiosDeFabrica(nueva.modelo);
+            }
             resultado[0] = nueva;
             d.dispose();
         });
@@ -623,7 +970,7 @@ public class ControlEmisora {
 
     private EmisoraConfig pedirDatosEmisora(Component padre, EmisoraConfig actual) {
         JTextField txtNombre = new JTextField(actual == null ? "" : actual.nombre, 22);
-        JComboBox<String> cbModelo = new JComboBox<>(MODELOS_EMISORA);
+        JComboBox<String> cbModelo = comboModelos();
         JComboBox<String> cbRigE = new JComboBox<>(new String[]{"Rig 1", "Rig 2", "Rig 3", "Rig 4"});
         if (actual != null) {
             cbModelo.setSelectedItem(actual.modelo);
@@ -634,31 +981,146 @@ public class ControlEmisora {
         g.insets = new Insets(5, 5, 5, 5);
         g.anchor = GridBagConstraints.WEST;
         g.fill = GridBagConstraints.HORIZONTAL;
-        String[] etiquetas = {"Nombre:", "Modelo:", "Rig en OmniRig:"};
-        JComponent[] campos = {txtNombre, cbModelo, cbRigE};
+        // ---- Conexión: directa (Bitácora 26 habla con la emisora por su cable) u OmniRig
+        JToggleButton tgDirecta = new JToggleButton("Directa (sin OmniRig)"), tgOmni = new JToggleButton("OmniRig");
+        ButtonGroup grupoCon = new ButtonGroup();
+        for (JToggleButton t : new JToggleButton[]{tgDirecta, tgOmni}) {
+            estiloCtrl(t);
+            t.setFont(new Font("Arial", Font.BOLD, 12));
+            t.setMargin(new Insets(4, 10, 4, 10));
+            grupoCon.add(t);
+        }
+        JPanel filaCon = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        filaCon.add(tgDirecta);
+        filaCon.add(tgOmni);
+        JComboBox<String> cbPuerto = new JComboBox<>();
+        cbPuerto.setPrototypeDisplayValue("COM888");
+        for (String c : puertosSerie()) cbPuerto.addItem(c);
+        if (actual != null && !actual.puerto.isBlank() && ((DefaultComboBoxModel<String>) cbPuerto.getModel()).getIndexOf(actual.puerto) < 0) cbPuerto.addItem(actual.puerto);
+        if (actual != null && !actual.puerto.isBlank()) cbPuerto.setSelectedItem(actual.puerto);
+        JComboBox<Integer> cbBaud = new JComboBox<>();
+        for (int v : RigDirecto.VELOCIDADES) cbBaud.addItem(v);
+        cbBaud.setSelectedItem(actual != null && actual.baudios > 0 ? actual.baudios : RigDirecto.baudiosDeFabrica(String.valueOf(cbModelo.getSelectedItem())));
+        JButton bProbar = new JButton("Buscar velocidad y probar");
+        // Resultado de la prueba: dos líneas que se parten por palabras (así el aviso se lee entero)
+        JTextArea lblProbar = new JTextArea(" ");
+        lblProbar.setFont(new Font("Dialog", Font.BOLD, 12));   // "Dialog" tiene ✓ y ✗
+        lblProbar.setLineWrap(true);
+        lblProbar.setWrapStyleWord(true);
+        lblProbar.setEditable(false);
+        lblProbar.setFocusable(false);
+        lblProbar.setOpaque(false);
+        lblProbar.setBorder(null);
+        lblProbar.setPreferredSize(new Dimension(430, 50));   // sitio para tres líneas
+        JPanel cartaD = new JPanel(new GridBagLayout());
+        GridBagConstraints gd = new GridBagConstraints();
+        gd.insets = new Insets(2, 0, 2, 6);
+        gd.anchor = GridBagConstraints.WEST;
+        gd.gridy = 0;
+        cartaD.add(new JLabel("Puerto:"), gd); cartaD.add(cbPuerto, gd);
+        cartaD.add(new JLabel("   Velocidad:"), gd); cartaD.add(cbBaud, gd);
+        gd.gridy = 1; gd.gridx = 0; gd.gridwidth = 4;
+        JPanel filaProbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        filaProbar.add(bProbar);
+        cartaD.add(filaProbar, gd);
+        gd.gridy = 2;
+        cartaD.add(lblProbar, gd);
+        JPanel cartaO = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 2));
+        cartaO.add(new JLabel("Rig en OmniRig:  "));
+        cartaO.add(cbRigE);
+        CardLayout cartasCon = new CardLayout();
+        JPanel huecoCon = new JPanel(cartasCon);
+        huecoCon.add(cartaD, "D");
+        huecoCon.add(cartaO, "O");
+        bProbar.addActionListener(ev -> {
+            Object com = cbPuerto.getSelectedItem();
+            if (com == null) { lblProbar.setForeground(new Color(255, 120, 110)); lblProbar.setText("✗ No hay ningún puerto COM: revisa el cable"); return; }
+            if (app.catConectado && RigDirecto.actual != null) {
+                lblProbar.setForeground(new Color(255, 120, 110));
+                lblProbar.setText("✗ Primero desconecta el CAT");
+                return;
+            }
+            String mod = String.valueOf(cbModelo.getSelectedItem());
+            bProbar.setEnabled(false);
+            lblProbar.setForeground(app.TEMA_TEXTO);
+            lblProbar.setText("Buscando…");
+            Thread t = new Thread(() -> {
+                String res;
+                boolean bien = false;
+                long[] r = null;
+                try {
+                    r = RigDirecto.buscarVelocidad(mod, com.toString(), cbBaud.getSelectedItem() == null ? 0 : (Integer) cbBaud.getSelectedItem(),
+                            txt -> SwingUtilities.invokeLater(() -> lblProbar.setText(txt)));
+                    bien = true;
+                    res = "✓ Contesta: " + String.format(java.util.Locale.GERMANY, "%,d", r[1]) + " Hz (" + r[0] + " baudios)";
+                } catch (Exception ex) {
+                    res = "✗ " + ex.getMessage();
+                }
+                final String fres = res;
+                final boolean fbien = bien;
+                final long[] fr = r;
+                SwingUtilities.invokeLater(() -> {
+                    bProbar.setEnabled(true);
+                    if (fbien) cbBaud.setSelectedItem((int) fr[0]);
+                    lblProbar.setForeground(fbien ? VERDE_ENCENDIDO : new Color(255, 120, 110));
+                    lblProbar.setText(fres);
+                    lblProbar.setToolTipText(fbien ? null : fres);
+                });
+            }, "ProbarEmisoraDirecta");
+            t.setDaemon(true);
+            t.start();
+        });
+
+        String[] etiquetas = {"Nombre:", "Modelo:", "Conexión:"};
+        JComponent[] campos = {txtNombre, cbModelo, filaCon};
         for (int i = 0; i < 3; i++) {
             g.gridy = i; g.gridx = 0; g.weightx = 0;
             p.add(new JLabel(etiquetas[i]), g);
             g.gridx = 1; g.weightx = 1;
             p.add(campos[i], g);
         }
+        g.gridy = 3; g.gridx = 1;
+        p.add(huecoCon, g);
         JCheckBox chkActiva = new JCheckBox("Activa (con su propia pestaña junto al MAPA)", actual == null || actual.activa);
-        g.gridy = 3; g.gridx = 0; g.gridwidth = 2;
+        g.gridy = 4; g.gridx = 0; g.gridwidth = 2;
         p.add(chkActiva, g);
         g.gridwidth = 1;
         JLabel nota = new JLabel(" ");
         nota.setFont(new Font("Arial", Font.ITALIC, 12));
+        nota.setVerticalAlignment(SwingConstants.TOP);
+        nota.setPreferredSize(new Dimension(440, 62));   // sitio fijo para 3 líneas: así no se cortan Aceptar y Cancelar
         Runnable ponerNota = () -> {
             String m = String.valueOf(cbModelo.getSelectedItem());
-            nota.setText(m.contains("570") ? "En OmniRig, esta emisora se configura como TS-2000."
-                    : m.contains("870") ? "En OmniRig, esta emisora se configura como TS-870."
-                    : m.contains("891") ? "En OmniRig, esta emisora se configura como FT-891."
-                    : m.contains("857") ? "<html>En OmniRig, esta emisora se configura como FT-857.<br>Su CAT solo deja controlar frecuencia, modo, VFO, SPLIT y RIT.</html>"
-                    : "Con este modelo solo se controlan la frecuencia y el modo.");
+            boolean puedeDirecta = RigDirecto.admite(m);
+            tgDirecta.setEnabled(puedeDirecta);
+            tgDirecta.setToolTipText(puedeDirecta ? "Bitácora 26 habla con la emisora por su cable: no hace falta OmniRig"
+                    : "La conexión directa llegará más adelante para este modelo. De momento, por OmniRig.");
+            if (!puedeDirecta) tgOmni.setSelected(true);
+            cartasCon.show(huecoCon, tgDirecta.isSelected() ? "D" : "O");
+            String ambar = String.format("#%06X", app.TEMA_AMBAR.getRGB() & 0xFFFFFF);
+            boolean enPruebas = !m.startsWith("Otra") && !RigDirecto.probada(m);
+            String lineaPruebas = enPruebas ? "<br><font color='" + ambar + "'><b>EN PRUEBAS:</b> hecha según el manual, aún sin probar con esta emisora.</font>" : "";
+            if (tgDirecta.isSelected()) {
+                nota.setText("<html>Conexión directa: Bitácora 26 habla con la emisora por su cable, sin OmniRig."
+                        + "<br>Ningún otro programa puede tener abierto ese puerto a la vez." + lineaPruebas + "</html>");
+                return;
+            }
+            boolean sinMandos = RigDirecto.esYaesuViejo(m);
+            nota.setText(m.startsWith("Otra") ? "Con este modelo solo se controlan la frecuencia y el modo."
+                    : "<html>En OmniRig, esta emisora se configura como " + tipoOmniRig(m) + " (o el más parecido de su lista)."
+                    + (sinMandos ? "<br>Su CAT solo deja controlar frecuencia y modo (y, según el modelo, VFO, SPLIT y RIT)." : "")
+                    + lineaPruebas + "</html>");
         };
-        cbModelo.addActionListener(e -> ponerNota.run());
+        boolean empiezaDirecta = actual == null ? RigDirecto.admite(String.valueOf(cbModelo.getSelectedItem())) : "D".equals(actual.conexion);
+        (empiezaDirecta ? tgDirecta : tgOmni).setSelected(true);
+        cbModelo.addActionListener(e -> {
+            if (actual == null || actual.baudios <= 0) cbBaud.setSelectedItem(RigDirecto.baudiosDeFabrica(String.valueOf(cbModelo.getSelectedItem())));
+            ponerNota.run();
+        });
+        tgDirecta.addActionListener(e -> ponerNota.run());
+        tgOmni.addActionListener(e -> ponerNota.run());
         ponerNota.run();
-        g.gridy = 4; g.gridx = 0; g.gridwidth = 2;
+        g.gridy = 5; g.gridx = 0; g.gridwidth = 2;
         p.add(nota, g);
         while (true) {
             int r = JOptionPane.showConfirmDialog(padre, p, actual == null ? "Añadir emisora" : "Editar emisora",
@@ -669,8 +1131,16 @@ public class ControlEmisora {
                 JOptionPane.showMessageDialog(padre, "Escribe un nombre para la emisora.");
                 continue;
             }
+            boolean directa = tgDirecta.isSelected() && tgDirecta.isEnabled();
+            if (directa && cbPuerto.getSelectedItem() == null) {
+                JOptionPane.showMessageDialog(padre, "Elige el puerto COM de la emisora (o la conexión por OmniRig).");
+                continue;
+            }
             EmisoraConfig nueva = new EmisoraConfig(nombre, String.valueOf(cbModelo.getSelectedItem()), cbRigE.getSelectedIndex() + 1);
             nueva.activa = chkActiva.isSelected();
+            nueva.conexion = directa ? "D" : "O";
+            nueva.puerto = cbPuerto.getSelectedItem() == null ? "" : cbPuerto.getSelectedItem().toString();
+            nueva.baudios = cbBaud.getSelectedItem() == null ? 0 : (Integer) cbBaud.getSelectedItem();
             return nueva;
         }
     }
@@ -678,13 +1148,14 @@ public class ControlEmisora {
     /** Guarda cuál es la emisora en uso, pone su Rig y monta los mandos de la pestaña EMISORA para ella. */
     private void aplicarEmisoraActiva(Component padre, int indice, EmisoraConfig e) {
         boolean cambiaRig = e != null && e.rig != app.rigSeleccionado;
-        if (cambiaRig) {
+        boolean cambiaConexion = e != null && app.catConectado && !firmaConexion(e).equals(firmaCatConectado);
+        if (cambiaRig || cambiaConexion) {
             app.rigSeleccionado = e.rig;
             LibroGuardiaUI.ConfigApp.putInt("RIG_SELECCIONADO", e.rig);
-            registroCat("Cambio de emisora: " + e.nombre + " (" + e.modelo + ") -> Rig " + e.rig);
+            registroCat("Cambio de emisora: " + e.nombre + " (" + e.modelo + ") -> " + (e.directa() ? "directa por " + e.puerto : "Rig " + e.rig));
             // Primero se suelta la emisora anterior (deja de recibir preguntas) y DESPUÉS se montan los
             // mandos de la nueva: así a la anterior nunca le llegan órdenes que no son suyas
-            if (app.catConectado) reconectarCat();
+            if (app.catConectado) reconectarCat(!e.directa());
         }
         guardarEmisoraActiva(indice);
         reconstruirPanelEmisora();
@@ -693,7 +1164,7 @@ public class ControlEmisora {
     }
 
     /** Desconecta el CAT y, cuando ha terminado, lo vuelve a conectar (al Rig que esté elegido ahora). */
-    private void reconectarCat() {
+    private void reconectarCat(boolean conOmniRig) {
         if (!app.catConectado) return;
         ordenesCat.clear();   // nada pendiente para la emisora anterior
         reconectandoCat = true;   // las pestañas siguen a la vista mientras se cambia de emisora
@@ -703,6 +1174,7 @@ public class ControlEmisora {
         java.util.concurrent.CountDownLatch omniListo = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch soltarOmni = new java.util.concurrent.CountDownLatch(1);
         Thread mantener = new Thread(() -> {
+            if (!conOmniRig) { omniListo.countDown(); return; }   // la nueva va directa: no hace falta OmniRig
             ComThread.InitMTA();
             ActiveXComponent omni = null;
             try {
@@ -786,7 +1258,7 @@ public class ControlEmisora {
                 EmisoraConfig em = lista.get(i);
                 JToggleButton t = new JToggleButton(em.nombre);
                 estiloPestana(t);
-                t.setToolTipText(em.modelo + " · Rig " + em.rig + " de OmniRig");
+                t.setToolTipText(em.modelo + (em.directa() ? " · directa por " + em.puerto : " · Rig " + em.rig + " de OmniRig"));
                 final int indice = i;
                 t.addActionListener(e -> seleccionarPestanaEmisora(indice));
                 togglesEmisora.add(t);
@@ -830,13 +1302,13 @@ public class ControlEmisora {
     private static final int PM_CW_U = 0x800000, PM_SSB_U = 0x2000000, PM_SSB_L = 0x4000000, PM_AM = 0x20000000, PM_FM = 0x40000000;
 
     /** Órdenes pendientes para la emisora. Se ejecutan dentro del hilo del CAT (el único que habla con OmniRig). */
-    final java.util.concurrent.ConcurrentLinkedQueue<java.util.function.Consumer<Dispatch>> ordenesCat =
+    final java.util.concurrent.ConcurrentLinkedQueue<java.util.function.Consumer<RigCat>> ordenesCat =
             new java.util.concurrent.ConcurrentLinkedQueue<>();
     JPanel panelControlEmisora;
     private JLabel lblCtrlFrecuencia, lblCtrlModo, lblCtrlEstado;
 
-    void procesarOrdenesCat(Dispatch rig) {
-        java.util.function.Consumer<Dispatch> orden;
+    void procesarOrdenesCat(RigCat rig) {
+        java.util.function.Consumer<RigCat> orden;
         while ((orden = ordenesCat.poll()) != null) {
             try {
                 orden.accept(rig);
@@ -850,7 +1322,7 @@ public class ControlEmisora {
     }
 
     /** Pone una orden en la cola (solo si el CAT está conectado). */
-    void enviarOrden(String descripcion, java.util.function.Consumer<Dispatch> orden) {
+    void enviarOrden(String descripcion, java.util.function.Consumer<RigCat> orden) {
         if (!app.catConectado) {
             JOptionPane.showMessageDialog(app,
                     "Primero pulsa \"Conectar CAT\".", "CAT desconectado", JOptionPane.WARNING_MESSAGE);
@@ -861,7 +1333,7 @@ public class ControlEmisora {
     }
 
     private void ordenPropiedad(String descripcion, String propiedad, int valor) {
-        enviarOrden(descripcion, rig -> Dispatch.put(rig, propiedad, new Variant(valor)));
+        enviarOrden(descripcion, rig -> rig.put(propiedad, valor));
     }
 
     /** Modelo de emisora que dice OmniRig (por ejemplo "TS-870"). Se lee una vez al conectar. */
@@ -870,22 +1342,22 @@ public class ControlEmisora {
     private JToggleButton tgSplit, tgRit, tgXit;
 
     /** Lee VFO, split, RIT y XIT para mostrarlos en el panel de control. */
-    void leerEstadoParaControl(Dispatch rig, double freqHz, int modo) {
+    void leerEstadoParaControl(RigCat rig, double freqHz, int modo) {
         // Al conectar, OmniRig puede decir "NONE" unos instantes: se vuelve a preguntar hasta que da el modelo
         if (modeloRig == null || modeloRig.isEmpty() || "NONE".equalsIgnoreCase(modeloRig.trim())) {
-            try { modeloRig = Dispatch.get(rig, "RigType").getString(); } catch (Exception ex) { modeloRig = ""; }
+            try { modeloRig = rig.getTexto("RigType"); } catch (Exception ex) { modeloRig = ""; }
         }
         String vfo = "";
         boolean split = false, rit = false, xit = false;
         int off = 0;
         try {
-            int v = Dispatch.get(rig, "Vfo").getInt();
+            int v = rig.getInt("Vfo");
             vfo = (v == PM_VFOA || v == PM_VFOAA || v == PM_VFOAB) ? "VFO A" : (v == PM_VFOB || v == PM_VFOBB || v == PM_VFOBA) ? "VFO B" : "";
         } catch (Exception ignored) { }
-        try { split = Dispatch.get(rig, "Split").getInt() == PM_SPLITON; } catch (Exception ignored) { }
-        try { rit = Dispatch.get(rig, "Rit").getInt() == PM_RITON; } catch (Exception ignored) { }
-        try { xit = Dispatch.get(rig, "Xit").getInt() == PM_XITON; } catch (Exception ignored) { }
-        try { off = Dispatch.get(rig, "RitOffset").getInt(); } catch (Exception ignored) { }
+        try { split = rig.getInt("Split") == PM_SPLITON; } catch (Exception ignored) { }
+        try { rit = rig.getInt("Rit") == PM_RITON; } catch (Exception ignored) { }
+        try { xit = rig.getInt("Xit") == PM_XITON; } catch (Exception ignored) { }
+        try { off = rig.getInt("RitOffset"); } catch (Exception ignored) { }
         String f = String.format(java.util.Locale.GERMANY, "%,.3f", freqHz / 1000.0) + " kHz";
         String m = app.convertirModoOmniRig(modo);
         StringBuilder estado = new StringBuilder(m);
@@ -960,13 +1432,282 @@ public class ControlEmisora {
         return false;
     }
 
+    // ======================= ICOM (CI-V) =======================
+    /**
+     * Envía a una Icom una orden CI-V: FE FE dirección E0 datos FD. Se manda en bytes con OmniRig (SendCustomCommand).
+     * Nunca se manda el arranque de la sintonía del acoplador (1C 01 02), porque transmite.
+     */
+    private void ordenIcom(String descripcion, String modelo, int... datos) {
+        if (!app.catConectado) { enviarOrden(descripcion, rig -> { }); return; }
+        byte[] trama = new byte[datos.length + 5];
+        trama[0] = (byte) 0xFE; trama[1] = (byte) 0xFE; trama[2] = (byte) direccionCiv(modelo); trama[3] = (byte) 0xE0;
+        for (int i = 0; i < datos.length; i++) trama[4 + i] = (byte) datos[i];
+        trama[trama.length - 1] = (byte) 0xFD;
+        StringBuilder hex = new StringBuilder();
+        for (byte b : trama) hex.append(String.format("%02X ", b & 0xFF));
+        registroCat("Orden CI-V a Rig " + app.rigSeleccionado + ": " + hex.toString().trim() + "  (" + descripcion + ")");
+        enviarOrden(descripcion, rig -> rig.ordenBytes(trama));
+    }
+
+    /** Nivel 0..255 en BCD de 4 cifras (como lo pide CI-V): 128 → 01 28. */
+    private static int[] bcdNivel(int v) {
+        v = Math.max(0, Math.min(255, v));
+        return new int[]{(v / 1000 % 10) << 4 | (v / 100 % 10), (v / 10 % 10) << 4 | (v % 10)};
+    }
+
+    /** Mando deslizante para Icom (orden 14 xx + nivel). La emisora no lo devuelve: marca lo que se envía. */
+    private JPanel mandoIcom(String nombre, String ayuda, String modelo, int sub, int inicial, java.util.function.IntFunction<String> texto) {
+        JSlider sl = new JSlider(0, 255, inicial);
+        JLabel valor = new JLabel(texto.apply(inicial));
+        sl.setToolTipText(ayuda);
+        javax.swing.Timer envio = new javax.swing.Timer(200, e -> {
+            int[] n = bcdNivel(sl.getValue());
+            ordenIcom(nombre + " " + texto.apply(sl.getValue()), modelo, 0x14, sub, n[0], n[1]);
+        });
+        envio.setRepeats(false);
+        sl.addChangeListener(e -> { valor.setText(texto.apply(sl.getValue())); if (app.catConectado) envio.restart(); });
+        controlesSoloCat.add(sl);
+        return filaMando(new JLabel(nombre), sl, valor);
+    }
+
+    /** Botón de función para Icom (encender = datosOn, apagar = datosOff). */
+    private JToggleButton funcionIcom(String texto, String ayuda, String modelo, int[] on, int[] off) {
+        JToggleButton t = botonSeleccion(texto);
+        t.setToolTipText(ayuda);
+        t.addActionListener(e -> ordenIcom(texto + (t.isSelected() ? " ON" : " OFF"), modelo, t.isSelected() ? on : off));
+        controlesSoloCat.add(t);
+        return t;
+    }
+
+    /** Botón que va pasando por varios estados (AGC F/M/S, PRE…), para Icom. */
+    private JButton cicloIcom(String[] textos, int[][] ordenes, String ayuda, String modelo) {
+        JButton b = botonCtrl(textos[0]);
+        b.setToolTipText(ayuda);
+        int[] i = {0};
+        b.addActionListener(e -> {
+            i[0] = (i[0] + 1) % textos.length;
+            b.setText(textos[i[0]]);
+            b.setForeground(i[0] == 0 ? UIManager.getColor("Button.foreground") : VERDE_ENCENDIDO);
+            ordenIcom(textos[i[0]], modelo, ordenes[i[0]]);
+        });
+        controlesSoloCat.add(b);
+        return b;
+    }
+
+    /** Pestaña de una Icom (o Xiegu): mandos y funciones por CI-V. Los valores no se leen de la emisora. */
+    private JPanel crearPanelIcom(String modelo) {
+        String corto = modeloCorto(modelo);
+        java.util.function.IntFunction<String> pct = v -> Math.round(v * 100f / 255) + "";
+        JPanel p = new JPanel();
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+        p.setBackground(new Color(15, 24, 38));
+        p.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(app.TEMA_LINEA), BorderFactory.createEmptyBorder(6, 8, 6, 8)));
+        JPanel mandos = new JPanel(new GridLayout(5, 2, 14, 3));
+        mandos.setOpaque(false);
+        mandos.add(mandoIcom("AF", "Volumen", modelo, 0x01, 80, pct));
+        mandos.add(mandoIcom("PWR", "Potencia de salida", modelo, 0x0A, 255, v -> Math.round(v * 100f / 255) + " %"));
+        mandos.add(mandoIcom("RF", "Ganancia de RF", modelo, 0x02, 255, pct));
+        mandos.add(mandoIcom("MIC", "Ganancia del micrófono", modelo, 0x0B, 128, pct));
+        mandos.add(mandoIcom("SQL", "Squelch", modelo, 0x03, 0, pct));
+        mandos.add(mandoIcom("COMP", "Nivel del compresor de voz", modelo, 0x0E, 128, pct));
+        mandos.add(mandoIcom("NB", "Nivel del supresor de ruido", modelo, 0x12, 128, pct));
+        mandos.add(mandoIcom("N.R.", "Nivel de la reducción de ruido", modelo, 0x06, 128, pct));
+        mandos.add(mandoIcom("KEY", "Velocidad del manipulador (CW)", modelo, 0x0C, 80, v -> (6 + Math.round(v * 42f / 255)) + " wpm"));
+        mandos.add(mandoIcom("PITCH", "Tono de CW", modelo, 0x09, 128, v -> (300 + Math.round(v * 600f / 255)) + " Hz"));
+        JPanel filtro = new JPanel(new GridLayout(1, 2, 14, 1));
+        filtro.setOpaque(false);
+        filtro.add(mandoIcom("PBT1", "Twin PBT interior (centro = 0)", modelo, 0x07, 128, v -> (v - 128) * 10 + " Hz"));
+        filtro.add(mandoIcom("PBT2", "Twin PBT exterior (centro = 0)", modelo, 0x08, 128, v -> (v - 128) * 10 + " Hz"));
+        JPanel funciones = new JPanel(new GridLayout(2, 7, 3, 4));
+        funciones.setOpaque(false);
+        funciones.add(cicloIcom(new String[]{"AGC", "AGC F", "AGC M", "AGC S"}, new int[][]{{0x16, 0x12, 0x02}, {0x16, 0x12, 0x01}, {0x16, 0x12, 0x02}, {0x16, 0x12, 0x03}},
+                "AGC: rápido (F) → medio (M) → lento (S)", modelo));
+        funciones.add(cicloIcom(new String[]{"PRE", "PRE 1", "PRE 2"}, new int[][]{{0x16, 0x02, 0x00}, {0x16, 0x02, 0x01}, {0x16, 0x02, 0x02}},
+                "Preamplificador: OFF → 1 → 2", modelo));
+        funciones.add(funcionIcom("ATT", "Atenuador (20 dB) ON/OFF", modelo, new int[]{0x11, 0x20}, new int[]{0x11, 0x00}));
+        funciones.add(funcionIcom("NB", "Supresor de ruido", modelo, new int[]{0x16, 0x22, 0x01}, new int[]{0x16, 0x22, 0x00}));
+        funciones.add(funcionIcom("N.R.", "Reducción de ruido", modelo, new int[]{0x16, 0x40, 0x01}, new int[]{0x16, 0x40, 0x00}));
+        funciones.add(funcionIcom("A.NOTCH", "Notch automático", modelo, new int[]{0x16, 0x41, 0x01}, new int[]{0x16, 0x41, 0x00}));
+        funciones.add(funcionIcom("NOTCH", "Notch manual", modelo, new int[]{0x16, 0x48, 0x01}, new int[]{0x16, 0x48, 0x00}));
+        funciones.add(funcionIcom("COMP", "Compresor de voz", modelo, new int[]{0x16, 0x44, 0x01}, new int[]{0x16, 0x44, 0x00}));
+        funciones.add(funcionIcom("VOX", "VOX", modelo, new int[]{0x16, 0x46, 0x01}, new int[]{0x16, 0x46, 0x00}));
+        funciones.add(funcionIcom("MON", "Monitor", modelo, new int[]{0x16, 0x45, 0x01}, new int[]{0x16, 0x45, 0x00}));
+        funciones.add(cicloIcom(new String[]{"BK-IN", "SEMI", "FULL"}, new int[][]{{0x16, 0x47, 0x00}, {0x16, 0x47, 0x01}, {0x16, 0x47, 0x02}},
+                "Break-in de CW: OFF → semi → full", modelo));
+        // TUNER: solo mete o quita el acoplador (1C 01 00/01). NUNCA 1C 01 02 (sintonizar), que transmite.
+        funciones.add(funcionIcom("TUNER", "Acoplador de antena ON/OFF. Para sintonizar (transmite) usa la tecla TUNER de la emisora.",
+                modelo, new int[]{0x1C, 0x01, 0x01}, new int[]{0x1C, 0x01, 0x00}));
+        funciones.add(funcionIcom("LOCK", "Bloqueo del dial", modelo, new int[]{0x16, 0x50, 0x01}, new int[]{0x16, 0x50, 0x00}));
+        funciones.add(new JLabel());
+        for (Component c : funciones.getComponents()) if (c instanceof AbstractButton ab) { ab.setFont(new Font("Arial", Font.BOLD, 10)); ab.setMargin(new Insets(5, 0, 5, 0)); }
+        JLabel nota = new JLabel("<html>" + corto + " · CI-V " + String.format("%02Xh", direccionCiv(modelo))
+                + " · los mandos marcan lo que se envía (la emisora no los devuelve).</html>");
+        nota.setFont(new Font("Arial", Font.PLAIN, 10));
+        nota.setForeground(new Color(143, 166, 200));
+        for (JComponent c : new JComponent[]{mandos, (JComponent) Box.createVerticalStrut(5), rotuloSeccion("FILTRO (TWIN PBT)"), (JComponent) Box.createVerticalStrut(2), filtro,
+                (JComponent) Box.createVerticalStrut(5), rotuloSeccion("FUNCIONES"), (JComponent) Box.createVerticalStrut(2), funciones, (JComponent) Box.createVerticalStrut(4), nota}) {
+            c.setAlignmentX(Component.LEFT_ALIGNMENT);
+            c.setMaximumSize(new Dimension(Integer.MAX_VALUE, c.getPreferredSize().height));
+            p.add(c);
+        }
+        p.add(Box.createVerticalGlue());
+        for (JComponent c : controlesSoloCat) c.setEnabled(app.catConectado);
+        return p;
+    }
+
+    /**
+     * Pestaña de una Yaesu de CAT nuevo que no es la FT-891 (FT-991, FT-710, FTDX…, FT-450, FT-950…).
+     * Solo lleva las órdenes que Hamlib usa con cada modelo, con su escala (comprobado en su código):
+     * AG0/RG0/SQ0 (0-255; SQL 0-100 en FT-991, FTDX10, FTDX101 y FT-710), PC (W), MG (0-100 o 0-255), GT0x (AGC),
+     * RA0x (ATT), PA0x (PRE), NB0x, NR0x, BC0x (no en la FT-450), PR0x (solo donde es así), VX, BI, KS, LK.
+     * Los filtros, el CONTOUR y el medidor se manejan en la emisora (cada modelo los pide de una forma).
+     */
+    private JPanel crearPanelYaesu(String modelo) {
+        String corto = modeloCorto(modelo);
+        boolean sq100 = modelo.contains("991") || modelo.contains("FTDX10") || modelo.contains("FTDX101") || modelo.contains("FT-710");
+        boolean mg100 = modelo.contains("991") || modelo.contains("DX1200") || modelo.contains("DX3000") || modelo.contains("FTDX10")
+                || modelo.contains("FTDX101") || modelo.contains("FT-710");
+        // Potencia: solo donde Hamlib la da en vatios (5-100; 5-200 en la FTDX101MP)
+        int pwrMax = modelo.contains("FTDX101MP") ? 200
+                : (modelo.contains("991") || modelo.contains("FT-950") || modelo.contains("DX1200") || modelo.contains("DX3000")
+                || modelo.contains("FTDX10") || modelo.contains("FTDX101D") || modelo.contains("FT-710")) ? 100 : 0;
+        boolean pr0 = modelo.contains("991") || modelo.contains("FT-710") || modelo.contains("DX1200") || modelo.contains("DX3000") || modelo.contains("FTDX101");
+        boolean lk74 = modelo.contains("DX1200") || modelo.contains("DX3000") || modelo.contains("DX5000") || modelo.contains("FTDX101");
+        String noTiene = "La " + corto + " no tiene esta función por el cable (o se maneja en la emisora)";
+        java.util.function.IntFunction<String> pct = v -> Math.round(v * 100f / 255) + "";
+        JPanel p = new JPanel();
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+        p.setBackground(new Color(15, 24, 38));
+        p.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(app.TEMA_LINEA), BorderFactory.createEmptyBorder(6, 8, 6, 8)));
+        JPanel mandos = new JPanel(new GridLayout(4, 2, 14, 3));
+        mandos.setOpaque(false);
+        mandos.add(mandoEmisora("AF", "Volumen", 0, 255, pct, v -> String.format("AG0%03d;", v)));
+        if (pwrMax > 0) mandos.add(mandoEmisora("PWR", "Potencia de salida (la " + corto + " baja hasta 5 W)", 5, pwrMax, v -> v + " W", v -> String.format("PC%03d;", v)));
+        else mandos.add(mandoNoDisponible("PWR", noTiene));
+        mandos.add(mandoEmisora("RF", "Ganancia de RF", 0, 255, pct, v -> String.format("RG0%03d;", v)));
+        if (mg100) mandos.add(mandoEmisora("MIC", "Ganancia del micrófono", 0, 100, v -> v + "", v -> String.format("MG%03d;", v)));
+        else mandos.add(mandoEmisora("MIC", "Ganancia del micrófono", 0, 255, pct, v -> String.format("MG%03d;", v)));
+        if (sq100) mandos.add(mandoEmisora("SQL", "Squelch", 0, 100, v -> v + "", v -> String.format("SQ0%03d;", v)));
+        else mandos.add(mandoEmisora("SQL", "Squelch", 0, 255, pct, v -> String.format("SQ0%03d;", v)));
+        mandos.add(mandoEmisora("KEY", "Velocidad del manipulador (CW)", 4, 60, v -> v + " wpm", v -> String.format("KS%03d;", v)));
+        JPanel funciones = new JPanel(new GridLayout(2, 6, 3, 4));
+        funciones.setOpaque(false);
+        funciones.add(botonCiclo(new String[]{"AGC OFF", "AGC F", "AGC M", "AGC S"}, new String[]{"GT00;", "GT01;", "GT02;", "GT03;"},
+                "AGC: OFF → rápido (F) → medio (M) → lento (S)"));
+        funciones.add(botonFuncion("ATT", "RA01;", "RA00;", "Atenuador ON/OFF"));
+        funciones.add(botonFuncion("PRE", "PA01;", "PA00;", "Preamplificador ON/OFF (IPO = apagado)"));
+        funciones.add(botonFuncion("NB", "NB01;", "NB00;", "Supresor de ruido (Noise Blanker)"));
+        funciones.add(botonFuncion("N.R.", "NR01;", "NR00;", "Reducción de ruido DSP"));
+        if (modelo.contains("FT-450")) funciones.add(botonNoDisponible("DNF", noTiene));
+        else funciones.add(botonFuncion("DNF", "BC01;", "BC00;", "DNF: filtro de muesca automático, quita pitidos y portadoras"));
+        if (pr0) funciones.add(botonFuncion("PROC", "PR01;", "PR00;", "Procesador de voz"));
+        else funciones.add(botonNoDisponible("PROC", noTiene));
+        funciones.add(botonFuncion("VOX", "VX1;", "VX0;", "VOX"));
+        funciones.add(botonFuncion("BK-IN", "BI1;", "BI0;", "Break-in de CW"));
+        funciones.add(botonFuncion("LOCK", lk74 ? "LK7;" : "LK1;", lk74 ? "LK4;" : "LK0;", "Bloqueo del dial"));
+        for (Component c : funciones.getComponents()) if (c instanceof AbstractButton ab) { ab.setFont(new Font("Arial", Font.BOLD, 10)); ab.setMargin(new Insets(5, 0, 5, 0)); }
+        if (modelo.contains("991")) lectoresEmisora.put("FA", this::respuestaFaFt891);   // VFO A/B como en la FT-891 (no tiene VS)
+        JLabel nota = new JLabel("<html>" + corto + " · filtros, CONTOUR y medidor se manejan en la emisora.</html>");
+        nota.setFont(new Font("Arial", Font.PLAIN, 10));
+        nota.setForeground(new Color(143, 166, 200));
+        for (JComponent c : new JComponent[]{mandos, (JComponent) Box.createVerticalStrut(5), rotuloSeccion("FUNCIONES"), (JComponent) Box.createVerticalStrut(2),
+                funciones, (JComponent) Box.createVerticalStrut(4), nota}) {
+            c.setAlignmentX(Component.LEFT_ALIGNMENT);
+            c.setMaximumSize(new Dimension(Integer.MAX_VALUE, c.getPreferredSize().height));
+            p.add(c);
+        }
+        p.add(Box.createVerticalGlue());
+        for (JComponent c : controlesSoloCat) c.setEnabled(app.catConectado);
+        return p;
+    }
+
+    // ======================= INFORME DEL CAT (cuando la emisora no funciona) =======================
+    private static final String INFORME_CAT_URL = System.getProperty("bitacora26.informecat", "https://bitacora26.es/api/cuentas/informe_cat");
+
+    /**
+     * «Mi emisora no funciona»: enseña lo que se va a mandar (el registro de la conexión con la emisora, registro_cat.txt)
+     * y, si el usuario quiere, lo envía al servidor de Bitácora 26 para ver qué falla. No lleva indicativo, ni cuenta,
+     * ni correo: solo un número al azar que el usuario ve, para poder encontrar su informe.
+     */
+    void enviarInformeCat(Component padre) {
+        File f = new File(System.getProperty("user.dir"), "registro_cat.txt");
+        String texto;
+        try {
+            byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
+            int max = 380 * 1024;   // lo último, que es lo que interesa
+            texto = new String(b, Math.max(0, b.length - max), Math.min(b.length, max), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception ex) {
+            texto = "";
+        }
+        if (texto.isBlank()) {
+            JOptionPane.showMessageDialog(padre, "Todavía no hay nada que enviar.\n\n"
+                    + "Primero intenta conectar la emisora (botón «Conectar CAT», o «Buscar velocidad y probar» en Editar emisora)\n"
+                    + "y, si no funciona, vuelve a pulsar «Mi emisora no funciona».", "Mi emisora no funciona", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        EmisoraConfig em = emisoraActiva();
+        String modelo = em == null ? "(ninguna elegida)" : em.modelo;
+        String conexion = em == null ? "" : (em.directa() ? "Directa " + em.puerto + " a " + em.baudios + " baudios" : "OmniRig Rig " + em.rig);
+        JTextArea ver = new JTextArea(texto, 14, 70);
+        ver.setEditable(false);
+        ver.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
+        ver.setCaretPosition(ver.getDocument().getLength());
+        JTextField nota = new JTextField(50);
+        JPanel p = new JPanel(new BorderLayout(6, 6));
+        JLabel arriba = new JLabel("<html><div style='width:560px'>Si tu emisora no funciona con Bitácora 26, envía este informe y lo revisamos para corregirlo."
+                + "<br><br>Se envía <b>solo</b> lo que ves abajo: las órdenes que el programa manda a la emisora y lo que ella contesta, "
+                + "más el modelo (" + modelo + ") y la versión del programa. <b>No</b> se envía tu indicativo, ni tu cuenta, ni tu correo.</div></html>");
+        p.add(arriba, BorderLayout.NORTH);
+        p.add(new JScrollPane(ver), BorderLayout.CENTER);
+        JPanel abajo = new JPanel(new BorderLayout(6, 0));
+        abajo.add(new JLabel("¿Qué pasa? (opcional):"), BorderLayout.WEST);
+        abajo.add(nota, BorderLayout.CENTER);
+        p.add(abajo, BorderLayout.SOUTH);
+        Object[] opciones = {"Enviar informe", "Cancelar"};
+        int r = JOptionPane.showOptionDialog(padre, p, "Mi emisora no funciona", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, opciones, opciones[0]);
+        if (r != 0) return;
+        String id = String.format("%08x", new java.security.SecureRandom().nextInt());
+        String cuerpo = "{\"i\":\"" + id + "\",\"v\":\"" + LibroGuardiaUI.jsonTexto(LibroGuardiaUI.VERSION_APP) + "\",\"m\":\"" + LibroGuardiaUI.jsonTexto(modelo)
+                + "\",\"c\":\"" + LibroGuardiaUI.jsonTexto(conexion) + "\",\"s\":\"" + LibroGuardiaUI.jsonTexto(System.getProperty("os.name", "") + " " + System.getProperty("os.version", ""))
+                + "\",\"n\":\"" + LibroGuardiaUI.jsonTexto(nota.getText().trim()) + "\",\"t\":\"" + LibroGuardiaUI.jsonTexto(texto) + "\"}";
+        Thread t = new Thread(() -> {
+            String msg;
+            int tipo = JOptionPane.INFORMATION_MESSAGE;
+            try {
+                java.net.http.HttpClient cli = java.net.http.HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(15)).build();
+                java.net.http.HttpResponse<String> resp = cli.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(INFORME_CAT_URL))
+                        .timeout(java.time.Duration.ofSeconds(30)).header("Content-Type", "application/json")
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString(cuerpo, java.nio.charset.StandardCharsets.UTF_8)).build(),
+                        java.net.http.HttpResponse.BodyHandlers.ofString());
+                if (resp.statusCode() == 200) {
+                    msg = "Informe enviado. ¡Gracias!\n\nNúmero de informe: " + id.toUpperCase()
+                            + "\n\nSi escribes a info@bitacora26.es, di este número para encontrar tu informe.";
+                    registroCat("Informe del CAT enviado: " + id);
+                } else if (resp.statusCode() == 429) {
+                    msg = "Ya se han enviado muchos informes desde este ordenador. Prueba otra vez dentro de una hora.";
+                    tipo = JOptionPane.WARNING_MESSAGE;
+                } else {
+                    msg = "No se ha podido enviar el informe (el servidor contesta " + resp.statusCode() + ").\nPrueba más tarde.";
+                    tipo = JOptionPane.WARNING_MESSAGE;
+                }
+            } catch (Exception ex) {
+                msg = "No se ha podido enviar el informe: ¿hay conexión a Internet?\n\n" + ex.getMessage();
+                tipo = JOptionPane.WARNING_MESSAGE;
+            }
+            final String fm = msg;
+            final int ft = tipo;
+            SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(padre, fm, "Mi emisora no funciona", ft));
+        }, "InformeCat");
+        t.setDaemon(true);
+        t.start();
+    }
+
     /** Envía una orden directa a la emisora (por ejemplo "NB1;"). No espera respuesta. */
     private void ordenDirecta(String descripcion, String comando) {
         if (!app.catConectado) { enviarOrden(descripcion, rig -> { }); return; }
         if (!emisoraConOrdenesDsp()) return;
         registroCat("Orden a Rig " + app.rigSeleccionado + ": " + comando + "  (" + descripcion + ")");
-        enviarOrden(descripcion, rig -> Dispatch.call(rig, "SendCustomCommand",
-                new Variant(comando), new Variant(0), new Variant("")));
+        enviarOrden(descripcion, rig -> rig.orden(comando));
     }
 
     // ===================== PESTAÑA "EMISORA" (mandos y filtros, al estilo Ham Radio Deluxe) =====================
@@ -1229,18 +1970,38 @@ public class ControlEmisora {
     /** Número de la conexión CAT actual: cada conexión nueva lo sube y los hilos de la anterior terminan. */
     volatile int sesionCat = 0;
 
+    /** Cómo está conectado el CAT ahora: si cambia (otro puerto, otra velocidad, OmniRig ↔ directa) hay que reconectar. */
+    volatile String firmaCatConectado = "";
+    static String firmaConexion(EmisoraConfig e) {
+        if (e == null) return "";
+        return e.directa() ? "D|" + e.modelo + "|" + e.puerto + "|" + e.baudios : "O|" + e.rig;
+    }
+
     void iniciarLecturaEmisora(int numeroRig, int miSesion) {
+        firmaCatConectado = firmaConexion(emisoraActiva());
         Thread hilo = new Thread(() -> {
-            ComThread.InitMTA();
+            RigDirecto directo = RigDirecto.actual;
+            if (directo == null) ComThread.InitMTA();
             com.jacob.com.DispatchEvents eventos = null;
             try {
-                ActiveXComponent omni = new ActiveXComponent(idOmniRig());
-                eventos = new com.jacob.com.DispatchEvents(omni, new ReceptorOmniRig(numeroRig), "OmniRig.OmniRigX");
-                Dispatch rig = omni.getProperty("Rig" + numeroRig).toDispatch();
+                RigCat rig;
+                if (directo != null) {
+                    // Conexión directa: las respuestas llegan del puerto, sin OmniRig
+                    directo.alResponder(r -> {
+                        registroCatTrafico("Directa -> " + r);
+                        consultasPendientes = 0;
+                        procesarRespuestaEmisora(r);
+                    });
+                    rig = directo;
+                } else {
+                    ActiveXComponent omni = new ActiveXComponent(idOmniRig());
+                    eventos = new com.jacob.com.DispatchEvents(omni, new ReceptorOmniRig(numeroRig), "OmniRig.OmniRigX");
+                    rig = new RigCat.RigOmni(omni.getProperty("Rig" + numeroRig).toDispatch());
+                }
                 trafico = 0;
                 String tipo = "?", estado = "?";
-                try { tipo = Dispatch.get(rig, "RigType").getString(); } catch (Exception ignored) { }
-                try { estado = Dispatch.get(rig, "StatusStr").getString(); } catch (Exception ignored) { }
+                try { tipo = rig.getTexto("RigType"); } catch (Exception ignored) { }
+                try { estado = rig.getTexto("StatusStr"); } catch (Exception ignored) { }
                 registroCat("Lectura de mandos iniciada (conexión " + miSesion + "): Rig " + numeroRig
                         + " · OmniRig dice modelo=" + tipo + " · estado=" + estado
                         + " · emisora en uso=" + (emisoraActiva() == null ? "ninguna" : emisoraActiva().nombre + " / " + emisoraActiva().modelo)
@@ -1251,21 +2012,22 @@ public class ControlEmisora {
                 long ultimoEnvio = 0, ultimoTx = 0, ultimoEstado = 0;
                 int turno = 0, idxMandos = 0, idxResto = 0, informes = 0;
                 boolean tx = false;
+                boolean primeraRonda = directo != null;   // conexión directa: al conectar se preguntan todos los mandos de golpe
                 while (app.catConectado && miSesion == sesionCat) {
                     long ahora = System.currentTimeMillis();
                     if (informes < 8 && ahora - ultimoEstado > 3000) {   // cómo ve OmniRig la emisora (para el registro)
                         ultimoEstado = ahora;
                         informes++;
                         String t = "?", e = "?", f = "?";
-                        try { t = Dispatch.get(rig, "RigType").getString(); } catch (Exception ignored) { }
-                        try { e = Dispatch.get(rig, "StatusStr").getString(); } catch (Exception ignored) { }
-                        try { f = String.valueOf(Dispatch.get(rig, "Freq").changeType(Variant.VariantDouble).getDouble()); } catch (Exception ignored) { }
+                        try { t = rig.getTexto("RigType"); } catch (Exception ignored) { }
+                        try { e = rig.getTexto("StatusStr"); } catch (Exception ignored) { }
+                        try { f = String.valueOf(rig.getDouble("Freq")); } catch (Exception ignored) { }
                         registroCat("Rig " + numeroRig + " según OmniRig: modelo=" + t + " · estado=" + e + " · frecuencia=" + f);
                     }
                     if (!leerMandosDeEmisora()) { Thread.sleep(300); continue; }
                     if (ahora - ultimoTx > 250) {
                         ultimoTx = ahora;
-                        try { tx = Dispatch.get(rig, "Tx").getInt() == PM_TX; } catch (Exception ignored) { tx = false; }
+                        try { tx = rig.getInt("Tx") == PM_TX; } catch (Exception ignored) { tx = false; }
                         if (tx != emisoraTransmitiendo && !tx) {
                             // Fin de la transmisión: la ROE se queda en blanco hasta la próxima
                             SwingUtilities.invokeLater(() -> {
@@ -1274,9 +2036,37 @@ public class ControlEmisora {
                         }
                         emisoraTransmitiendo = tx;
                     }
+                    // Conexión directa, al conectar: todos los mandos de una vez (en tandas de 4), así la pestaña
+                    // EMISORA se rellena en un momento en vez de ir mando a mando
+                    if (primeraRonda && !tx && panelEmisoraActual != null && panelEmisoraActual.isShowing()) {
+                        java.util.List<String> todas;
+                        try { todas = new ArrayList<>(lectoresEmisora.keySet()); } catch (RuntimeException cambiando) { Thread.sleep(100); continue; }
+                        if (todas.isEmpty()) { Thread.sleep(100); continue; }   // los mandos se están montando
+                        primeraRonda = false;
+                        java.util.Collections.sort(todas);
+                        if (!panelYaesuGen) todas.add(panelEs891 ? "MS" : "RM");
+                        registroCat("Directa: primera lectura de " + todas.size() + " mandos de una vez");
+                        for (int i = 0; i < todas.size() && app.catConectado && miSesion == sesionCat; i += 4) {
+                            StringBuilder tanda = new StringBuilder();
+                            for (int j = i; j < Math.min(i + 4, todas.size()); j++) tanda.append(todas.get(j)).append(';');
+                            consultarEmisora(rig, tanda.toString());
+                            Thread.sleep(90);
+                        }
+                        consultasPendientes = 0;
+                        ultimoEnvio = System.currentTimeMillis();
+                        continue;
+                    }
                     // Esperar la respuesta anterior (como mucho 1,5 s, por si la emisora no contesta)
                     if (consultasPendientes > 0 && ahora - ultimoEnvio < 1500) { Thread.sleep(15); continue; }
                     if (ahora - ultimoEnvio < 50) { Thread.sleep(15); continue; }   // sin saturar el cable
+                    // Los mandos (AF, RF, PWR...) solo se leen mientras se ve la pestaña de la emisora. Y con la cascada
+                    // abierta, despacio: si no, el cable va lleno y OmniRig tarda en leer la frecuencia (la cascada iba a tirones).
+                    boolean seVenMandos = panelEmisoraActual != null && panelEmisoraActual.isShowing();
+                    boolean conCascada = panelCascada != null && panelCascada.isShowing();
+                    if (consultaExtra == null && !tx) {
+                        if (!seVenMandos) { Thread.sleep(200); continue; }
+                        if (conCascada && ahora - ultimoEnvio < 500) { Thread.sleep(20); continue; }
+                    }
                     String orden;
                     String extra = consultaExtra;
                     if (extra != null && !tx) {   // pregunta puntual (por ejemplo "FA;" para saber en qué VFO está la FT-891)
@@ -1294,7 +2084,7 @@ public class ControlEmisora {
                         } catch (RuntimeException cambiando) { Thread.sleep(100); continue; }   // se están montando los mandos
                         java.util.Collections.sort(mandos);
                         java.util.Collections.sort(resto);
-                        resto.add(panelEs891 ? "MS" : "RM");   // qué medidor tiene elegido la emisora (botón METER)
+                        if (!panelYaesuGen) resto.add(panelEs891 ? "MS" : "RM");   // qué medidor tiene elegido la emisora (botón METER)
                         if (fase != 3 && !mandos.isEmpty()) orden = mandos.get(idxMandos++ % mandos.size()) + ";";
                         else orden = resto.get(idxResto++ % resto.size()) + ";";
                     }
@@ -1315,7 +2105,8 @@ public class ControlEmisora {
             } finally {
                 registroCat("Lectura de mandos terminada (conexión " + miSesion + ", Rig " + numeroRig + ")");
                 if (eventos != null) try { eventos.safeRelease(); } catch (Throwable ignored) { }
-                ComThread.Release();
+                if (directo != null) directo.alResponder(null);
+                else ComThread.Release();
                 SwingUtilities.invokeLater(() -> {
                     if (medidorS != null) medidorS.setNivel(-1);
                     if (lblMedidorS != null) lblMedidorS.setText("—");
@@ -1350,9 +2141,9 @@ public class ControlEmisora {
         if (trafico++ < 200) registroCat("   " + texto);
     }
 
-    private static void consultarEmisora(Dispatch rig, String orden) {
+    private static void consultarEmisora(RigCat rig, String orden) {
         try {
-            Dispatch.call(rig, "SendCustomCommand", new Variant(orden), new Variant(0), new Variant(";"));
+            rig.pregunta(orden);
         } catch (Exception ex) {
             System.err.println("[EMISORA] " + orden + " -> " + ex.getMessage());
             registroCat("ERROR al preguntar " + orden + ": " + ex.getMessage());
@@ -1668,6 +2459,9 @@ public class ControlEmisora {
         EmisoraConfig activaPanel = emisoraActiva();
         panelEs570 = activaPanel != null && activaPanel.es570();
         panelEs891 = activaPanel != null && activaPanel.es891();
+        panelYaesuGen = activaPanel != null && !panelEs891 && esYaesuNuevo(activaPanel.modelo);
+        panelModelo = activaPanel == null ? "" : activaPanel.modelo;
+        panelKenwoodNuevo = esKenwoodNuevo(panelModelo);
         if (activaPanel != null && !activaPanel.conMandos()) {
             // Emisoras cuyo CAT no tiene órdenes para volumen, filtros... (FT-857 u otras): solo un aviso
             JPanel aviso = new JPanel(new BorderLayout());
@@ -1683,8 +2477,14 @@ public class ControlEmisora {
             aviso.add(txt, BorderLayout.CENTER);
             return aviso;
         }
-        final boolean es570 = panelEs570, es891 = panelEs891;
-        final String noTiene = "La " + (es570 ? "TS-570" : es891 ? "FT-891" : "emisora") + " no tiene esta función (o no se puede manejar desde el ordenador)";
+        if (esIcom(panelModelo)) return crearPanelIcom(panelModelo);
+        if (panelYaesuGen) return crearPanelYaesu(panelModelo);
+        final boolean es570 = panelEs570, es891 = panelEs891, kn = panelKenwoodNuevo;
+        final String corto = panelModelo.isEmpty() ? "emisora" : modeloCorto(panelModelo);
+        final String noTiene = "La " + corto + " no tiene esta función (o no se puede manejar desde el ordenador)";
+        // Yaesu: la FT-891 tiene la RF de 0 a 30; las demás, de 0 a 255. La FTDX101MP llega a 200 W.
+        final int rgMax = panelModelo.contains("891") ? 30 : 255;
+        final int pwrMax = panelModelo.contains("101MP") ? 200 : 100;
         JPanel p = new JPanel();
         p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
         p.setBackground(new Color(15, 24, 38));
@@ -1734,8 +2534,8 @@ public class ControlEmisora {
         if (es891) {
             // Yaesu FT-891 (manual CAT de Yaesu)
             mandos.add(mandoEmisora("AF", "Volumen", 0, 255, v -> Math.round(v * 100f / 255) + "", v -> String.format("AG0%03d;", v)));
-            mandos.add(mandoEmisora("PWR", "Potencia de salida (la FT-891 baja hasta 5 W)", 5, 100, v -> v + " W", v -> String.format("PC%03d;", v)));
-            mandos.add(mandoEmisora("RF", "Ganancia de RF", 0, 30, v -> Math.round(v * 100f / 30) + "", v -> String.format("RG0%03d;", v)));
+            mandos.add(mandoEmisora("PWR", "Potencia de salida (la " + corto + " baja hasta 5 W)", 5, pwrMax, v -> v + " W", v -> String.format("PC%03d;", v)));
+            mandos.add(mandoEmisora("RF", "Ganancia de RF", 0, rgMax, v -> Math.round(v * 100f / rgMax) + "", v -> String.format("RG0%03d;", v)));
             mandos.add(mandoEmisora("MIC", "Ganancia del micrófono", 0, 100, v -> v + "", v -> String.format("MG%03d;", v)));
             mandos.add(mandoEmisora("SQL", "Squelch", 0, 100, v -> v + "", v -> String.format("SQ0%03d;", v)));
             mandos.add(mandoEmisora("PROC", "Nivel del procesador de voz", 0, 100, v -> v + "", v -> String.format("PL%03d;", v)));
@@ -1748,13 +2548,16 @@ public class ControlEmisora {
             mandos.add(mandoEmisora("KEY", "Velocidad del manipulador (CW)", 4, 60, v -> v + " wpm", v -> String.format("KS%03d;", v)));
             mandos.add(mandoEmisora("PITCH", "Tono de CW", 0, 75, v -> (300 + v * 10) + " Hz", v -> String.format("KP%02d;", v), 2));
         } else {
-        mandos.add(mandoEmisora("AF", "Volumen", 0, 255, v -> Math.round(v * 100f / 255) + "", v -> String.format("AG%03d;", v)));
-        if (es570) mandos.add(mandoEmisora("PWR", "Potencia de salida (la TS-570 baja hasta 5 W)", 5, 100, v -> v + " W", v -> String.format("PC%03d;", v)));
-        else mandos.add(mandoEmisora("PWR", "Potencia de salida (la TS-870 baja hasta 10 W)", 10, 100, v -> v + " W", v -> String.format("PC%03d;", v)));
+        mandos.add(mandoEmisora("AF", "Volumen", 0, 255, v -> Math.round(v * 100f / 255) + "", v -> String.format(kn ? "AG0%03d;" : "AG%03d;", v)));
+        if (es570) mandos.add(mandoEmisora("PWR", "Potencia de salida (la " + corto + " baja hasta 5 W)", 5, 100, v -> v + " W", v -> String.format("PC%03d;", v)));
+        else mandos.add(mandoEmisora("PWR", "Potencia de salida (la " + corto + ")", esElecraft(panelModelo) ? 0 : 10, 100, v -> v + " W", v -> String.format("PC%03d;", v)));
         mandos.add(mandoEmisora("RF", "Ganancia de RF", 0, 255, v -> Math.round(v * 100f / 255) + "", v -> String.format("RG%03d;", v)));
         mandos.add(mandoEmisora("MIC", "Ganancia del micrófono", 0, 100, v -> v + "", v -> String.format("MG%03d;", v)));
-        mandos.add(mandoEmisora("SQL", "Squelch", 0, 255, v -> Math.round(v * 100f / 255) + "", v -> String.format("SQ%03d;", v)));
-        if (es570) {
+        mandos.add(mandoEmisora("SQL", "Squelch", 0, 255, v -> Math.round(v * 100f / 255) + "", v -> String.format(kn ? "SQ0%03d;" : "SQ%03d;", v)));
+        if (kn) {   // TS-590 / TS-2000 / TS-480 sí tienen procesador y nivel del NB
+            mandos.add(mandoEmisora("PROC", "Nivel del procesador de voz", 0, 100, v -> v + "", v -> String.format("PL%03d%03d;", v, v)));
+            mandos.add(mandoEmisora("NB", "Nivel del supresor de ruido", 1, 10, v -> v + "", v -> String.format("NL%03d;", v)));
+        } else if (es570) {
             mandos.add(mandoNoDisponible("PROC", noTiene));
             mandos.add(mandoNoDisponible("NB", noTiene));
         } else {
@@ -1814,7 +2617,13 @@ public class ControlEmisora {
             funciones.add(crearBotonMeter());
         } else {
         // TS-870: GT va de 000 a 255. De 000 a 005 el AGC está apagado; cuanto más alto, más lento
-        funciones.add(botonCiclo(new String[]{"AGC OFF", "AGC F", "AGC M", "AGC S"},
+        if (panelModelo.contains("TS-590")) funciones.add(botonCiclo(new String[]{"AGC OFF", "AGC F", "AGC M", "AGC S"},
+                new String[]{"GT00;", "GT05;", "GT10;", "GT20;"}, "AGC: OFF → rápido (F) → medio (M) → lento (S)"));
+        else if (kn) funciones.add(botonCiclo(new String[]{"AGC OFF", "AGC F", "AGC M", "AGC S"},
+                new String[]{"GT000;", "GT005;", "GT010;", "GT020;"}, "AGC: OFF → rápido (F) → medio (M) → lento (S)"));
+        else if (esElecraft(panelModelo)) funciones.add(botonCiclo(new String[]{"AGC F", "AGC S"},
+                new String[]{"GT002;", "GT004;"}, "AGC: rápido (F) → lento (S)"));
+        else funciones.add(botonCiclo(new String[]{"AGC OFF", "AGC F", "AGC M", "AGC S"},
                 new String[]{"GT000;", "GT084;", "GT168;", "GT252;"}, "AGC: OFF → rápido (F) → medio (M) → lento (S)"));
         if (es570) {
             funciones.add(botonFuncion("ATT", "RA01;", "RA00;", "Atenuador ON/OFF"));
@@ -1828,7 +2637,7 @@ public class ControlEmisora {
         funciones.add(botonFuncion("NB", "NB1;", "NB0;", "Supresor de ruido (Noise Blanker)"));
         funciones.add(botonCiclo(new String[]{"N.R.", "N.R.1", "N.R.2"},
                 new String[]{"NR0;", "NR1;", "NR2;"}, "Reducción de ruido DSP: OFF → 1 → 2"));
-        if (es570) funciones.add(botonNoDisponible("A.NOTCH", noTiene));
+        if (es570 && !kn) funciones.add(botonNoDisponible("A.NOTCH", noTiene));
         else funciones.add(botonFuncion("A.NOTCH", "NT1;", "NT0;", "Auto Notch: quita portadoras fijas"));
         funciones.add(botonFuncion("BEAT C.", "BC1;", "BC0;", "Beat Cancel: quita pitidos"));
         if (es570) funciones.add(botonNoDisponible("TX EQ", noTiene));
@@ -1838,10 +2647,12 @@ public class ControlEmisora {
         funciones.add(botonFuncion("VOX", "VX1;", "VX0;", "VOX"));
         if (es570) funciones.add(botonNoDisponible("MON", noTiene));
         else funciones.add(botonFuncion("MON", "MN1;", "MN0;", "Monitor: escuchar por el altavoz lo que transmites"));
-        funciones.add(botonCiclo(new String[]{"ANT", "ANT 1", "ANT 2"},
+        if (panelModelo.contains("TS-590")) funciones.add(botonCiclo(new String[]{"ANT", "ANT 1", "ANT 2"},
+                new String[]{"AN199;", "AN199;", "AN299;"}, "Antena 1 / Antena 2"));
+        else funciones.add(botonCiclo(new String[]{"ANT", "ANT 1", "ANT 2"},
                 new String[]{"AN1;", "AN1;", "AN2;"}, "Antena 1 / Antena 2"));
         // TUNER: solo mete o quita el acoplador (IN-LINE / THRU). NO arranca la sintonía, porque eso hace transmitir.
-        funciones.add(botonFuncion("TUNER", es570 ? "AC 10;" : "AC110;", es570 ? "AC 00;" : "AC000;",
+        funciones.add(botonFuncion("TUNER", es570 && !kn ? "AC 10;" : "AC110;", es570 && !kn ? "AC 00;" : "AC000;",
                 "Acoplador de antena interno: ON = en línea (usa la sintonía guardada), OFF = puenteado.\n"
                         + "Para sintonizar (que transmite) usa el botón AT TUNE de la emisora."));
         funciones.add(crearBotonMeter());
@@ -2090,12 +2901,18 @@ public class ControlEmisora {
             g.drawLine(3, h - 2, w - 4, h - 2);
             g.setColor(new Color(10, 15, 24));
             g.drawRoundRect(0, 0, w - 1, h - 1, 7, 7);
+            // Lo elegido o encendido: borde ámbar de 2 puntos (y la letra en ámbar, en paintText)
+            if (b.isEnabled() && (m.isSelected() || VERDE_ENCENDIDO.equals(b.getForeground()))) {
+                g.setColor(LibroGuardiaUI.TEMA_AMBAR);
+                g.setStroke(new BasicStroke(2f));
+                g.drawRoundRect(1, 1, w - 3, h - 3, 7, 7);
+            }
             g.dispose();
             super.paint(g0, c);
         }
         @Override protected void paintText(Graphics g, AbstractButton b, Rectangle r, String texto) {
             boolean encendido = b.getModel().isSelected() || VERDE_ENCENDIDO.equals(b.getForeground());
-            g.setColor(!b.isEnabled() ? APAGADO : encendido ? VERDE_ENCENDIDO : TEXTO);
+            g.setColor(!b.isEnabled() ? APAGADO : encendido ? LibroGuardiaUI.TEMA_AMBAR : TEXTO);
             g.setFont(b.getFont());
             FontMetrics fm = g.getFontMetrics();
             javax.swing.plaf.basic.BasicGraphicsUtils.drawStringUnderlineCharAt(b, (Graphics2D) g, texto, -1, r.x, r.y + fm.getAscent());
@@ -2410,7 +3227,7 @@ public class ControlEmisora {
                     int codigo = modo == null ? 0 : codigoModoOmniRig(modo, hzEnvio);
                     enviarOrden(String.format(java.util.Locale.GERMANY, "QSY %,.3f kHz", hzEnvio / 1000.0), rig -> {
                         ponerFrecuenciaEmisora(rig, hzEnvio);
-                        if (codigo != 0) Dispatch.put(rig, "Mode", new Variant(codigo));
+                        if (codigo != 0) rig.put("Mode", codigo);
                     });
                 });
                 envioFrecuenciaEscrita.setRepeats(false);
@@ -2649,11 +3466,11 @@ public class ControlEmisora {
         // FT-891: no tiene orden para elegir VFO, solo para cambiar (SV, como la tecla A/B).
         // Se pregunta la frecuencia del VFO A (FA) y, si no es el que se pide, se cambia.
         bA.addActionListener(e -> {
-            if (esFt891EnUso()) { pedirVfoFt891('A'); return; }
+            if (yaesuSinVs()) { pedirVfoFt891('A'); return; }
             ordenPropiedad("VFO A", "Vfo", PM_VFOAA);
         });
         bB.addActionListener(e -> {
-            if (esFt891EnUso()) { pedirVfoFt891('B'); return; }
+            if (yaesuSinVs()) { pedirVfoFt891('B'); return; }
             ordenPropiedad("VFO B", "Vfo", PM_VFOBB);
         });
         bIg.addActionListener(e -> {
@@ -2661,7 +3478,7 @@ public class ControlEmisora {
             ordenPropiedad("A = B", "Vfo", PM_VFOEQUAL);
         });
         bInt.addActionListener(e -> {
-            if (esFt891EnUso()) {
+            if (yaesuSinVs()) {
                 ordenDirecta("A ↔ B", "SV;");
                 marcarVfo(!vfoB891);
                 return;
@@ -2702,7 +3519,7 @@ public class ControlEmisora {
         // Se envía solo, medio segundo después del último cambio (para no mandar una orden por cada clic)
         javax.swing.Timer envioOffset = new javax.swing.Timer(500, ev -> {
             int hz = (Integer) spOffset.getValue();
-            if (esFt891EnUso()) {   // FT-891: a 0 y luego subir o bajar lo que haga falta
+            if (esYaesuTextoEnUso()) {   // Yaesu: a 0 y luego subir o bajar lo que haga falta (RC + RU/RD, como Hamlib)
                 ordenDirecta("RIT/XIT " + (hz > 0 ? "+" : "") + hz + " Hz",
                         "RC;" + (hz == 0 ? "" : String.format(hz > 0 ? "RU%04d;" : "RD%04d;", Math.abs(hz))));
                 return;
@@ -2718,8 +3535,8 @@ public class ControlEmisora {
         JButton rClear = botonCtrl("A 0");
         rClear.setToolTipText("Pone el desplazamiento del RIT/XIT a 0");
         rClear.addActionListener(e -> {
-            if (esFt891EnUso()) { ordenDirecta("RIT/XIT a 0", "RC;"); return; }
-            enviarOrden("RIT/XIT a 0", rig -> Dispatch.call(rig, "ClearRit"));
+            if (esYaesuTextoEnUso()) { ordenDirecta("RIT/XIT a 0", "RC;"); return; }
+            enviarOrden("RIT/XIT a 0", rig -> rig.borrarRit());
         });
         // Aspecto de display de emisora: sin flechas, cifras grandes en verde sobre fondo oscuro, con − y + a los lados
         spOffset.setUI(new javax.swing.plaf.basic.BasicSpinnerUI() {
@@ -2758,7 +3575,40 @@ public class ControlEmisora {
         gOffset.setMaximumSize(new Dimension(Integer.MAX_VALUE, gOffset.getPreferredSize().height));
         controlesSoloCat.addAll(java.util.List.of(spOffset, rClear, rMenos, rMas));
 
-        for (JComponent c : new JComponent[]{rotuloSeccion("BANDA"), gBandas, (JComponent) Box.createVerticalStrut(5),
+        if (LibroGuardiaUI.PANTALLA_PEQUENA) {
+            // Pantalla pequeña: banda y modo en dos desplegables, uno al lado del otro (y DIGITALES al lado)
+            cbBandaPeq = new JComboBox<>(bandas);
+            cbModoPeq = new JComboBox<>(new String[]{"LSB", "USB", "CW", "SSB", "AM", "FM"});
+            for (JComboBox<String> cb : java.util.List.of(cbBandaPeq, cbModoPeq)) {
+                cb.setFont(new Font("Arial", Font.BOLD, 14));
+                cb.setPreferredSize(new Dimension(130, 30));
+            }
+            cbBandaPeq.addActionListener(e -> { if (!sincronizandoPeq && cbBandaPeq.getSelectedItem() != null) elegirBanda((String) cbBandaPeq.getSelectedItem()); });
+            cbModoPeq.addActionListener(e -> { if (!sincronizandoPeq && cbModoPeq.getSelectedItem() != null) elegirModo((String) cbModoPeq.getSelectedItem()); });
+            gModos.remove(app.btnDigitales);
+            app.btnDigitales.setPreferredSize(new Dimension(110, 30));
+            JPanel filaBM = new JPanel(new GridBagLayout());
+            filaBM.setOpaque(false);
+            GridBagConstraints gb = new GridBagConstraints();
+            gb.gridy = 0; gb.anchor = GridBagConstraints.WEST; gb.insets = new Insets(0, 0, 2, 8);
+            gb.gridx = 0; filaBM.add(rotuloSeccion("BANDA"), gb);
+            gb.gridx = 1; filaBM.add(rotuloSeccion("MODO"), gb);
+            gb.gridy = 1; gb.fill = GridBagConstraints.HORIZONTAL; gb.weightx = 1;
+            gb.gridx = 0; filaBM.add(cbBandaPeq, gb);
+            gb.gridx = 1; filaBM.add(cbModoPeq, gb);
+            gb.gridx = 2; gb.weightx = 0; gb.insets = new Insets(0, 0, 2, 0); filaBM.add(app.btnDigitales, gb);
+            filaBM.setMaximumSize(new Dimension(Integer.MAX_VALUE, filaBM.getPreferredSize().height));
+            gBandas = filaBM;
+            gModos = new JPanel();
+            gModos.setOpaque(false);
+            gModos.setMaximumSize(new Dimension(0, 0));
+        }
+        if (LibroGuardiaUI.PANTALLA_PEQUENA) gVfo.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
+        for (JComponent c : LibroGuardiaUI.PANTALLA_PEQUENA
+                ? new JComponent[]{gBandas, (JComponent) Box.createVerticalStrut(8),
+                rotuloSeccion("VFO · SPLIT · RIT / XIT"), gVfo, (JComponent) Box.createVerticalStrut(8), gOffset,
+                (JComponent) Box.createVerticalStrut(6)}
+                : new JComponent[]{rotuloSeccion("BANDA"), gBandas, (JComponent) Box.createVerticalStrut(5),
                 rotuloSeccion("MODO"), gModos, (JComponent) Box.createVerticalStrut(5),
                 rotuloSeccion("VFO · SPLIT · RIT / XIT"), gVfo, (JComponent) Box.createVerticalStrut(10), gOffset,
                 (JComponent) Box.createVerticalStrut(6)}) {
@@ -2772,7 +3622,9 @@ public class ControlEmisora {
         return radio;
     }
 
-    private boolean ultimoCatVisto = true;
+    private JComboBox<String> cbBandaPeq, cbModoPeq;
+    private boolean sincronizandoPeq = false;
+        private boolean ultimoCatVisto = true;
     private JSpinner spOffsetRit;
     private boolean actualizandoOffsetDesdeEmisora = false;
     private volatile long ultimoCambioOffsetMs = 0;
@@ -2791,6 +3643,13 @@ public class ControlEmisora {
         }
         String banda = app.cbBanda.getSelectedItem() == null ? "" : app.cbBanda.getSelectedItem().toString();
         String modo = app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString();
+        if (cbBandaPeq != null && !cbBandaPeq.isPopupVisible() && !cbModoPeq.isPopupVisible()) {   // pantalla pequeña: los desplegables siguen a la emisora
+            sincronizandoPeq = true;
+            try {
+                if (!banda.equals(cbBandaPeq.getSelectedItem())) cbBandaPeq.setSelectedItem(banda);
+                if (!modo.equals(cbModoPeq.getSelectedItem())) cbModoPeq.setSelectedItem(modo);
+            } finally { sincronizandoPeq = false; }
+        }
         for (Map.Entry<String, AbstractButton> en : botonesBanda.entrySet()) {
             en.getValue().setSelected(en.getKey().equals(banda));
             en.getValue().setEnabled(comboContiene(app.cbBanda, en.getKey()));
@@ -2864,18 +3723,59 @@ public class ControlEmisora {
     private final java.util.concurrent.ConcurrentLinkedQueue<float[]> colaLineasCascada = new java.util.concurrent.ConcurrentLinkedQueue<>();
     private long ultimaLineaNs = 0;
     private long ultimoCentroCascada = 0;
+    // ---- Fuente de la cascada según la emisora en uso: RTL-SDR (FI) o audio (emisoras sin FI, como la FT-891) ----
+    private CascadaAudio cascadaAudio;
+    private String fuenteEnMarcha = null;   // qué fuente está funcionando ahora ("SDR" o "AUDIO|entrada")
+    private static final Map<String, String> cacheFuente = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String claveCascada(EmisoraConfig e) { return e.nombre.toUpperCase().replaceAll("[^A-Z0-9]", "_"); }
+    /** "SDR" o "AUDIO" para esta emisora (sin emisora: el RTL-SDR, como siempre). */
+    static String fuenteCascada(EmisoraConfig e) {
+        if (e == null) return "SDR";
+        return cacheFuente.computeIfAbsent("F" + claveCascada(e), k -> LibroGuardiaUI.ConfigApp.get("CASCADA_FUENTE_" + claveCascada(e), "SDR"));
+    }
+    /** Entrada de sonido de la cascada de audio de esta emisora ("" = la de Windows por defecto). */
+    static String entradaCascada(EmisoraConfig e) {
+        if (e == null) return "";
+        return cacheFuente.computeIfAbsent("E" + claveCascada(e), k -> LibroGuardiaUI.ConfigApp.get("CASCADA_ENTRADA_" + claveCascada(e), ""));
+    }
+    private static String firmaFuente(EmisoraConfig e) {
+        return "AUDIO".equals(fuenteCascada(e)) ? "AUDIO|" + entradaCascada(e) : "SDR";
+    }
+
+    /** Arranca la fuente de la cascada que toca a la emisora en uso (y para la otra). */
+    private void arrancarFuenteCascada() {
+        EmisoraConfig em = emisoraActiva();
+        String firma = firmaFuente(em);
+        fuenteEnMarcha = firma;
+        colaLineasCascada.clear();
+        if (firma.startsWith("AUDIO")) {
+            lectorCascada.parar();
+            panelCascada.setModoAudio(false);
+            panelCascada.reiniciar();
+            panelCascada.setAviso("Abriendo la entrada de sonido…");
+            cascadaAudio.arrancar(entradaCascada(em));
+        } else {
+            cascadaAudio.parar();
+            panelCascada.setModoAudio(false);
+            panelCascada.reiniciar();
+            panelCascada.setAviso("Conectando con el RTL-SDR…");
+            lectorCascada.arrancar();
+        }
+    }
 
     /** Crea el panel de la cascada (oculto hasta que se pulsa el botón "Cascada"). */
     LibroGuardiaUI.PanelCascada crearCascada() {
         panelCascada = new LibroGuardiaUI.PanelCascada();
         panelCascada.setAncho(LibroGuardiaUI.ConfigApp.getInt("CASCADA_ANCHO", 20) * 1000.0);
         panelCascada.alPinchar = this::irAFrecuenciaDesdeCascada;
+        panelCascada.alPincharAudio = this::irASenalDeAudio;
         panelCascada.alDerecho = this::menuCalibrarCascada;
         // Rueda encima de la cascada: como el dial (cada clic, 10 pasos: 100 Hz en SSB y CW; en CB, un canal)
         panelCascada.alRueda = giro -> moverDial(giro * 10);
         // Ctrl + rueda: acercar o alejar
         panelCascada.alZoom = giro -> {
-            int[] anchos = {10, 20, 30, 50, 60, 80};
+            int[] anchos = {4, 6, 10, 20, 30, 50, 60, 80};   // 4 y 6 kHz: para ver de cerca la cascada de audio
             int act = (int) Math.round(panelCascada.anchoHz() / 1000), i = 0;
             while (i < anchos.length - 1 && anchos[i] < act) i++;
             i = Math.max(0, Math.min(anchos.length - 1, i - giro));   // hacia arriba = acercar (menos kHz)
@@ -2903,6 +3803,15 @@ public class ControlEmisora {
                 });
             }
         });
+        cascadaAudio = new CascadaAudio(panelCascada::anchoUtil, new LibroGuardiaUI.LectorRtlTcp.Receptor() {
+            @Override public void linea(float[] db) {
+                SwingUtilities.invokeLater(() -> {
+                    String fm = fuenteEnMarcha;
+                    if (fm != null && fm.startsWith("AUDIO")) panelCascada.nuevaLinea(lineaAudioEnBanda(db));
+                });
+            }
+            @Override public void estado(String texto) { SwingUtilities.invokeLater(() -> panelCascada.setAviso(texto)); }
+        });
         final int[] vaciosSeguidos = {0};
         javax.swing.Timer ritmo = new javax.swing.Timer(10, e -> {
             long ahora = System.nanoTime();
@@ -2925,10 +3834,23 @@ public class ControlEmisora {
         relojCascada[0] = ritmo;
         ritmo.start();
         // La escala sigue a la frecuencia de la emisora (o a la escrita en el contacto)
-        new javax.swing.Timer(150, e -> {
+        new javax.swing.Timer(60, e -> {
             if (!panelCascada.isShowing()) return;
+            // ¿Ha cambiado la emisora en uso (o su fuente)? La cascada pasa sola al RTL-SDR o al audio
+            EmisoraConfig emF = emisoraActiva();
+            if (fuenteEnMarcha != null && !firmaFuente(emF).equals(fuenteEnMarcha)) arrancarFuenteCascada();
+            if (panelCascada.modoAudio()) {
+                long hzA = herciosDeCampo(app.txtFreqTx);
+                panelCascada.setModo(app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString());
+                panelCascada.setCentro(hzA > 0 ? hzA : 0);   // para desplazar lo pintado al mover el dial
+                String ent = entradaCascada(emF);
+                panelCascada.setPie((emF != null ? emF.nombre + " · " : "") + "audio 0-3 kHz"
+                        + (ent.isBlank() ? "" : " (" + ent + ")") + " · lo que deja pasar el filtro de la emisora");
+                return;
+            }
             long hz = herciosDeCampo(app.txtFreqTx);
-            if (hz > 0 && hz != ultimoCentroCascada) colaLineasCascada.clear();   // lo de la frecuencia anterior ya no vale
+            if (hz > 0 && ultimoCentroCascada > 0 && Math.abs(hz - ultimoCentroCascada) > panelCascada.anchoHz() * 0.10)
+                colaLineasCascada.clear();   // salto grande: lo de la frecuencia anterior ya no vale (al girar el dial poco a poco, sí)
             ultimoCentroCascada = hz;
             panelCascada.setCentro(hz > 0 ? hz : 0);
             String modoCas = app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString();
@@ -2938,13 +3860,20 @@ public class ControlEmisora {
             if (textoFiCascada == null)   // se lee una vez (leer la configuración del disco cada poco frena)
                 textoFiCascada = String.format(java.util.Locale.GERMANY, "%,.3f", Long.parseLong(LibroGuardiaUI.ConfigApp.get("CASCADA_FI", "8830000").trim()) / 1e6);
             String fi = textoFiCascada;
+            if (fuenteEnMarcha != null && fuenteEnMarcha.startsWith("AUDIO")) {
+                String ent = entradaCascada(em);
+                panelCascada.setPie((em != null ? em.nombre + " · " : "") + "audio de la emisora" + (ent.isBlank() ? "" : " (" + ent + ")")
+                        + " · ±" + (int) (panelCascada.anchoHz() / 2000) + " kHz · solo se ve lo que deja pasar su filtro"
+                        + (app.catConectado ? "" : " · sin CAT: la escala es la del contacto"));
+                return;
+            }
             panelCascada.setPie((em != null ? em.nombre + " · " : "") + "FI " + fi + " MHz · ±"
                     + (int) (panelCascada.anchoHz() / 2000) + " kHz"
                     + (LibroGuardiaUI.LectorRtlTcp.ajusteHz != 0 ? String.format(java.util.Locale.GERMANY, " · calibrado %s %+,d Hz", modoCas, LibroGuardiaUI.LectorRtlTcp.ajusteHz) : "")
                     + (app.catConectado ? "" : " · sin CAT: la escala es la del contacto"));
         }).start();
         panelCascada.setVisible(false);
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> { if (lectorCascada != null) lectorCascada.parar(); }));
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> { if (lectorCascada != null) lectorCascada.parar(); if (cascadaAudio != null) cascadaAudio.parar(); }));
         // Al cerrar el programa con ON AIR encendido, se avisa al cluster de que ya no se está en el aire
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             app.cluster.apagarAlCerrar();
@@ -3012,14 +3941,60 @@ public class ControlEmisora {
         panelCascada.setVisible(ver);
         LibroGuardiaUI.ConfigApp.put("CASCADA_VISIBLE", ver ? "1" : "0");
         if (ver) {
-            panelCascada.setAviso("Conectando con el RTL-SDR…");
-            lectorCascada.arrancar();
+            arrancarFuenteCascada();
         } else {
+            fuenteEnMarcha = null;
             lectorCascada.parar();
+            cascadaAudio.parar();
         }
         app.cluster.actualizarClusterIncrustado();
         app.revalidate();
         app.repaint();
+    }
+
+    /**
+     * Pinchar en la cascada de AUDIO (en «hzAudio» Hz de sonido): la emisora se mueve para sintonizar esa señal.
+     * USB / datos: el borde de la voz queda en la portadora (dial + Hz). LSB: dial − Hz. CW: la señal queda en su tono.
+     */
+    private void irASenalDeAudio(long hzAudio) {
+        long dial = herciosDeCampo(app.txtFreqTx);
+        if (dial <= 0 || hzAudio <= 0) return;
+        String m = app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString().toUpperCase();
+        boolean lsb = m.equals("LSB") || (m.equals("SSB") && dial < 10_000_000);
+        long destino;
+        if (m.equals("CW")) destino = dial + (hzAudio - TONO_CW_CASCADA);
+        else if (m.equals("AM") || m.equals("FM")) destino = dial + (hzAudio - 1500);   // con el centro de la cascada
+        else destino = lsb ? dial - hzAudio : dial + hzAudio;
+        irAFrecuenciaDesdeCascada(Math.round(destino / 10.0) * 10);
+    }
+    private static final int TONO_CW_CASCADA = 650;
+
+    /**
+     * Cascada de audio: coloca el espectro del sonido (0-3.000 Hz) en su sitio de la banda, alrededor del dial,
+     * para que se vea como la del RTL-SDR (escala en MHz, zoom, pinchar para ir a la señal). LSB: el sonido va
+     * por debajo del dial; USB y datos: por encima; CW: la señal suena a su tono. Fuera de esos 3 kHz, oscuro.
+     */
+    private float[] lineaAudioEnBanda(float[] bins) {
+        int w = panelCascada.anchoUtil();
+        double ancho = panelCascada.anchoHz(), hzBin = CascadaAudio.MAX_HZ / bins.length;
+        float[] orden = bins.clone();
+        java.util.Arrays.sort(orden);
+        float fondo = orden[(int) (orden.length * 0.3)] - 6f;   // fuera del filtro: por debajo del ruido
+        long dial = herciosDeCampo(app.txtFreqTx);
+        String m = app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString().toUpperCase();
+        boolean lsb = m.equals("LSB") || (m.equals("SSB") && dial > 0 && dial < 10_000_000);
+        double vista = LibroGuardiaUI.PanelCascada.vistaHz;
+        float[] linea = new float[w];
+        for (int x = 0; x < w; x++) {
+            double off = vista + (x + 0.5 - w / 2.0) * ancho / w;   // Hz desde el dial
+            double fa = m.equals("CW") ? off + TONO_CW_CASCADA : lsb ? -off : off;   // Hz de sonido
+            if (fa < 0 || fa >= CascadaAudio.MAX_HZ) { linea[x] = fondo; continue; }
+            double k = fa / hzBin - 0.5;
+            int k0 = Math.max(0, Math.min(bins.length - 1, (int) Math.floor(k))), k1 = Math.min(bins.length - 1, k0 + 1);
+            double t = Math.max(0, Math.min(1, k - k0));
+            linea[x] = (float) (bins[k0] * (1 - t) + bins[k1] * t);
+        }
+        return linea;
     }
 
     /** Pinchar en la cascada: el contacto (y la emisora, con CAT) van a esa frecuencia. */
@@ -3039,7 +4014,7 @@ public class ControlEmisora {
 
     /** Mi Estación → Cascada (RTL-SDR). */
     void abrirDialogoCascada() {
-        JDialog d = new JDialog(app, "Configurar Cascada (RTL-SDR)", true);
+        JDialog d = new JDialog(app, "Configurar Cascada", true);
         JPanel p = new JPanel(new GridBagLayout());
         p.setBorder(BorderFactory.createEmptyBorder(12, 14, 8, 14));
         GridBagConstraints g = new GridBagConstraints();
@@ -3091,37 +4066,85 @@ public class ControlEmisora {
                         + "no HDSDR ni otro programa.", "Programa rtl_tcp", JOptionPane.WARNING_MESSAGE);
             }
         });
-        int y = 0;
-        g.gridx = 0; g.gridy = y; p.add(new JLabel("Frecuencia intermedia (FI) de la emisora, en Hz:"), g);
-        g.gridx = 1; p.add(txtFi, g);
-        g.gridx = 0; g.gridy = ++y; g.gridwidth = 2; p.add(chkInv, g); g.gridwidth = 1;
-        g.gridx = 0; g.gridy = ++y; p.add(new JLabel("Ancho que se ve:"), g);
-        g.gridx = 1; p.add(cbAncho, g);
-        g.gridx = 0; g.gridy = ++y; p.add(new JLabel("Velocidad de la cascada:"), g);
-        g.gridx = 1; p.add(cbVel, g);
-        g.gridx = 0; g.gridy = ++y; p.add(chkAuto, g);
-        JPanel filaGan = new JPanel(new BorderLayout(6, 0));
+        // Como en el boceto: tres pasos (Emisora, Imagen, RTL-SDR), cada uno con su explicación
+        for (JSlider sl : new JSlider[]{slGan, slContraste}) { sl.setUI(new DeslizadorEmisoraUI(sl)); sl.setOpaque(false); }
+        for (JCheckBox c : new JCheckBox[]{chkInv, chkAuto}) c.setOpaque(false);
+        lblGan.setForeground(LibroGuardiaUI.TEMA_AMBAR);
+        lblContraste.setForeground(LibroGuardiaUI.TEMA_AMBAR);
+        lblGan.setPreferredSize(new Dimension(64, 18));
+        lblContraste.setPreferredSize(new Dimension(64, 18));
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+        p.setBorder(BorderFactory.createEmptyBorder(10, 12, 0, 12));
+        // Paso 1: de dónde sale la cascada de cada emisora (RTL-SDR por su FI, o el audio que sale de ella)
+        java.util.List<EmisoraConfig> emisorasCas = cargarEmisoras();
+        java.util.List<String> entradasSonido = new ArrayList<>();
+        entradasSonido.add("La de Windows por defecto");
+        try { entradasSonido.addAll(digitales.MotorDigitales.entradas()); } catch (Throwable ignored) { }
+        java.util.List<Object[]> filasFuente = new ArrayList<>();
+        java.util.List<Runnable> guardarFuentes = new ArrayList<>();
+        for (EmisoraConfig em : emisorasCas) {
+            JToggleButton tSdr = new JToggleButton("RTL-SDR (IF OUT)"), tAudio = new JToggleButton("Audio");
+            ButtonGroup bg = new ButtonGroup();
+            for (JToggleButton t : new JToggleButton[]{tSdr, tAudio}) {
+                estiloCtrl(t);
+                t.setFont(new Font("Arial", Font.BOLD, 12));
+                t.setMargin(new Insets(3, 10, 3, 10));
+                bg.add(t);
+            }
+            JComboBox<String> cbEnt = new JComboBox<>(entradasSonido.toArray(new String[0]));
+            String ent = entradaCascada(em);
+            if (!ent.isBlank()) {
+                if (!entradasSonido.contains(ent)) cbEnt.addItem(ent);
+                cbEnt.setSelectedItem(ent);
+            }
+            JLabel lEnt = new JLabel("Entrada:");
+            boolean audio = "AUDIO".equals(fuenteCascada(em));
+            (audio ? tAudio : tSdr).setSelected(true);
+            Runnable ver = () -> { cbEnt.setEnabled(tAudio.isSelected()); lEnt.setEnabled(tAudio.isSelected()); };
+            tSdr.addActionListener(ev -> ver.run());
+            tAudio.addActionListener(ev -> ver.run());
+            ver.run();
+            JPanel fila = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+            fila.setOpaque(false);
+            fila.add(tSdr); fila.add(tAudio); fila.add(Box.createHorizontalStrut(6)); fila.add(lEnt); fila.add(cbEnt);
+            filasFuente.add(new Object[]{em.nombre, fila});
+            guardarFuentes.add(() -> {
+                LibroGuardiaUI.ConfigApp.put("CASCADA_FUENTE_" + claveCascada(em), tAudio.isSelected() ? "AUDIO" : "SDR");
+                String e2 = cbEnt.getSelectedIndex() <= 0 ? "" : String.valueOf(cbEnt.getSelectedItem());
+                LibroGuardiaUI.ConfigApp.put("CASCADA_ENTRADA_" + claveCascada(em), e2);
+            });
+        }
+        if (filasFuente.isEmpty()) filasFuente.add(new Object[]{null, new JLabel("Sin emisoras en «Mis emisoras»: la cascada sale del RTL-SDR.")});
+        p.add(pasoCascada("1 · Fuente de cada emisora", filasFuente.toArray(new Object[0][]),
+                "Al cambiar de emisora en uso, la cascada cambia sola. Audio: lo que deja pasar el filtro (0-3 kHz)."));
+        p.add(Box.createVerticalStrut(10));
+        p.add(pasoCascada("2 · Emisora con RTL-SDR", new Object[][]{
+                {"Frecuencia intermedia (FI), Hz", txtFi}, {null, chkInv}},
+                "Kenwood TS-870: FI 8.830.000 Hz e invertida con el RTL-SDR V4."));
+        p.add(Box.createVerticalStrut(10));
+        JPanel filaGan = new JPanel(new BorderLayout(8, 0));
+        filaGan.setOpaque(false);
         filaGan.add(slGan, BorderLayout.CENTER);
         filaGan.add(lblGan, BorderLayout.EAST);
-        g.gridx = 1; p.add(filaGan, g);
-        g.gridx = 0; g.gridy = ++y; p.add(new JLabel("Contraste (cuánto destacan las señales):"), g);
-        JPanel filaCon = new JPanel(new BorderLayout(6, 0));
+        JPanel filaCon = new JPanel(new BorderLayout(8, 0));
+        filaCon.setOpaque(false);
         filaCon.add(slContraste, BorderLayout.CENTER);
         filaCon.add(lblContraste, BorderLayout.EAST);
-        g.gridx = 1; p.add(filaCon, g);
-        g.gridx = 0; g.gridy = ++y; p.add(new JLabel("Corrección de frecuencia del RTL-SDR (ppm):"), g);
-        g.gridx = 1; p.add(spPpm, g);
-        g.gridx = 0; g.gridy = ++y; p.add(new JLabel("Programa rtl_tcp.exe:"), g);
+        p.add(pasoCascada("3 · Imagen", new Object[][]{
+                {"Ancho que se ve", cbAncho}, {"Velocidad", cbVel}, {chkAuto, filaGan}, {"Contraste", filaCon}},
+                "Señales flojas: sube ganancia o contraste. Todo de color: bájalos."));
+        p.add(Box.createVerticalStrut(10));
+        JPanel filaPpm = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        filaPpm.setOpaque(false);
+        ((JSpinner.DefaultEditor) spPpm.getEditor()).getTextField().setColumns(4);
+        filaPpm.add(spPpm);
         JPanel filaRuta = new JPanel(new BorderLayout(6, 0));
+        filaRuta.setOpaque(false);
         filaRuta.add(txtRuta, BorderLayout.CENTER);
         filaRuta.add(btnExaminar, BorderLayout.EAST);
-        g.gridx = 1; p.add(filaRuta, g);
-        JLabel nota = new JLabel("<html><br>La Kenwood TS-870 tiene la FI en 8.830.000 Hz (la misma que usa HDSDR).<br>"
-                + "Con la TS-870 y el RTL-SDR V4 la FI sale invertida: deja marcada esa casilla.<br>"
-                + "El RTL-SDR solo lo puede usar un programa a la vez: cierra HDSDR antes de abrir la cascada.<br>"
-                + "Si las señales se ven flojas, sube la ganancia o el contraste. Si todo se llena de color, bájalos.</html>");
-        nota.setForeground(new Color(150, 170, 200));
-        g.gridx = 0; g.gridy = ++y; g.gridwidth = 2; p.add(nota, g);
+        p.add(pasoCascada("4 · RTL-SDR", new Object[][]{
+                {"Corrección (ppm)", filaPpm}, {"Programa rtl_tcp.exe", filaRuta}},
+                "El RTL-SDR solo lo puede usar un programa a la vez: cierra HDSDR antes."));
         JButton btnGuardar = new JButton("Guardar"), btnCancelar = new JButton("Cancelar");
         btnCancelar.addActionListener(e -> { LibroGuardiaUI.PanelCascada.contraste = contrasteAntes; d.dispose(); });
         btnGuardar.addActionListener(e -> {
@@ -3147,17 +4170,24 @@ public class ControlEmisora {
                 return;
             }
             LibroGuardiaUI.ConfigApp.put("RTL_TCP_RUTA", ruta);
+            for (Runnable r : guardarFuentes) r.run();
+            cacheFuente.clear();
             panelCascada.setAncho(anchos[cbAncho.getSelectedIndex()] * 1000.0);
             d.dispose();
-            // Si estaba funcionando, se vuelve a arrancar con lo nuevo
+            // Si estaba funcionando, se vuelve a arrancar con lo nuevo (el RTL-SDR tarda un poco en soltarse)
             if (lectorCascada.activo()) {
                 lectorCascada.parar();
-                new javax.swing.Timer(1500, ev -> { ((javax.swing.Timer) ev.getSource()).stop(); if (panelCascada.isVisible()) lectorCascada.arrancar(); }).start();
+                fuenteEnMarcha = firmaFuente(emisoraActiva());
+                new javax.swing.Timer(1500, ev -> { ((javax.swing.Timer) ev.getSource()).stop(); if (panelCascada.isVisible()) arrancarFuenteCascada(); }).start();
             }
         });
-        JPanel botones = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        botones.add(btnGuardar);
+        btnGuardar.setBackground(new Color(34, 139, 34));
+        btnGuardar.setForeground(Color.WHITE);
+        btnGuardar.setFont(btnGuardar.getFont().deriveFont(Font.BOLD));
+        JPanel botones = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 10));
+        botones.setBorder(BorderFactory.createEmptyBorder(0, 6, 4, 6));
         botones.add(btnCancelar);
+        botones.add(btnGuardar);
         d.add(p, BorderLayout.CENTER);
         d.add(botones, BorderLayout.SOUTH);
         d.pack();
@@ -3268,7 +4298,7 @@ public class ControlEmisora {
         }
         txPedidoSend = true;
         inicioSendMs = System.currentTimeMillis();
-        enviarOrden("Transmitiendo (SEND)", rig -> Dispatch.put(rig, "Tx", new Variant(PM_TX)));
+        enviarOrden("Transmitiendo (SEND)", rig -> rig.put("Tx", PM_TX));
         if (corteSend == null) {
             corteSend = new javax.swing.Timer(SEND_MAX_SEGUNDOS * 1000, e -> {
                 if (!txPedidoSend) return;
@@ -3288,14 +4318,14 @@ public class ControlEmisora {
     void pttDigitales(boolean transmitir) throws Exception {
         if (!app.catConectado) throw new Exception("el CAT no está conectado");
         txDigitales = transmitir;
-        ordenesCat.add(rig -> Dispatch.put(rig, "Tx", new Variant(transmitir ? PM_TX : PM_RX)));
+        ordenesCat.add(rig -> rig.put("Tx", transmitir ? PM_TX : PM_RX));
     }
 
     /** Vuelve la emisora a recepción. */
     void pararSend(String motivo) {
         txPedidoSend = false;
         if (corteSend != null) corteSend.stop();
-        if (app.catConectado) ordenesCat.add(rig -> Dispatch.put(rig, "Tx", new Variant(PM_RX)));
+        if (app.catConectado) ordenesCat.add(rig -> rig.put("Tx", PM_RX));
         if (motivo != null && app.lblEstado != null && !motivo.startsWith("Corte")) app.lblEstado.setText("SEND: recepción");
     }
 
@@ -3667,19 +4697,19 @@ public class ControlEmisora {
      * Cambia la frecuencia de la emisora. Algunas emisoras (como la TS-870 en OmniRig) no aceptan la frecuencia
      * "general", solo la del VFO A o B: entonces se escribe en el VFO que esté en uso.
      */
-    static void ponerFrecuenciaEmisora(Dispatch rig, int hz) {
+    static void ponerFrecuenciaEmisora(RigCat rig, int hz) {
         boolean general = false;
-        try { general = Dispatch.call(rig, "IsParamWriteable", new Variant(PM_PARAM_FREQ)).getBoolean(); } catch (Exception ignored) { }
+        try { general = rig.seEscribe(PM_PARAM_FREQ); } catch (Exception ignored) { }
         if (general) {
-            Dispatch.put(rig, "Freq", new Variant(hz));
+            rig.put("Freq", hz);
             return;
         }
         boolean enB = false;
         try {
-            int v = Dispatch.get(rig, "Vfo").getInt();
+            int v = rig.getInt("Vfo");
             enB = v == PM_VFOB || v == PM_VFOBB || v == PM_VFOBA;
         } catch (Exception ignored) { }
-        Dispatch.put(rig, enB ? "FreqB" : "FreqA", new Variant(hz));
+        rig.put(enB ? "FreqB" : "FreqA", hz);
     }
 
     /** Botón de banda: la pone en el contacto (inicio de banda y su modo) y, con CAT, en la emisora. */
@@ -3700,7 +4730,7 @@ public class ControlEmisora {
             int modoBanda = codigoModoOmniRig(info.modo, hz);
             enviarOrden("banda " + banda, rig -> {
                 ponerFrecuenciaEmisora(rig, hz);
-                if (modoBanda != 0) Dispatch.put(rig, "Mode", new Variant(modoBanda));
+                if (modoBanda != 0) rig.put("Mode", modoBanda);
             });
         }
         refrescarFrontal();
@@ -3782,6 +4812,18 @@ public class ControlEmisora {
         return e != null && e.es891();
     }
 
+    /** Yaesu de CAT nuevo en uso (FT-891, FT-991, FT-710…). */
+    boolean esYaesuTextoEnUso() {
+        EmisoraConfig e = emisoraActiva();
+        return e != null && esYaesuNuevo(e.modelo);
+    }
+
+    /** Yaesu sin orden para elegir VFO (FT-891 y FT-991): se cambia con A↔B (SV) mirando la frecuencia del VFO A. */
+    boolean yaesuSinVs() {
+        EmisoraConfig e = emisoraActiva();
+        return e != null && (e.modelo.contains("FT-891") || e.modelo.contains("991"));
+    }
+
     /** FT-891: el RIT y el XIT son el CLARIFIER (orden CF0 + RX encendido + TX encendido). */
     private void ordenClarFt891(String descripcion) {
         boolean rit = tgRit != null && tgRit.isSelected(), xit = tgXit != null && tgXit.isSelected();
@@ -3793,20 +4835,20 @@ public class ControlEmisora {
      * Si no (como en la TS-870), se sube o baja a pasos con las órdenes RU; / RD; de Kenwood,
      * comprobando después lo que marca la emisora y corrigiendo hasta llegar al valor pedido.
      */
-    private void ajustarRitOffset(Dispatch rig, int objetivo) {
+    private void ajustarRitOffset(RigCat rig, int objetivo) {
         boolean directo = false;
-        try { directo = Dispatch.call(rig, "IsParamWriteable", new Variant(PM_PARAM_RITOFFSET)).getBoolean(); } catch (Exception ignored) { }
+        try { directo = rig.seEscribe(PM_PARAM_RITOFFSET); } catch (Exception ignored) { }
         if (directo) {
-            Dispatch.put(rig, "RitOffset", new Variant(objetivo));
+            rig.put("RitOffset", objetivo);
             return;
         }
         String tipo = "";
-        try { tipo = Dispatch.get(rig, "RigType").getString().toUpperCase(); } catch (Exception ignored) { }
+        try { tipo = rig.getTexto("RigType").toUpperCase(); } catch (Exception ignored) { }
         if (!tipo.startsWith("TS")) {
             throw new IllegalStateException("esta emisora no deja cambiar el desplazamiento desde el ordenador");
         }
         for (int intento = 0; intento < 5; intento++) {
-            int actual = Dispatch.get(rig, "RitOffset").getInt();
+            int actual = rig.getInt("RitOffset");
             int diferencia = objetivo - actual;
             if (Math.abs(diferencia) < 10) return;
             int pasos = Math.min(250, Math.max(1, Math.round(Math.abs(diferencia) / 10f)));
@@ -3814,7 +4856,7 @@ public class ControlEmisora {
             // Se mandan en grupos para no saturar el puerto
             while (pasos > 0) {
                 int grupo = Math.min(25, pasos);
-                Dispatch.call(rig, "SendCustomCommand", new Variant(orden.repeat(grupo)), new Variant(0), new Variant(""));
+                rig.orden(orden.repeat(grupo));
                 pasos -= grupo;
             }
             try {

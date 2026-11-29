@@ -1,0 +1,138 @@
+name: Publicar version de Bitacora 26
+
+# Crea el EXE y los dos ZIP en un Windows de GitHub y publica la version,
+# para poder sacar una actualizacion sin encender el ordenador de casa.
+on:
+  workflow_dispatch:
+    inputs:
+      notas:
+        description: Texto de la version (lo que se ve en GitHub)
+        required: false
+        default: ""
+      borrador:
+        description: Dejarla sin publicar (borrador)
+        type: boolean
+        default: false
+
+jobs:
+  construir:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: codigo
+        shell: pwsh
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Preparar Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Leer la version del codigo
+        id: v
+        run: |
+          $linea = Select-String -Path 'src/main/java/LibroGuardiaUI.java' -Pattern 'VERSION_APP = ' | Select-Object -First 1
+          if (-not $linea) { throw 'No encuentro VERSION_APP en LibroGuardiaUI.java' }
+          $ver = ($linea.Line -split '"')[1]
+          if (-not $ver) { throw 'No puedo leer el numero de version' }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Version: $ver"
+
+      - name: Comprobar que esa version no esta ya publicada
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "v${{ steps.v.outputs.version }}"
+          $existe = gh release view $v --repo ${{ github.repository }} 2>$null
+          if ($LASTEXITCODE -eq 0) { throw "La version $v ya esta publicada: cambia VERSION_APP antes de volver a lanzar esto." }
+
+      - name: Compilar con Maven
+        run: mvn -B -ntp clean package
+
+      - name: Crear la aplicacion con jpackage
+        run: |
+          $jar = 'generador_PDF-1.0-SNAPSHOT-jar-with-dependencies.jar'
+          if (-not (Test-Path "target/$jar")) { throw "No se ha creado target/$jar" }
+          New-Item -ItemType Directory -Force -Path _tmp_jpackage | Out-Null
+          Copy-Item "target/$jar", 'jacob.jar', 'jacob-1.21-x64.dll', 'jacob-1.21-x86.dll' _tmp_jpackage/
+          New-Item -ItemType Directory -Force -Path salida | Out-Null
+          jpackage --type app-image `
+            --name 'Bitacora 26' `
+            --app-version ${{ steps.v.outputs.version }} `
+            --input _tmp_jpackage `
+            --main-jar $jar `
+            --main-class Main `
+            --icon icono.ico `
+            --dest salida `
+            --add-modules java.desktop,java.sql,java.naming,java.logging,java.xml,java.net.http,jdk.unsupported `
+            --java-options "--enable-native-access=ALL-UNNAMED"
+          if ($LASTEXITCODE -ne 0) { throw 'jpackage ha fallado' }
+          Remove-Item -Recurse -Force _tmp_jpackage
+
+      - name: Copiar lo que acompana al programa
+        run: |
+          $app = 'salida/Bitacora 26'
+          if (Test-Path 'rtl-sdr/rtl_tcp.exe') {
+            Copy-Item -Recurse -Force 'rtl-sdr' "$app/rtl-sdr"
+            foreach ($d in 'vcruntime140.dll','vcruntime140_1.dll') {
+              if (Test-Path "$app/runtime/bin/$d") { Copy-Item "$app/runtime/bin/$d" "$app/rtl-sdr/" -Force }
+            }
+          } else { Write-Warning 'Sin carpeta rtl-sdr: la cascada no funcionara' }
+          if (Test-Path 'LEEME_USUARIO.txt') { Copy-Item 'LEEME_USUARIO.txt' "$app/LEEME.txt" -Force }
+          if (Test-Path 'licencias') { Copy-Item -Recurse -Force 'licencias' "$app/licencias" }
+          else { Write-Warning 'Sin carpeta licencias' }
+          foreach ($f in 'LICENSE.txt','TERMINOS-ADICIONALES.txt','CREDITOS.txt') {
+            if (Test-Path $f) { Copy-Item $f "$app/licencias/" -Force }
+          }
+
+      - name: Comprobar que el EXE dice la version correcta
+        run: |
+          $app = 'salida/Bitacora 26'
+          if (-not (Test-Path "$app/Bitacora 26.exe")) { throw 'No se ha creado Bitacora 26.exe' }
+          $clase = Get-ChildItem "$app/app" -Filter '*.jar' | Select-Object -First 1
+          if (-not $clase) { throw 'No encuentro el jar dentro de la aplicacion' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($clase.FullName)
+          $e = $zip.Entries | Where-Object { $_.FullName -eq 'LibroGuardiaUI.class' }
+          if (-not $e) { $zip.Dispose(); throw 'No encuentro LibroGuardiaUI.class' }
+          $ms = New-Object System.IO.MemoryStream
+          $e.Open().CopyTo($ms)
+          $txt = [System.Text.Encoding]::ASCII.GetString($ms.ToArray())
+          $zip.Dispose()
+          if ($txt -notmatch [regex]::Escape('${{ steps.v.outputs.version }}')) {
+            throw 'El programa compilado no dice la version ${{ steps.v.outputs.version }}'
+          }
+          Write-Host 'La version de dentro coincide.'
+
+      - name: Crear los dos ZIP
+        run: |
+          Compress-Archive -Path 'salida/Bitacora 26' -DestinationPath 'salida/Bitacora 26.zip' -Force
+          Compress-Archive -Path 'salida/Bitacora 26/app' -DestinationPath 'salida/Bitacora26-actualizacion.zip' -Force
+          Get-ChildItem salida/*.zip | ForEach-Object { "{0}  {1:N1} MB" -f $_.Name, ($_.Length/1MB) }
+
+      - name: Publicar la version en GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTAS: ${{ inputs.notas }}
+          BORRADOR: ${{ inputs.borrador }}
+          VER: ${{ steps.v.outputs.version }}
+        run: |
+          $v = "v$env:VER"
+          $notas = $env:NOTAS
+          if (-not $notas -or -not $notas.Trim()) { $notas = "Version $env:VER de Bitacora 26." }
+          Set-Content -Path notas.md -Value $notas -Encoding UTF8
+          $lista = @('release','create',$v,
+                     'salida/Bitacora 26.zip','salida/Bitacora26-actualizacion.zip',
+                     '--repo', $env:GITHUB_REPOSITORY,
+                     '--title', "Bitacora 26 $v",
+                     '--notes-file','notas.md','--latest')
+          if ($env:BORRADOR -eq 'true') { $lista += '--draft' }
+          gh @lista
+          if ($LASTEXITCODE -ne 0) { throw 'No se ha podido publicar la version' }
+          Write-Host "Publicada $v"

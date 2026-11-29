@@ -75,7 +75,7 @@ class Radioclub {
     // Cada ordenador escribe SOLO en su propio archivo (disp_xxxx.txt) lo que cambia, firmado con su llave; los demás lo leen.
     // Socios, cuotas, cargos y datos del radioclub llevan además la firma de un administrador: sin ella, se rechazan.
     private static final String CARPETA_SYNC = "Bitacora 26 - radioclub";
-    private static final String[] CLAVES_RC_SYNC = {"RADIOCLUB_NOMBRE", "RADIOCLUB_IND_CB", "RADIOCLUB_IND_HF", "RADIOCLUB_IND_ESP", "RADIOCLUB_QTH", "RADIOCLUB_GRID", "RADIOCLUB_WEB"};
+    private static final String[] CLAVES_RC_SYNC = {"RADIOCLUB_NOMBRE", "RADIOCLUB_IND_CB", "RADIOCLUB_IND_HF", "RADIOCLUB_IND_ESP", "RADIOCLUB_QTH", "RADIOCLUB_GRID", "RADIOCLUB_WEB", "RC_DIP_FTP", "RC_DIP_DRIVE", "RC_DRIVE_RAIZ"};
     JLabel lblSync;
     private volatile String ultimoProblemaSync;
     private volatile boolean socioNuevoPorSync;
@@ -86,11 +86,34 @@ class Radioclub {
         return "1".equals(LibroGuardiaUI.ConfigApp.get("RC_SYNC_ACTIVO", "0")) && !LibroGuardiaUI.ConfigApp.get("RC_SYNC_CARPETA", "").isEmpty();
     }
 
+    /** Texto de la barra de abajo sin la cuenta atrás (la cuenta atrás se le añade cada segundo). */
+    private volatile String textoSyncBase = " ";
+    /** Cuándo toca la próxima sincronización automática del radioclub. */
+    private volatile long proximaSyncMs = System.currentTimeMillis() + 120_000;
+    private javax.swing.Timer relojSync;
+
+    /** Barra de abajo: «Radioclub: sincronizado 22:06 · próxima en 1:45» (solo socios con la sincronización puesta). */
+    private void pintarCuentaAtras() {
+        if (lblSync == null) return;
+        String base = textoSyncBase == null ? " " : textoSyncBase;
+        if (!syncActivo() || base.isBlank()) { lblSync.setText(base); return; }
+        if (syncEnCola.get()) { lblSync.setText(base + " · sincronizando…"); return; }
+        long seg = Math.max(0, (proximaSyncMs - System.currentTimeMillis() + 999) / 1000);
+        lblSync.setText(base + " · próxima Sincronización en " + (seg / 60) + ":" + String.format("%02d", seg % 60));
+    }
+
     void actualizarEstadoSync(String texto, Color color) {
         SwingUtilities.invokeLater(() -> {
             if (lblSync == null) return;
+            textoSyncBase = texto == null ? " " : texto;
+            if (relojSync == null) {
+                relojSync = new javax.swing.Timer(1000, e -> pintarCuentaAtras());
+                relojSync.start();
+            }
             lblSync.setText(texto == null ? " " : texto);
+            pintarCuentaAtras();
             lblSync.setForeground(color == null ? app.TEMA_TEXTO : color);
+            lblSync.setToolTipText(texto != null && texto.contains("rechazados") ? textoRechazos() : null);
         });
     }
 
@@ -149,10 +172,34 @@ class Radioclub {
                 || ruta.startsWith("ftp:") || new File(f, "target.lnk").isFile();
     }
 
-    void sincronizarPronto() {
-        if (!syncActivo() || !syncEnCola.compareAndSet(false, true)) return;
+    private boolean periodicaArrancada;
+
+    /** Mientras el programa está abierto, el radioclub se sincroniza solo cada 2 minutos. */
+    private synchronized void arrancarSyncPeriodica() {
+        if (periodicaArrancada) return;
+        periodicaArrancada = true;
         Thread t = new Thread(() -> {
-            try { sincronizarRadioclub(); } finally { syncEnCola.set(false); }
+            while (true) {
+                try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+                if (System.currentTimeMillis() < proximaSyncMs) continue;
+                proximaSyncMs = System.currentTimeMillis() + 120_000;
+                try { if (syncActivo() && app.cuentaB26.sincronizarPermitido()) sincronizarPronto(); } catch (Exception ignored) { }
+            }
+        }, "SyncRadioclubCada2min");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Si llega un contacto mientras ya se está sincronizando, al terminar se vuelve a sincronizar para enviarlo. */
+    private volatile boolean syncOtraVez;
+
+    void sincronizarPronto() {
+        if (!syncActivo()) return;
+        if (!syncEnCola.compareAndSet(false, true)) { syncOtraVez = true; return; }
+        Thread t = new Thread(() -> {
+            try {
+                do { syncOtraVez = false; sincronizarRadioclub(); } while (syncOtraVez);
+            } finally { syncEnCola.set(false); proximaSyncMs = System.currentTimeMillis() + 120_000; }
         }, "SyncRadioclub");
         t.setDaemon(true);
         t.start();
@@ -463,6 +510,7 @@ class Radioclub {
      * Devuelve sin hacer nada si no está activado.
      */
     synchronized void sincronizarRadioclub() {
+        proximaSyncMs = System.currentTimeMillis() + 120_000;   // la cuenta atrás vuelve a empezar
         if (!syncActivo()) return;
         if (!app.cuentaB26.sincronizarPermitido()) {
             actualizarEstadoSync("Radioclub: parado. Hace falta una cuenta de Bitácora 26 (gratuita)", new Color(255, 110, 90));
@@ -487,6 +535,16 @@ class Radioclub {
     }
 
     private volatile boolean syncTerminoBien;
+    private final List<String> rechazadasAhora = new ArrayList<>();
+    private final Map<String, Integer> motivosRechazo = new LinkedHashMap<>();
+    private String motivoRechazo = "";
+    /** Motivos del último rechazo (para el aviso al pasar el ratón por la barra). */
+    String textoRechazos() {
+        if (motivosRechazo.isEmpty()) return null;
+        StringBuilder b = new StringBuilder("<html><b>Rechazados en la última sincronización</b><br>");
+        for (Map.Entry<String, Integer> e : motivosRechazo.entrySet()) b.append(e.getValue()).append(" · ").append(e.getKey()).append("<br>");
+        return b.append("Se reintentan en 3 sincronizaciones y después se descartan.</html>").toString();
+    }
 
     private static boolean syncPorFtp() { return "FTP".equals(LibroGuardiaUI.ConfigApp.get("RC_SYNC_TIPO", "CARPETA")); }
 
@@ -660,6 +718,23 @@ class Radioclub {
             // ---------- 2. RECOGER lo de los demás ----------
             progresoSync = 35;
             List<String> lineas = new ArrayList<>();
+            try (Statement st = conn.createStatement()) { st.execute("CREATE TABLE IF NOT EXISTS sync_rech (id INTEGER PRIMARY KEY AUTOINCREMENT, linea TEXT)"); }
+            try (Statement st = conn.createStatement()) { st.execute("ALTER TABLE sync_rech ADD COLUMN desde INTEGER"); } catch (Exception ignored) { }
+            // Lo rechazado se reintenta en 3 sincronizaciones; después se descarta (y deja de avisarse).
+            // "desde" guarda cuántas veces se ha intentado (de 1 a 3); los valores antiguos (fechas) cuentan como 3.
+            try (Statement st = conn.createStatement()) { st.execute("DELETE FROM sync_rech WHERE COALESCE(desde, 0) >= 2"); }
+            Map<String, Long> desdeRech = new HashMap<>();
+            // Una sola vez (versión 1.42): se vuelve a leer todo desde el principio, para recuperar lo que antes se rechazó
+            // y se daba por leído. Lo que ya está igual o más nuevo aquí no cambia.
+            if (!"1".equals(LibroGuardiaUI.ConfigApp.get("RC_RELEER_V1", ""))) {
+                try (Statement st = conn.createStatement()) { st.execute("DELETE FROM sync_leido"); }
+                LibroGuardiaUI.ConfigApp.put("RC_RELEER_V1", "1");
+            }
+            // Lo rechazado antes se vuelve a intentar (por ejemplo, si entonces aún no se conocía el papel de quien lo mandó)
+            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT linea, COALESCE(desde, 0) FROM sync_rech ORDER BY id")) {
+                while (rs.next()) { lineas.add(rs.getString(1)); desdeRech.put(rs.getString(1), rs.getLong(2)); }
+            }
+            try (Statement st = conn.createStatement()) { st.execute("DELETE FROM sync_rech"); }
             try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT linea FROM sync_pend ORDER BY id")) {
                 while (rs.next()) lineas.add(rs.getString(1));
             }
@@ -699,19 +774,32 @@ class Radioclub {
             while (algunoAplicado && !porAplicar.isEmpty()) {
                 algunoAplicado = false;
                 List<String> esperando = new ArrayList<>();
+                rechazadasAhora.clear();
+                motivosRechazo.clear();
                 for (String l : porAplicar) {
                     vistas++;
                     progresoSync = 35 + Math.min(60, 60 * vistas / totalLineas);
                     int r = aplicarLinea(conn, l, miPub, tocados);
                     if (r == 1) { recibidos++; algunoAplicado = true; hayCambiosRecibidos = true; }
                     else if (r == 0) esperando.add(l);
-                    else if (r == -1) rechazados++;
+                    else if (r == -1) {
+                        rechazados++; rechazadasAhora.add(l);
+                        String quien = "";
+                        try { String dv = decodificar(l).getOrDefault("dev", ""); quien = dv.length() > 8 ? " (ordenador …" + dv.substring(dv.length() - 8) + ")" : ""; } catch (Exception ignored) { }
+                        motivosRechazo.merge(motivoRechazo + quien, 1, Integer::sum);
+                    }
                 }
                 porAplicar = esperando;
             }
             try (PreparedStatement ps = conn.prepareStatement("INSERT INTO sync_pend (linea) VALUES (?)")) {
                 for (String l : porAplicar) { ps.setString(1, l); ps.executeUpdate(); }
             }
+            // Lo rechazado se guarda para volver a intentarlo en la próxima sincronización (como mucho, lo último 5000)
+            try (PreparedStatement ps = conn.prepareStatement("INSERT INTO sync_rech (linea, desde) VALUES (?, ?)")) {
+                long hoy = System.currentTimeMillis();
+                for (String l : rechazadasAhora) { ps.setString(1, l); Long d0 = desdeRech.get(l); ps.setLong(2, d0 == null || d0 <= 0 ? 1 : Math.min(3, d0 + 1)); ps.executeUpdate(); }
+            }
+            try (Statement st = conn.createStatement()) { st.execute("DELETE FROM sync_rech WHERE id NOT IN (SELECT id FROM sync_rech ORDER BY id DESC LIMIT 5000)"); }
             for (Map.Entry<String, Long> e : nuevasPos.entrySet()) {
                 try (PreparedStatement ps = conn.prepareStatement("INSERT OR REPLACE INTO sync_leido (fichero, pos) VALUES (?, ?)")) {
                     ps.setString(1, e.getKey()); ps.setLong(2, e.getValue()); ps.executeUpdate();
@@ -984,52 +1072,124 @@ class Radioclub {
     /** Ventana con barra de progreso. Los pasos se ejecutan en segundo plano, uno detrás de otro. */
     private void ventanaProgreso(String titulo, String[] nombresPasos, java.util.List<java.util.function.Function<java.util.function.Consumer<String>, String>> pasos, Runnable alTerminar) {
         JDialog d = new JDialog(app, titulo, Dialog.ModalityType.MODELESS);
-        JProgressBar barra = new JProgressBar(0, pasos.size() * 100);
-        barra.setStringPainted(true);
-        barra.setPreferredSize(new Dimension(460, 26));
-        JLabel paso = new JLabel("Preparando…"), detalle = new JLabel(" ");
-        detalle.setForeground(Color.GRAY);
-        JTextArea resumen = new JTextArea(5, 40);
-        resumen.setEditable(false);
-        resumen.setLineWrap(true);
-        resumen.setWrapStyleWord(true);
+        final double[] avance = {0};
+        final boolean[] moviendo = {false};
+        final int[] fase = {0};
+        // Barra fina ámbar (sin el «100 %» encima)
+        JComponent barra = new JComponent() {
+            @Override protected void paintComponent(Graphics g0) {
+                Graphics2D g = (Graphics2D) g0.create();
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                int w = getWidth(), h = getHeight();
+                g.setColor(new Color(62, 80, 108));
+                g.fillRoundRect(0, 0, w, h, h, h);
+                g.setColor(LibroGuardiaUI.TEMA_AMBAR);
+                int lleno = (int) (w * avance[0]);
+                g.fillRoundRect(0, 0, Math.max(h, lleno), h, h, h);
+                if (moviendo[0] && lleno < w) {   // trocito que se mueve mientras trabaja el paso
+                    int x = lleno + (fase[0] % Math.max(1, w - lleno));
+                    g.fillRoundRect(Math.min(x, w - 40), 0, 40, h, h, h);
+                }
+                g.dispose();
+            }
+        };
+        barra.setPreferredSize(new Dimension(440, 8));
+        javax.swing.Timer anim = new javax.swing.Timer(40, e -> { fase[0] += 6; barra.repaint(); });
+        anim.start();
+        JLabel titulo2 = new JLabel("Sincronizando…");
+        titulo2.setFont(new Font("Arial", Font.BOLD, 14));
+        titulo2.setForeground(LibroGuardiaUI.TEMA_AMBAR);
+        JLabel detalle = new JLabel(" ");
+        detalle.setFont(new Font("Arial", Font.PLAIN, 12));
+        detalle.setForeground(new Color(169, 186, 211));
+        // Una fila por paso: … mientras espera, ✓ verde al terminar, ✗ roja si falla
+        JLabel[] iconos = new JLabel[nombresPasos.length], notas = new JLabel[nombresPasos.length];
+        JPanel lista = new JPanel(new GridLayout(nombresPasos.length, 1, 0, 2));
+        lista.setOpaque(false);
+        for (int i = 0; i < nombresPasos.length; i++) {
+            JPanel f = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 3));
+            f.setOpaque(false);
+            iconos[i] = iconoPaso("…", new Color(55, 66, 84), new Color(169, 186, 211));
+            JLabel n = new JLabel(nombresPasos[i]);
+            n.setForeground(new Color(232, 238, 248));
+            notas[i] = new JLabel("");
+            notas[i].setFont(new Font("Arial", Font.PLAIN, 12));
+            notas[i].setForeground(new Color(169, 186, 211));
+            f.add(iconos[i]); f.add(n); f.add(notas[i]);
+            lista.add(f);
+        }
+        JLabel ultima = new JLabel(" ");
+        ultima.setFont(new Font("Arial", Font.PLAIN, 12));
+        ultima.setForeground(new Color(169, 186, 211));
+        JPanel caja = ControlEmisora.pasoEmisoras("");
+        caja.remove(((BorderLayout) caja.getLayout()).getLayoutComponent(BorderLayout.NORTH));
+        JPanel cuerpo = new JPanel();
+        cuerpo.setOpaque(false);
+        cuerpo.setLayout(new BoxLayout(cuerpo, BoxLayout.Y_AXIS));
+        for (Component c0 : new Component[]{titulo2, Box.createVerticalStrut(8), barra, Box.createVerticalStrut(4), detalle, Box.createVerticalStrut(4), lista, Box.createVerticalStrut(4), ultima}) {
+            JComponent c = (JComponent) c0; c.setAlignmentX(Component.LEFT_ALIGNMENT);
+            cuerpo.add(c);
+        }
+        barra.setMaximumSize(new Dimension(Integer.MAX_VALUE, 8));
+        caja.add(cuerpo, BorderLayout.CENTER);
         JButton cerrar = new JButton("Cerrar");
         cerrar.setEnabled(false);
+        cerrar.setFont(cerrar.getFont().deriveFont(Font.BOLD));
         cerrar.addActionListener(e -> d.dispose());
-        JPanel p = new JPanel(new BorderLayout(6, 8));
-        p.setBorder(BorderFactory.createEmptyBorder(14, 16, 12, 16));
-        JPanel arriba = new JPanel(new GridLayout(3, 1, 0, 6));
-        arriba.add(paso); arriba.add(barra); arriba.add(detalle);
-        p.add(arriba, BorderLayout.NORTH);
-        p.add(new JScrollPane(resumen), BorderLayout.CENTER);
-        JPanel bot = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        d.addWindowListener(new java.awt.event.WindowAdapter() { @Override public void windowClosed(java.awt.event.WindowEvent e) { anim.stop(); } });
+        JPanel p = new JPanel(new BorderLayout(0, 0));
+        p.setBorder(BorderFactory.createEmptyBorder(10, 12, 6, 12));
+        p.add(caja, BorderLayout.CENTER);
+        JPanel bot = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 10));
         bot.add(cerrar);
         p.add(bot, BorderLayout.SOUTH);
         d.setContentPane(p);
         d.pack();
+        d.setSize(Math.max(480, d.getWidth()), d.getHeight());
         d.setLocationRelativeTo(app);
         d.setVisible(true);
         Thread t = new Thread(() -> {
+            boolean algunFallo = false;
             for (int i = 0; i < pasos.size(); i++) {
                 final int n = i;
-                SwingUtilities.invokeLater(() -> { paso.setText("Paso " + (n + 1) + " de " + pasos.size() + ": " + nombresPasos[n]); barra.setIndeterminate(true); });
+                SwingUtilities.invokeLater(() -> {
+                    titulo2.setText("Paso " + (n + 1) + " de " + pasos.size() + ": " + nombresPasos[n]);
+                    moviendo[0] = true;
+                    ponerIconoPaso(iconos[n], "…", new Color(97, 74, 20), LibroGuardiaUI.TEMA_AMBAR);
+                });
                 String r;
                 try {
                     r = pasos.get(i).apply(txt -> SwingUtilities.invokeLater(() -> detalle.setText(txt)));
                 } catch (Exception ex) {
                     r = "Error: " + (ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage());
                 }
-                final String res = r;
+                final String res = r == null ? "" : r;
+                final boolean mal = res.toLowerCase().startsWith("error") || res.toLowerCase().startsWith("no ");
+                algunFallo |= mal;
                 SwingUtilities.invokeLater(() -> {
-                    barra.setIndeterminate(false);
-                    barra.setValue((n + 1) * 100);
-                    resumen.append("• " + nombresPasos[n] + ": " + res + "\n");
+                    moviendo[0] = false;
+                    avance[0] = (n + 1) / (double) pasos.size();
+                    if (mal) ponerIconoPaso(iconos[n], "✗", new Color(110, 32, 32), new Color(255, 190, 190));
+                    else ponerIconoPaso(iconos[n], "✓", new Color(31, 90, 58), new Color(191, 232, 204));
+                    notas[n].setText(res.equalsIgnoreCase("hecho") || res.isEmpty() ? "" : "· " + res);
+                    if (mal) notas[n].setForeground(new Color(255, 150, 150));
+                    d.pack();
+                    d.setSize(Math.max(480, d.getWidth()), d.getHeight());
                 });
             }
+            final boolean fallo = algunFallo;
             SwingUtilities.invokeLater(() -> {
-                paso.setText("Sincronización terminada.");
+                titulo2.setText(fallo ? "Sincronización terminada con algún problema" : "Sincronización terminada");
                 detalle.setText(" ");
+                detalle.setVisible(false);
+                ultima.setText("Última: hoy " + java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")));
+                anim.stop();
+                barra.repaint();
                 cerrar.setEnabled(true);
+                cerrar.setBackground(new Color(34, 139, 34));
+                cerrar.setForeground(Color.WHITE);
+                d.pack();
+                d.setSize(Math.max(480, d.getWidth()), d.getHeight());
                 if (alTerminar != null) alTerminar.run();
             });
         }, "SyncConVentana");
@@ -1135,6 +1295,31 @@ class Radioclub {
         elegirActividadesRadioclub();
     }
 
+    /** Circulito de un paso (…, ✓ o ✗). */
+    private static JLabel iconoPaso(String t, Color fondo, Color letra) {
+        JLabel l = new JLabel(t, SwingConstants.CENTER) {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor((Color) getClientProperty("fondo"));
+                g2.fillOval(0, 0, getWidth() - 1, getHeight() - 1);
+                g2.dispose();
+                super.paintComponent(g);
+            }
+        };
+        l.setPreferredSize(new Dimension(20, 20));
+        l.setFont(new Font("Dialog", Font.BOLD, 12));
+        ponerIconoPaso(l, t, fondo, letra);
+        return l;
+    }
+
+    private static void ponerIconoPaso(JLabel l, String t, Color fondo, Color letra) {
+        l.setText(t);
+        l.putClientProperty("fondo", fondo);
+        l.setForeground(letra);
+        l.repaint();
+    }
+
     /** Ventana para marcar qué actividades del radioclub se ven en este PC. */
     void elegirActividadesRadioclub() {
         if (esOrdenadorRadioclub()) return;
@@ -1150,38 +1335,111 @@ class Radioclub {
             return;
         }
         if (filas.isEmpty()) return;
-        javax.swing.table.DefaultTableModel m = new javax.swing.table.DefaultTableModel(new Object[]{"Ver en este PC", "Actividad del radioclub", "Contactos"}, 0) {
-            @Override public Class<?> getColumnClass(int c) { return c == 0 ? Boolean.class : c == 2 ? Integer.class : String.class; }
-            @Override public boolean isCellEditable(int r, int c) { return c == 0; }
-        };
-        for (Object[] f : filas) m.addRow(new Object[]{f[0], f[1], f[2]});
-        JTable t = new JTable(m);
-        t.setRowHeight(24);
-        t.getColumnModel().getColumn(0).setMaxWidth(130); t.getColumnModel().getColumn(0).setPreferredWidth(130);
-        t.getColumnModel().getColumn(2).setMaxWidth(90);
+        // Como en el boceto: una tarjeta por actividad con su interruptor y sus contactos
         JDialog d = new JDialog(app, "Actividades del radioclub en este ordenador", Dialog.ModalityType.APPLICATION_MODAL);
-        JLabel ayuda = new JLabel("<html>Marca las actividades del radioclub que quieres ver en este ordenador.<br>"
-                + "Las desmarcadas desaparecen de aquí, pero siguen en el ordenador del radioclub y puedes volver a marcarlas cuando quieras.<br>"
-                + "Las actividades nuevas del radioclub llegan desmarcadas.</html>");
-        ayuda.setBorder(BorderFactory.createEmptyBorder(10, 10, 8, 10));
-        JButton bTodas = new JButton("Marcar todas"), bNinguna = new JButton("Desmarcar todas"), bOk = new JButton("Aceptar"), bCancel = new JButton("Cancelar");
-        bTodas.addActionListener(e -> { for (int i = 0; i < m.getRowCount(); i++) m.setValueAt(true, i, 0); });
-        bNinguna.addActionListener(e -> { for (int i = 0; i < m.getRowCount(); i++) m.setValueAt(false, i, 0); });
+        boolean[] ver = new boolean[filas.size()];
+        for (int i = 0; i < ver.length; i++) ver[i] = Boolean.TRUE.equals(filas.get(i)[0]);
+        JPanel listaAct = new JPanel();
+        listaAct.setOpaque(false);
+        listaAct.setLayout(new BoxLayout(listaAct, BoxLayout.Y_AXIS));
+        java.util.List<JComponent> tarjetas = new ArrayList<>();
+        for (int i = 0; i < filas.size(); i++) {
+            final int n = i;
+            int cont = (Integer) filas.get(i)[2];
+            String nombre = String.valueOf(filas.get(i)[1]).replaceFirst("^(\\d+) - ", "$1 · ");
+            JComponent tarj = new JComponent() {
+                @Override protected void paintComponent(Graphics g0) {
+                    Graphics2D g = (Graphics2D) g0.create();
+                    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                    int w = getWidth(), h = getHeight();
+                    g.setColor(new Color(27, 38, 56));
+                    g.fillRoundRect(0, 2, w - 1, h - 5, 14, 14);
+                    g.setColor(ver[n] ? LibroGuardiaUI.TEMA_AMBAR : new Color(62, 80, 108));
+                    g.drawRoundRect(0, 2, w - 1, h - 5, 14, 14);
+                    // interruptor
+                    int sx = 12, sy = h / 2 - 9;
+                    g.setColor(ver[n] ? LibroGuardiaUI.TEMA_AMBAR : new Color(62, 80, 108));
+                    g.fillRoundRect(sx, sy, 34, 18, 18, 18);
+                    g.setColor(new Color(232, 238, 248));
+                    g.fillOval(ver[n] ? sx + 18 : sx + 2, sy + 2, 14, 14);
+                    // nombre
+                    g.setFont(new Font("Arial", Font.PLAIN, 13));
+                    FontMetrics fm = g.getFontMetrics();
+                    String et = cont + (cont == 1 ? " contacto" : " contactos");
+                    Font fe = new Font("Arial", Font.PLAIN, 11);
+                    int we = g.getFontMetrics(fe).stringWidth(et) + 16;
+                    String nom = nombre;
+                    int maxN = w - 60 - we - 16;
+                    while (fm.stringWidth(nom) > maxN && nom.length() > 3) nom = nom.substring(0, nom.length() - 2);
+                    if (!nom.equals(nombre)) nom = nom + "…";
+                    g.setColor(new Color(232, 238, 248));
+                    g.drawString(nom, 58, (h + fm.getAscent() - fm.getDescent()) / 2);
+                    // etiqueta de contactos
+                    g.setFont(fe);
+                    FontMetrics fe2 = g.getFontMetrics();
+                    int ex = w - we - 10, eh = 18, ey = h / 2 - eh / 2;
+                    g.setColor(new Color(42, 58, 85));
+                    g.fillRoundRect(ex, ey, we, eh, eh, eh);
+                    g.setColor(new Color(169, 186, 211));
+                    g.drawString(et, ex + 8, ey + (eh + fe2.getAscent() - fe2.getDescent()) / 2);
+                    g.dispose();
+                }
+            };
+            tarj.setPreferredSize(new Dimension(560, 40));
+            tarj.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+            tarj.setAlignmentX(Component.LEFT_ALIGNMENT);
+            tarj.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            tarj.setToolTipText(String.valueOf(filas.get(i)[1]));
+            tarj.addMouseListener(new java.awt.event.MouseAdapter() {
+                @Override public void mousePressed(java.awt.event.MouseEvent e) { ver[n] = !ver[n]; tarj.repaint(); }
+            });
+            tarjetas.add(tarj);
+            listaAct.add(tarj);
+            listaAct.add(Box.createVerticalStrut(4));
+        }
+        JPanel caja = ControlEmisora.pasoEmisoras("Qué actividades ves en este PC");
+        JLabel ayuda = new JLabel("Las apagadas no se borran: siguen en el radioclub. Las nuevas llegan apagadas.");
+        ayuda.setFont(new Font("Arial", Font.PLAIN, 12));
+        ayuda.setForeground(new Color(169, 186, 211));
+        JScrollPane spAct = new JScrollPane(listaAct);
+        spAct.setOpaque(false);
+        spAct.getViewport().setOpaque(false);
+        spAct.setBorder(null);
+        spAct.getVerticalScrollBar().setUnitIncrement(16);
+        spAct.setPreferredSize(new Dimension(580, Math.min(8, filas.size()) * 44));
+        JButton bTodas = new JButton("Ver todas"), bNinguna = new JButton("Ocultar todas"), bOk = new JButton("Aceptar"), bCancel = new JButton("Cancelar");
+        bTodas.addActionListener(e -> { java.util.Arrays.fill(ver, true); listaAct.repaint(); });
+        bNinguna.addActionListener(e -> { java.util.Arrays.fill(ver, false); listaAct.repaint(); });
         bCancel.addActionListener(e -> d.dispose());
+        bOk.setBackground(new Color(34, 139, 34));
+        bOk.setForeground(Color.WHITE);
+        bOk.setFont(bOk.getFont().deriveFont(Font.BOLD));
         bOk.addActionListener(e -> {
-            if (t.isEditing()) t.getCellEditor().stopCellEditing();
             java.util.Set<String> vis = new java.util.LinkedHashSet<>();
-            for (int i = 0; i < m.getRowCount(); i++) if (Boolean.TRUE.equals(m.getValueAt(i, 0))) vis.add((String) filas.get(i)[3]);
+            for (int i = 0; i < ver.length; i++) if (ver[i]) vis.add((String) filas.get(i)[3]);
             LibroGuardiaUI.ConfigApp.put(CFG_ACT_VISIBLES, String.join(",", vis));
             d.dispose();
             refrescarTrasSincronizar();
         });
-        JPanel botones = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        botones.add(bTodas); botones.add(bNinguna); botones.add(Box.createHorizontalStrut(20)); botones.add(bCancel); botones.add(bOk);
-        d.add(ayuda, BorderLayout.NORTH);
-        d.add(new JScrollPane(t), BorderLayout.CENTER);
+        JPanel filaTodas = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        filaTodas.setOpaque(false);
+        filaTodas.add(bTodas); filaTodas.add(bNinguna);
+        JPanel cuerpoAct = new JPanel(new BorderLayout(0, 8));
+        cuerpoAct.setOpaque(false);
+        cuerpoAct.add(ayuda, BorderLayout.NORTH);
+        cuerpoAct.add(spAct, BorderLayout.CENTER);
+        cuerpoAct.add(filaTodas, BorderLayout.SOUTH);
+        caja.add(cuerpoAct, BorderLayout.CENTER);
+        JPanel cont = new JPanel(new BorderLayout());
+        cont.setBorder(BorderFactory.createEmptyBorder(10, 12, 0, 12));
+        cont.add(caja, BorderLayout.CENTER);
+        JPanel botones = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 10));
+        botones.setBorder(BorderFactory.createEmptyBorder(0, 6, 4, 6));
+        botones.add(bCancel); botones.add(bOk);
+        d.add(cont, BorderLayout.CENTER);
         d.add(botones, BorderLayout.SOUTH);
-        d.setSize(620, Math.min(520, 200 + filas.size() * 24));
+        d.pack();
         d.setLocationRelativeTo(app);
         d.setVisible(true);
     }
@@ -1194,6 +1452,7 @@ class Radioclub {
 
     /** Al arrancar: primero el radioclub y luego mis ordenadores (una detrás de otra), con una ventanita y una barra ámbar. */
     void sincronizarAlArrancar() {
+        arrancarSyncPeriodica();
         boolean rc = syncActivo(), op = syncOpActivo();
         if (!rc && !op) return;
         if (!app.cuentaB26.sincronizarPermitido()) {   // sin cuenta: como antes, solo se avisa en la barra de abajo
@@ -2267,9 +2526,9 @@ class Radioclub {
             boolean borrar = "1".equals(m.get("del"));
             long f = Long.parseLong(m.getOrDefault("f", "0"));
             String msg = tipo + "\n" + clave + "\n" + f + "\n" + (borrar ? 1 : 0) + "\n" + d + "\n" + adm;
-            if (!verificar(dev, msg, m.get("s"))) return -1;   // no viene de quien dice
+            if (!verificar(dev, msg, m.get("s"))) { motivoRechazo = "la firma no cuadra (programa reinstalado o copiado de otro ordenador)"; return -1; }   // no viene de quien dice
             if (dev.equals(miPub)) return 2;
-            if (estaExpulsado(conn, dev)) return -1;   // ordenador expulsado del radioclub
+            if (estaExpulsado(conn, dev)) { motivoRechazo = "viene de un ordenador expulsado del radioclub"; return -1; }   // ordenador expulsado del radioclub
             String[] ver = versionDe(conn, tipo, clave);
             // Datos del radioclub: lo que manda el PC Radioclub o un Super Admin se aplica aunque aquí haya una versión
             // "más nueva" de otro ordenador; entre ellos, gana lo más reciente
@@ -2314,14 +2573,15 @@ class Radioclub {
             }
             if (tipo.equals("VINC")) return aplicarVinculo(conn, clave, borrar, decodificar(d), dev, f, ver, tocados);
             String permiso = permisoNecesario(conn, tipo, borrar, ver, dev, decodificar(d), clave);
-            if ("?".equals(permiso)) return -1;
+            if ("?".equals(permiso)) { motivoRechazo = "tipo de dato desconocido (versión antigua o más nueva)"; return -1; }
             if (permiso != null) {
                 if (admin.isEmpty()) return 0;              // aún no sé cuál es el PC Radioclub: se reintenta
                 // Vale según el papel que tenía ese ordenador en ese momento y lo que el PC Radioclub permite a ese papel
-                if (!rolTiene(rolDeOrdenador(conn, dev, f), permiso)) return tipo.equals("CB") ? 2 : -1;
+                if (!rolTiene(rolDeOrdenador(conn, dev, f), permiso)) { motivoRechazo = "quien lo mandó no tiene el permiso «" + permiso + "»"; return tipo.equals("CB") ? 2 : -1; }
             }
             versionActualRol = f;
             int r = aplicarEntidad(conn, tipo, clave, borrar, decodificar(d), miPub);
+            if (r == -1) motivoRechazo = "datos no válidos";
             if (r != 1) return r;
             guardarVersion(conn, tipo, clave, f, ver == null ? dev : ver[1]);
             tocados.add(tipo + "|" + clave);
@@ -2680,66 +2940,273 @@ class Radioclub {
 
     /** Ventana «Recuperar contactos borrados»: lo que otros ordenadores borraron del radioclub, para devolverlo. */
     void abrirPapelera() {
-        DefaultTableModel m = new DefaultTableModel(new Object[]{"Borrado el (UTC)", "Borrado por", "Dónde estaba", "Fecha", "Hora", "Indicativo", "Banda", "Modo", "Operador"}, 0) {
-            @Override public boolean isCellEditable(int r, int c) { return false; }
-        };
-        List<Integer> ids = new ArrayList<>();
+        // Cada contacto borrado: {id, borrado_en, quien, donde, tipo (MILOG / ACT / RC), fecha, hora, indicativo, banda, modo, operador}
+        List<String[]> todos = new ArrayList<>();
         try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = conn.createStatement()) {
             try { st.execute("SELECT 1 FROM qsos_papelera LIMIT 1"); } catch (Exception e) { guardarEnPapelera(conn, "", ""); }
             try (Statement st2 = conn.createStatement()) { st2.execute("ALTER TABLE qsos_papelera ADD COLUMN radioclub INTEGER"); } catch (Exception ignored) { }
             try (ResultSet rs = st.executeQuery("SELECT id, borrado_en, COALESCE(borrado_por,''), COALESCE(radioclub,1), COALESCE(actividad,''), COALESCE(actividad_numeral,0), "
                     + "fecha, hora, indicativo, banda, modo, operador FROM qsos_papelera ORDER BY id DESC")) {
                 while (rs.next()) {
-                    ids.add(rs.getInt(1));
                     String quien = rs.getString(3).isEmpty() ? "Otro ordenador del radioclub" : rs.getString(3);
-                    String donde = (rs.getInt(4) == 1 ? "LOG Radioclub" : "Mi LOG") + (rs.getInt(6) > 0 && !rs.getString(5).isEmpty() ? " · " + rs.getString(5) : "");
-                    m.addRow(new Object[]{rs.getString(2), quien, donde, rs.getString(7), rs.getString(8), rs.getString(9), rs.getString(10), rs.getString(11), rs.getString(12)});
+                    boolean rc = rs.getInt(4) == 1, act = rs.getInt(6) > 0 && !rs.getString(5).isEmpty();
+                    String donde = (rc ? "LOG Radioclub" : "Mi LOG") + (act ? " · " + rs.getString(5) : "");
+                    String tipo = rc ? "RC" : act ? "ACT" : "MILOG";
+                    todos.add(new String[]{String.valueOf(rs.getInt(1)), nz(rs.getString(2)), quien, donde, tipo, nz(rs.getString(7)), nz(rs.getString(8)),
+                            nz(rs.getString(9)), nz(rs.getString(10)), nz(rs.getString(11)), nz(rs.getString(12))});
                 }
             }
         } catch (Exception e) {
             JOptionPane.showMessageDialog(app, "No se ha podido abrir la papelera: " + e.getMessage(), "Recuperar contactos borrados", JOptionPane.ERROR_MESSAGE);
             return;
         }
-        JTable t = new JTable(m);
-        t.setAutoCreateRowSorter(true);
         JDialog d = new JDialog(app, "Recuperar contactos borrados", Dialog.ModalityType.APPLICATION_MODAL);
-        JLabel nota = new JLabel("<html>Contactos borrados: los que has borrado tú (de tu LOG, de tus actividades o del radioclub) y los del radioclub "
-                + "que se borraron desde otro ordenador. Selecciona los que quieras (con Ctrl o Mayúsculas se eligen varios) y pulsa «Recuperar»: "
-                + "vuelven a donde estaban (los del radioclub, también a los demás socios).</html>");
-        nota.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        final Color SUAVE = new Color(169, 186, 211), TEXTO = new Color(232, 238, 248), FONDO = new Color(27, 38, 56), LINEA = new Color(62, 80, 108);
+        java.util.Set<String> marcados = new java.util.HashSet<>();
+        String[] filtro = {"TODO"};
+        JTextField buscar = new JTextField(14);
+        buscar.setToolTipText("Buscar indicativo");
+        JPanel lista = new JPanel();
+        lista.setOpaque(false);
+        lista.setLayout(new BoxLayout(lista, BoxLayout.Y_AXIS));
         JButton recuperar = new JButton("Recuperar"), cerrar = new JButton("Cerrar");
+        recuperar.setBackground(new Color(34, 139, 34));
+        recuperar.setForeground(Color.WHITE);
+        recuperar.setFont(recuperar.getFont().deriveFont(Font.BOLD));
+        JLabel cuenta = new JLabel(" ");
+        cuenta.setForeground(SUAVE);
+        Runnable[] pintar = new Runnable[1];
+        Runnable verCuenta = () -> {
+            int n = marcados.size();
+            cuenta.setText(n == 0 ? "Ninguno marcado" : n == 1 ? "1 marcado" : n + " marcados");
+            recuperar.setText(n == 0 ? "Recuperar" : n == 1 ? "Recuperar 1 contacto" : "Recuperar " + n + " contactos");
+        };
+        pintar[0] = () -> {
+            lista.removeAll();
+            String q = buscar.getText().trim().toUpperCase();
+            String grupoAnt = null;
+            JButton[] bGrupo = {null};
+            List<String> idsGrupo = new ArrayList<>();
+            int vistos = 0;
+            for (String[] r : todos) {
+                if (!"TODO".equals(filtro[0]) && !filtro[0].equals(r[4])) continue;
+                if (!q.isEmpty() && !r[7].toUpperCase().contains(q)) continue;
+                vistos++;
+                String minuto = r[1].length() >= 16 ? r[1].substring(0, 16) : r[1];
+                String clave = minuto + "|" + r[3];
+                if (!clave.equals(grupoAnt)) {
+                    grupoAnt = clave;
+                    long enGrupo = todos.stream().filter(x -> (x[1].length() >= 16 ? x[1].substring(0, 16) : x[1]).equals(minuto) && x[3].equals(r[3])
+                            && ("TODO".equals(filtro[0]) || filtro[0].equals(x[4])) && (q.isEmpty() || x[7].toUpperCase().contains(q))).count();
+                    String cuando = minuto;
+                    try {
+                        java.time.LocalDateTime t = java.time.LocalDateTime.parse(minuto.replace(' ', 'T'));
+                        cuando = (t.toLocalDate().equals(java.time.LocalDate.now(java.time.ZoneOffset.UTC)) ? "Hoy · " : "")
+                                + t.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm")) + " UTC";
+                    } catch (Exception ignored) { }
+                    JPanel cab = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
+                    cab.setOpaque(false);
+                    cab.setAlignmentX(Component.LEFT_ALIGNMENT);
+                    cab.setMaximumSize(new Dimension(Integer.MAX_VALUE, 32));
+                    JLabel tg = new JLabel(cuando + " · " + r[3] + " · " + enGrupo + (enGrupo == 1 ? " contacto" : " contactos"));
+                    tg.setFont(new Font("Arial", Font.BOLD, 13));
+                    tg.setForeground(LibroGuardiaUI.TEMA_AMBAR);
+                    JButton bg = new JButton("Marcar el grupo");
+                    bg.setMargin(new Insets(1, 8, 1, 8));
+                    final List<String> ids = new ArrayList<>();
+                    for (String[] x : todos) if ((x[1].length() >= 16 ? x[1].substring(0, 16) : x[1]).equals(minuto) && x[3].equals(r[3])
+                            && ("TODO".equals(filtro[0]) || filtro[0].equals(x[4])) && (q.isEmpty() || x[7].toUpperCase().contains(q))) ids.add(x[0]);
+                    bg.addActionListener(e -> {
+                        if (marcados.containsAll(ids)) ids.forEach(marcados::remove); else marcados.addAll(ids);
+                        pintar[0].run();
+                    });
+                    cab.add(tg); cab.add(bg);
+                    if (lista.getComponentCount() > 0) lista.add(Box.createVerticalStrut(8));
+                    lista.add(cab);
+                }
+                boolean sel = marcados.contains(r[0]);
+                JPanel fila = new JPanel(new GridBagLayout()) {
+                    @Override protected void paintComponent(Graphics g0) {
+                        Graphics2D g = (Graphics2D) g0.create();
+                        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                        g.setColor(FONDO);
+                        g.fillRoundRect(0, 1, getWidth() - 1, getHeight() - 3, 12, 12);
+                        g.setColor(marcados.contains(r[0]) ? LibroGuardiaUI.TEMA_AMBAR : LINEA);
+                        g.drawRoundRect(0, 1, getWidth() - 1, getHeight() - 3, 12, 12);
+                        g.dispose();
+                    }
+                };
+                fila.setOpaque(false);
+                fila.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 10));
+                fila.setAlignmentX(Component.LEFT_ALIGNMENT);
+                fila.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
+                fila.setPreferredSize(new Dimension(760, 34));
+                JCheckBox ck = new JCheckBox();
+                ck.setOpaque(false);
+                ck.setSelected(sel);
+                ck.addActionListener(e -> { if (ck.isSelected()) marcados.add(r[0]); else marcados.remove(r[0]); verCuenta.run(); fila.repaint(); });
+                JLabel ind = new JLabel(r[7]);
+                ind.setFont(new Font("Arial", Font.BOLD, 13));
+                ind.setForeground(TEXTO);
+                JLabel cuandoQso = new JLabel(r[5] + " " + r[6]);
+                cuandoQso.setForeground(SUAVE);
+                JLabel banda = new JLabel(r[8]), modo = new JLabel(r[9]);
+                banda.setForeground(TEXTO); modo.setForeground(TEXTO);
+                JLabel quien = ControlEmisoraEtiqueta(r[2], r[2].equals("Yo") ? SUAVE : LibroGuardiaUI.TEMA_AMBAR);
+                JLabel op = new JLabel(r[10]);
+                op.setForeground(SUAVE);
+                GridBagConstraints g = new GridBagConstraints();
+                g.anchor = GridBagConstraints.WEST;
+                g.insets = new Insets(0, 0, 0, 10);
+                Object[][] cols = {{ck, 26}, {ind, 120}, {cuandoQso, 130}, {banda, 55}, {modo, 55}, {quien, 170}, {op, 90}};
+                for (int i = 0; i < cols.length; i++) {
+                    JComponent c = (JComponent) cols[i][0];
+                    c.setPreferredSize(new Dimension((Integer) cols[i][1], 22));
+                    g.gridx = i; g.weightx = i == cols.length - 1 ? 1 : 0;
+                    fila.add(c, g);
+                }
+                fila.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                fila.addMouseListener(new java.awt.event.MouseAdapter() {
+                    @Override public void mousePressed(java.awt.event.MouseEvent e) { ck.doClick(); }
+                });
+                lista.add(fila);
+            }
+            if (vistos == 0) {
+                JLabel vacio = new JLabel(todos.isEmpty() ? "La papelera está vacía." : "No hay contactos borrados con ese filtro.");
+                vacio.setForeground(SUAVE);
+                vacio.setBorder(BorderFactory.createEmptyBorder(20, 4, 20, 4));
+                lista.add(vacio);
+            }
+            verCuenta.run();
+            lista.revalidate();
+            lista.repaint();
+        };
+        // Paso 1: filtro y buscador
+        JPanel paso1 = ControlEmisora.pasoEmisoras("1 · Busca lo que quieres recuperar");
+        JPanel filaFiltro = new JPanel(new BorderLayout(10, 0));
+        filaFiltro.setOpaque(false);
+        JPanel chips = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        chips.setOpaque(false);
+        String[][] opciones = {{"TODO", "Todo"}, {"MILOG", "Mi LOG"}, {"ACT", "Actividades"}, {"RC", "LOG Radioclub"}};
+        java.util.List<JToggleButton> botonesChip = new ArrayList<>();
+        ButtonGroup grupoChips = new ButtonGroup();
+        for (String[] o : opciones) {
+            JToggleButton tb = new JToggleButton(o[1], o[0].equals(filtro[0])) {
+                @Override protected void paintComponent(Graphics g0) {
+                    Graphics2D g = (Graphics2D) g0.create();
+                    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                    boolean on = isSelected();
+                    g.setColor(on ? LibroGuardiaUI.TEMA_AMBAR : new Color(42, 58, 85));
+                    g.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, getHeight(), getHeight());
+                    g.setColor(on ? LibroGuardiaUI.TEMA_AMBAR : LINEA);
+                    g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, getHeight(), getHeight());
+                    g.setFont(getFont());
+                    FontMetrics fm = g.getFontMetrics();
+                    g.setColor(on ? new Color(27, 38, 56) : TEXTO);
+                    g.drawString(getText(), (getWidth() - fm.stringWidth(getText())) / 2, (getHeight() + fm.getAscent() - fm.getDescent()) / 2);
+                    g.dispose();
+                }
+            };
+            tb.setFont(new Font("Arial", Font.PLAIN, 12));
+            tb.setFocusPainted(false);
+            tb.setBorderPainted(false);
+            tb.setContentAreaFilled(false);
+            tb.setPreferredSize(new Dimension(tb.getFontMetrics(tb.getFont()).stringWidth(o[1]) + 26, 24));
+            tb.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            tb.addActionListener(e -> { filtro[0] = o[0]; pintar[0].run(); chips.repaint(); });
+            grupoChips.add(tb);
+            botonesChip.add(tb);
+            chips.add(tb);
+        }
+        JPanel busc = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        busc.setOpaque(false);
+        JLabel lb = new JLabel("Buscar indicativo:");
+        lb.setForeground(SUAVE);
+        busc.add(lb); busc.add(buscar);
+        buscar.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            public void insertUpdate(javax.swing.event.DocumentEvent e) { pintar[0].run(); }
+            public void removeUpdate(javax.swing.event.DocumentEvent e) { pintar[0].run(); }
+            public void changedUpdate(javax.swing.event.DocumentEvent e) { }
+        });
+        filaFiltro.add(chips, BorderLayout.WEST);
+        filaFiltro.add(busc, BorderLayout.EAST);
+        paso1.add(filaFiltro, BorderLayout.CENTER);
+        // Paso 2: la lista agrupada
+        JPanel paso2 = ControlEmisora.pasoEmisoras("2 · Marca los contactos");
+        JLabel nota = new JLabel("Vuelven a donde estaban. Los del radioclub, también a los demás socios.");
+        nota.setFont(new Font("Arial", Font.PLAIN, 12));
+        nota.setForeground(SUAVE);
+        JPanel envoltura = new JPanel(new BorderLayout());
+        envoltura.setOpaque(false);
+        envoltura.add(lista, BorderLayout.NORTH);
+        JScrollPane sp = new JScrollPane(envoltura);
+        sp.setOpaque(false);
+        sp.getViewport().setOpaque(false);
+        sp.setBorder(null);
+        sp.getVerticalScrollBar().setUnitIncrement(18);
+        sp.setPreferredSize(new Dimension(800, 380));
+        JPanel c2 = new JPanel(new BorderLayout(0, 6));
+        c2.setOpaque(false);
+        c2.add(nota, BorderLayout.NORTH);
+        c2.add(sp, BorderLayout.CENTER);
+        paso2.add(c2, BorderLayout.CENTER);
         recuperar.addActionListener(e -> {
-            int[] sel = t.getSelectedRows();
-            if (sel.length == 0) { JOptionPane.showMessageDialog(d, "Selecciona primero los contactos que quieres recuperar."); return; }
+            if (marcados.isEmpty()) { JOptionPane.showMessageDialog(d, "Marca primero los contactos que quieres recuperar."); return; }
             int hechos = 0;
-            List<Integer> filas = new ArrayList<>();
             try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar()) {
-                for (int v : sel) {
-                    int fila = t.convertRowIndexToModel(v);
-                    if (recuperarDePapelera(conn, ids.get(fila))) { hechos++; filas.add(fila); }
+                for (String id : new ArrayList<>(marcados)) {
+                    if (recuperarDePapelera(conn, Integer.parseInt(id))) { hechos++; marcados.remove(id); todos.removeIf(x -> x[0].equals(id)); }
                 }
             } catch (Exception ex) {
                 JOptionPane.showMessageDialog(d, "No se ha podido recuperar: " + ex.getMessage());
             }
-            filas.sort(java.util.Collections.reverseOrder());
-            for (int f : filas) { m.removeRow(f); ids.remove(f); }
+            pintar[0].run();
             refrescarTrasSincronizar();
             sincronizarPronto();
             JOptionPane.showMessageDialog(d, hechos == 1 ? "Recuperado 1 contacto." : "Recuperados " + hechos + " contactos.");
         });
         cerrar.addActionListener(e -> d.dispose());
-        JPanel bot = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        bot.add(recuperar);
-        bot.add(cerrar);
+        JPanel pasos = new JPanel(new BorderLayout(0, 10));
+        pasos.setBorder(BorderFactory.createEmptyBorder(10, 12, 0, 12));
+        pasos.add(paso1, BorderLayout.NORTH);
+        pasos.add(paso2, BorderLayout.CENTER);
+        JPanel bot = new JPanel(new BorderLayout());
+        bot.setBorder(BorderFactory.createEmptyBorder(8, 14, 10, 12));
+        JPanel bder = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        bder.add(cerrar); bder.add(recuperar);
+        bot.add(cuenta, BorderLayout.WEST);
+        bot.add(bder, BorderLayout.EAST);
         JPanel todo = new JPanel(new BorderLayout());
-        todo.add(nota, BorderLayout.NORTH);
-        todo.add(new JScrollPane(t), BorderLayout.CENTER);
+        todo.add(pasos, BorderLayout.CENTER);
         todo.add(bot, BorderLayout.SOUTH);
-        if (m.getRowCount() == 0) todo.add(new JLabel("  La papelera está vacía."), BorderLayout.CENTER);
+        pintar[0].run();
         d.setContentPane(todo);
-        d.setSize(1000, 460);
+        d.pack();
         d.setLocationRelativeTo(app);
         d.setVisible(true);
+    }
+
+    private static String nz(String s) { return s == null ? "" : s; }
+
+    /** Etiqueta redondeada para «Yo» / «Otro ordenador mío». */
+    private static JLabel ControlEmisoraEtiqueta(String texto, Color letra) {
+        JLabel l = new JLabel(texto) {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                FontMetrics fm = g2.getFontMetrics(getFont());
+                int w = Math.min(getWidth(), fm.stringWidth(getText()) + 16);
+                g2.setColor(new Color(42, 58, 85));
+                g2.fillRoundRect(0, 2, w, getHeight() - 4, getHeight() - 4, getHeight() - 4);
+                g2.dispose();
+                super.paintComponent(g);
+            }
+        };
+        l.setFont(new Font("Arial", Font.PLAIN, 11));
+        l.setForeground(letra);
+        l.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 0));
+        return l;
     }
 
     /** Devuelve un contacto de la papelera a donde estaba (su LOG, su actividad, el radioclub). Si era del radioclub, se comparte en la próxima sincronización. */
@@ -3941,6 +4408,32 @@ class Radioclub {
         return lista;
     }
 
+    /**
+     * ¿Este operador es del radioclub? Sí si está en la lista de socios (por su indicativo HF o CB), si es el socio
+     * invitado de este ordenador, si se marcó como socio o si es el propio radioclub. Si no se puede saber, sí.
+     */
+    boolean operadorEnRadioclub(String op) {
+        if (op == null || op.isBlank()) return true;
+        if ("1".equals(LibroGuardiaUI.ConfigApp.get("OPERADOR_FICHA_" + op + "_SOCIO", "0"))) return true;
+        String[] d = app.leerDatosOperador(op);
+        String hf = d[0].trim().toUpperCase(), cb = d[1].trim().toUpperCase();
+        String inv = LibroGuardiaUI.ConfigApp.get("RC_SOCIO_INVITADO", "").trim().toUpperCase();
+        if (!inv.isEmpty() && (inv.equals(hf) || inv.equals(cb) || inv.equals(op.toUpperCase()))) return true;
+        if (esIndicativoDelRadioclub(hf) || esIndicativoDelRadioclub(cb)) return true;
+        try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar()) {
+            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM socios")) {
+                if (!rs.next() || rs.getInt(1) == 0) return true;   // sin lista de socios todavía: como antes
+            }
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT 1 FROM socios WHERE (? <> '' AND UPPER(TRIM(ind_hf)) = ?) OR (? <> '' AND UPPER(TRIM(ind_cb)) = ?) LIMIT 1")) {
+                ps.setString(1, hf); ps.setString(2, hf); ps.setString(3, cb); ps.setString(4, cb);
+                try (ResultSet rs = ps.executeQuery()) { return rs.next(); }
+            }
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
     boolean radioclubConfigurado() {
         return !opcionesIndicativoRadioclub().isEmpty();
     }
@@ -3976,14 +4469,16 @@ class Radioclub {
             app.modoRadioclub = false;
             LibroGuardiaUI.ConfigApp.put("MODO_RADIOCLUB", "0");
         }
+        // Un operador que no es socio del radioclub (por ejemplo uno nuevo) no ve nada del radioclub
+        boolean miRadioclub = configurado && operadorEnRadioclub(LibroGuardiaUI.operadorActual);
         app.chkModoRadioclub.setText(nombreRadioclub());
-        app.chkModoRadioclub.setVisible(configurado);
-        app.chkModoRadioclub.setSelected(app.modoRadioclub);
-        app.lblIndicativoRC.setVisible(app.modoRadioclub);
-        app.cbIndicativoRC.setVisible(app.modoRadioclub);
+        app.chkModoRadioclub.setVisible(miRadioclub);
+        app.chkModoRadioclub.setSelected(app.modoRadioclub && miRadioclub);
+        app.lblIndicativoRC.setVisible(app.modoRadioclub && miRadioclub);
+        app.cbIndicativoRC.setVisible(app.modoRadioclub && miRadioclub);
         if (app.lblNombreRC != null) {
             app.lblNombreRC.setText(nombreRadioclub());
-            app.lblNombreRC.setVisible(configurado);
+            app.lblNombreRC.setVisible(miRadioclub);
             String ind = indicativoRadioclubElegido();
             Object vistaSel = app.cbSelectorActividad == null ? null : app.cbSelectorActividad.getSelectedItem();
             // En el LOG Principal y en el LOG Radioclub se ven los indicativos del radioclub
@@ -4083,32 +4578,412 @@ class Radioclub {
     void generarIframeDiplomas(Component padre) { generarIframeDiplomas(padre, true); }
 
     /** Mi Estación → "Diplomas en la web…": lo mismo para las actividades propias del operador (no del radioclub). */
+    // ===================== Diplomas del radioclub en el FTP y/o en la carpeta de Drive =====================
+
+    /** ¿Se guardan los diplomas del radioclub (diseño, fondo y PDF) en el FTP? Lo decide el admin en Gestión. */
+    static boolean dipEnFtp() {
+        String v = LibroGuardiaUI.ConfigApp.get("RC_DIP_FTP", "");
+        boolean hayFtp = !LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", "").isBlank();
+        return hayFtp && (v.isEmpty() ? syncPorFtp() : "1".equals(v));
+    }
+
+    /** ¿Se guardan en la carpeta de Drive del radioclub (la de este ordenador)? */
+    static boolean dipEnDrive() {
+        String v = LibroGuardiaUI.ConfigApp.get("RC_DIP_DRIVE", "");
+        boolean hayCarpeta = !LibroGuardiaUI.ConfigApp.get("RC_CARPETA_DIPLOMAS", "").isBlank();
+        return hayCarpeta && (v.isEmpty() || "1".equals(v));
+    }
+
+    private static LibroGuardiaUI.FtpSimple abrirFtpDiplomas(String sub) throws Exception {
+        int puerto = 21;
+        try { puerto = Integer.parseInt(LibroGuardiaUI.ConfigApp.get("RC_FTP_PUERTO", "21").trim()); } catch (Exception ignored) { }
+        LibroGuardiaUI.FtpSimple f = new LibroGuardiaUI.FtpSimple(LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", ""), puerto, "1".equals(LibroGuardiaUI.ConfigApp.get("RC_FTP_SEGURO", "0")));
+        try {
+            f.entrar(LibroGuardiaUI.ConfigApp.get("RC_FTP_USUARIO", ""), LibroGuardiaUI.ConfigApp.get("RC_FTP_CLAVE", ""));
+            f.irACarpeta(LibroGuardiaUI.ConfigApp.get("RC_FTP_CARPETA", ""));
+            f.irACarpeta("diplomas");
+            f.irACarpeta(sub);
+            return f;
+        } catch (Exception ex) { f.close(); throw ex; }
+    }
+
+    /** Guarda un archivo de diplomas de una actividad del radioclub donde diga Gestión (FTP y/o Drive). Devuelve el error o null. */
+
+    // ======================= COPIA DE SEGURIDAD DEL RADIOCLUB =======================
+
+    /** Pone el panel pegado arriba de su pestaña (si la otra pestaña es más alta, no se queda en medio). */
+    private static JPanel arriba(JPanel p) {
+        JPanel envoltura = new JPanel(new BorderLayout());
+        envoltura.setOpaque(false);
+        envoltura.add(p, BorderLayout.NORTH);
+        return envoltura;
+    }
+
+    /** Carpeta de Google Drive del radioclub: la elegida, o la de encima de su carpeta «Diplomas» (como estaba antes). */
+    static String carpetaDriveRadioclub() {
+        String c = LibroGuardiaUI.ConfigApp.get("RC_DRIVE_CARPETA", "").trim();
+        if (!c.isEmpty()) return c;
+        String dip = LibroGuardiaUI.ConfigApp.get("RC_CARPETA_DIPLOMAS", "").trim();
+        if (dip.isEmpty()) return "";
+        File f = new File(dip);
+        return f.getName().equalsIgnoreCase("Diplomas") && f.getParent() != null ? f.getParent() : "";
+    }
+
+    /** La copia de seguridad la hacen y la restablecen solo el ordenador del radioclub y un Super Admin. */
+    boolean puedeCopiaSeguridad() { return !syncActivo() || esOrdenadorRadioclub() || soySuperRC(); }
+
+    private static final String CARPETA_COPIAS = "copias_seguridad";
+
+    /** Carpeta de Drive para las copias (dentro de la carpeta de Drive del radioclub). */
+    private static File carpetaCopiasDrive(String carpetaDrive) {
+        String c = carpetaDrive == null || carpetaDrive.isBlank() ? LibroGuardiaUI.ConfigApp.get("RC_DRIVE_CARPETA", "") : carpetaDrive.trim();
+        if (c.isBlank() && !syncPorFtp()) c = carpetaBaseSync(LibroGuardiaUI.ConfigApp.get("RC_SYNC_CARPETA", ""));
+        return c.isBlank() ? null : new File(c, CARPETA_COPIAS);
+    }
+
+    private static LibroGuardiaUI.FtpSimple abrirFtpCopias() throws Exception {
+        int puerto = 21;
+        try { puerto = Integer.parseInt(LibroGuardiaUI.ConfigApp.get("RC_FTP_PUERTO", "21").trim()); } catch (Exception ignored) { }
+        LibroGuardiaUI.FtpSimple f = new LibroGuardiaUI.FtpSimple(LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", ""), puerto, "1".equals(LibroGuardiaUI.ConfigApp.get("RC_FTP_SEGURO", "0")));
+        try {
+            f.entrar(LibroGuardiaUI.ConfigApp.get("RC_FTP_USUARIO", ""), LibroGuardiaUI.ConfigApp.get("RC_FTP_CLAVE", ""));
+            f.irACarpeta(LibroGuardiaUI.ConfigApp.get("RC_FTP_CARPETA", ""));
+            f.irACarpeta(CARPETA_COPIAS);
+            return f;
+        } catch (Exception ex) { f.close(); throw ex; }
+    }
+
+    /** Pide la contraseña de la copia (dos veces si es nueva). null = cancelado. */
+    private static char[] pedirClaveCopia(Component padre, boolean nueva) {
+        JPasswordField p1 = new JPasswordField(16), p2 = new JPasswordField(16);
+        JPanel pn = new JPanel(new GridLayout(0, 1, 4, 4));
+        pn.add(new JLabel(nueva ? "Contraseña para proteger la copia (apúntala: sin ella no se puede restablecer):" : "Contraseña de la copia:"));
+        pn.add(p1);
+        if (nueva) { pn.add(new JLabel("Repítela:")); pn.add(p2); }
+        while (true) {
+            if (JOptionPane.showConfirmDialog(padre, pn, "Copia de seguridad", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return null;
+            char[] a = p1.getPassword();
+            if (a.length < 6) { JOptionPane.showMessageDialog(padre, "La contraseña debe tener al menos 6 caracteres.", "Copia de seguridad", JOptionPane.WARNING_MESSAGE); continue; }
+            if (nueva && !java.util.Arrays.equals(a, p2.getPassword())) { JOptionPane.showMessageDialog(padre, "Las dos contraseñas no coinciden.", "Copia de seguridad", JOptionPane.WARNING_MESSAGE); continue; }
+            return a;
+        }
+    }
+
+    /** Cifra (o descifra) los datos de la copia con la contraseña: AES-GCM, clave sacada con PBKDF2. */
+    private static byte[] cifrarCopia(byte[] datos, char[] clave) throws Exception {
+        byte[] sal = new byte[16], iv = new byte[12];
+        java.security.SecureRandom r = new java.security.SecureRandom();
+        r.nextBytes(sal); r.nextBytes(iv);
+        javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(derivar(clave, java.util.Base64.getEncoder().encodeToString(sal)), "AES"),
+                new javax.crypto.spec.GCMParameterSpec(128, iv));
+        byte[] ct = c.doFinal(datos);
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        out.write("B26COPIA1".getBytes(StandardCharsets.US_ASCII));
+        out.write(sal); out.write(iv); out.write(ct);
+        return out.toByteArray();
+    }
+
+    private static byte[] descifrarCopia(byte[] todo, char[] clave) throws Exception {
+        byte[] cab = "B26COPIA1".getBytes(StandardCharsets.US_ASCII);
+        if (todo.length < cab.length + 28 || !java.util.Arrays.equals(java.util.Arrays.copyOf(todo, cab.length), cab)) throw new Exception("no es una copia de Bitácora 26");
+        byte[] sal = java.util.Arrays.copyOfRange(todo, cab.length, cab.length + 16);
+        byte[] iv = java.util.Arrays.copyOfRange(todo, cab.length + 16, cab.length + 28);
+        javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(javax.crypto.Cipher.DECRYPT_MODE, new javax.crypto.spec.SecretKeySpec(derivar(clave, java.util.Base64.getEncoder().encodeToString(sal)), "AES"),
+                new javax.crypto.spec.GCMParameterSpec(128, iv));
+        try { return c.doFinal(todo, cab.length + 28, todo.length - cab.length - 28); }
+        catch (javax.crypto.AEADBadTagException e) { throw new Exception("la contraseña no es correcta"); }
+    }
+
+    /** «Hacer copia ahora» del radioclub. */
+    void hacerCopiaSeguridad(Component padre, String carpetaDrive) {
+        boolean aFtp = "1".equals(LibroGuardiaUI.ConfigApp.get("RC_COPIA_FTP", "0")), aDrive = "1".equals(LibroGuardiaUI.ConfigApp.get("RC_COPIA_DRIVE", "0"));
+        if (aFtp && LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", "").isBlank()) { JOptionPane.showMessageDialog(padre, "Falta poner los datos del FTP (arriba, en «Dónde se guarda todo»).\nSi los acabas de poner, pulsa Aceptar y vuelve a abrir esta ventana.", "Copia de seguridad", JOptionPane.WARNING_MESSAGE); return; }
+        String ind = LibroGuardiaUI.ConfigApp.get("RADIOCLUB_IND_HF", "").trim();
+        if (ind.isEmpty()) ind = LibroGuardiaUI.ConfigApp.get("RADIOCLUB_IND_CB", "").trim();
+        hacerCopia(padre, aFtp, aDrive, carpetaCopiasDrive(carpetaDrive), Radioclub::abrirFtpCopias, ind.isEmpty() ? "radioclub" : ind);
+    }
+
+    interface AbrirFtp { LibroGuardiaUI.FtpSimple abrir() throws Exception; }
+
+    private static LibroGuardiaUI.FtpSimple abrirFtpCopiasOperador(String op) throws Exception {
+        int puerto = 21;
+        try { puerto = Integer.parseInt(LibroGuardiaUI.ConfigApp.get("OP_FTP_PUERTO_" + op, "21").trim()); } catch (Exception ignored) { }
+        LibroGuardiaUI.FtpSimple f = new LibroGuardiaUI.FtpSimple(LibroGuardiaUI.ConfigApp.get("OP_FTP_SERVIDOR_" + op, ""), puerto, "1".equals(LibroGuardiaUI.ConfigApp.get("OP_FTP_SEGURO_" + op, "0")));
+        try {
+            f.entrar(LibroGuardiaUI.ConfigApp.get("OP_FTP_USUARIO_" + op, ""), LibroGuardiaUI.ConfigApp.get("OP_FTP_CLAVE_" + op, ""));
+            f.irACarpeta(LibroGuardiaUI.ConfigApp.get("OP_FTP_CARPETA_" + op, ""));
+            f.irACarpeta(CARPETA_COPIAS);
+            return f;
+        } catch (Exception ex) { f.close(); throw ex; }
+    }
+
+    /** Copia de toda la base de datos, comprimida y cifrada, al FTP y/o a una carpeta de Drive. */
+    void hacerCopia(Component padre, boolean aFtp, boolean aDrive, File dirDrive, AbrirFtp ftp, String indNombre) {
+        if (!aFtp && !aDrive) { JOptionPane.showMessageDialog(padre, "Marca dónde guardar la copia: Servidor FTP y/o Google Drive.", "Copia de seguridad", JOptionPane.INFORMATION_MESSAGE); return; }
+        if (aDrive && dirDrive == null) { JOptionPane.showMessageDialog(padre, "Falta elegir la carpeta de Google Drive (en «Dónde se guarda todo»).", "Copia de seguridad", JOptionPane.WARNING_MESSAGE); return; }
+        char[] clave = pedirClaveCopia(padre, true);
+        if (clave == null) return;
+        padre.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+        StringBuilder hecho = new StringBuilder(), err = new StringBuilder();
+        File tmp = null;
+        try {
+            tmp = File.createTempFile("b26copia", ".db");
+            tmp.delete();
+            try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = conn.createStatement()) {
+                st.execute("VACUUM INTO '" + tmp.getAbsolutePath().replace("'", "''") + "'");
+            }
+            java.io.ByteArrayOutputStream bz = new java.io.ByteArrayOutputStream();
+            try (java.util.zip.GZIPOutputStream gz = new java.util.zip.GZIPOutputStream(bz)) { gz.write(java.nio.file.Files.readAllBytes(tmp.toPath())); }
+            byte[] cifrado = cifrarCopia(bz.toByteArray(), clave);
+            String nombre = "copia_" + indNombre.toLowerCase().replaceAll("[^a-z0-9]+", "_") + "_"
+                    + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd_HHmm")) + ".b26copia";
+            if (aFtp) {
+                try (LibroGuardiaUI.FtpSimple f = ftp.abrir()) { f.subir(nombre, cifrado); hecho.append("• Servidor FTP\n"); }
+                catch (Exception e) { err.append("FTP: ").append(e.getMessage()).append("\n"); }
+            }
+            if (aDrive) {
+                try {
+                    java.nio.file.Files.createDirectories(dirDrive.toPath());
+                    java.nio.file.Files.write(new File(dirDrive, nombre).toPath(), cifrado);
+                    hecho.append("• Google Drive (").append(dirDrive.getPath()).append(")\n");
+                } catch (Exception e) { err.append("Drive: ").append(e.getMessage()).append("\n"); }
+            }
+            padre.setCursor(Cursor.getDefaultCursor());
+            JOptionPane.showMessageDialog(padre, (hecho.length() > 0 ? "Copia guardada (" + nombre + ") en:\n" + hecho : "")
+                            + (err.length() > 0 ? "\nNo se ha podido guardar en:\n" + err : ""),
+                    "Copia de seguridad", err.length() > 0 ? JOptionPane.WARNING_MESSAGE : JOptionPane.INFORMATION_MESSAGE);
+        } catch (Exception e) {
+            padre.setCursor(Cursor.getDefaultCursor());
+            JOptionPane.showMessageDialog(padre, "No se ha podido hacer la copia: " + e.getMessage(), "Copia de seguridad", JOptionPane.ERROR_MESSAGE);
+        } finally {
+            if (tmp != null) tmp.delete();
+            java.util.Arrays.fill(clave, '\0');
+        }
+    }
+
+    /** «Restablecer…»: elige una copia del FTP o de Drive, la descifra y sustituye los datos de este ordenador. */
+    void restablecerCopiaSeguridad(Component padre, String carpetaDrive) {
+        restablecerCopia(padre, carpetaCopiasDrive(carpetaDrive), LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", "").isBlank() ? null : Radioclub::abrirFtpCopias);
+    }
+
+    /** Restablece una copia del FTP (si ftp no es null) o de la carpeta de Drive (si no es null). */
+    void restablecerCopia(Component padre, File dirDrive, AbrirFtp ftp) {
+        // Lista de copias: {sitio, nombre}
+        List<String[]> copias = new ArrayList<>();
+        String aviso = "";
+        if (ftp != null) {
+            try (LibroGuardiaUI.FtpSimple f = ftp.abrir()) {
+                for (String n : f.archivos().keySet()) if (n.endsWith(".b26copia")) copias.add(new String[]{"FTP", n});
+            } catch (Exception e) { aviso += "No se puede leer el FTP: " + e.getMessage() + "\n"; }
+        }
+        if (dirDrive != null) {
+            File[] fs = dirDrive.listFiles((d, n) -> n.endsWith(".b26copia"));
+            if (fs != null) for (File fi : fs) copias.add(new String[]{"Drive", fi.getName()});
+        }
+        if (copias.isEmpty()) { JOptionPane.showMessageDialog(padre, aviso + "No hay ninguna copia de seguridad guardada.", "Restablecer copia", JOptionPane.INFORMATION_MESSAGE); return; }
+        copias.sort((x, y) -> y[1].compareTo(x[1]));   // la más reciente primero
+        String[] opciones = new String[copias.size()];
+        for (int i = 0; i < opciones.length; i++) opciones[i] = copias.get(i)[1] + "   (" + (copias.get(i)[0].equals("FTP") ? "Servidor FTP" : "Google Drive") + ")";
+        Object elegida = JOptionPane.showInputDialog(padre, "Elige la copia que quieres restablecer:", "Restablecer copia", JOptionPane.QUESTION_MESSAGE, null, opciones, opciones[0]);
+        if (elegida == null) return;
+        String[] c = copias.get(java.util.Arrays.asList(opciones).indexOf(elegida.toString()));
+        if (JOptionPane.showConfirmDialog(padre, "<html><b>Atención:</b> los datos de este ordenador (LOG, actividades, socios, cuotas…)<br>"
+                        + "se sustituirán por los de la copia <b>" + c[1] + "</b>.<br><br>"
+                        + "Antes se guarda una copia de los datos de ahora en Documentos\\Libro de Guardia, por si acaso.<br><br>¿Seguir?</html>",
+                "Restablecer copia", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
+        char[] clave = pedirClaveCopia(padre, false);
+        if (clave == null) return;
+        padre.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+        try {
+            byte[] cifrado;
+            if (c[0].equals("FTP")) { try (LibroGuardiaUI.FtpSimple f = ftp.abrir()) { cifrado = f.bajar(c[1], 0); } }
+            else cifrado = java.nio.file.Files.readAllBytes(new File(dirDrive, c[1]).toPath());
+            byte[] db;
+            try (java.util.zip.GZIPInputStream gz = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(descifrarCopia(cifrado, clave)))) { db = gz.readAllBytes(); }
+            if (db.length < 16 || !new String(db, 0, 15, StandardCharsets.US_ASCII).equals("SQLite format 3")) throw new Exception("la copia está dañada");
+            File actual = new File(LibroGuardiaUI.DatabaseManager.obtenerRutaActiva());
+            File antes = new File(actual.getParentFile(), "antes_de_restablecer_" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd_HHmm")) + ".db");
+            try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = conn.createStatement()) {
+                st.execute("VACUUM INTO '" + antes.getAbsolutePath().replace("'", "''") + "'");
+            }
+            java.nio.file.Files.write(actual.toPath(), db);
+            padre.setCursor(Cursor.getDefaultCursor());
+            JOptionPane.showMessageDialog(padre, "Copia restablecida.\n\nLos datos de antes están en:\n" + antes.getPath()
+                    + "\n\nBitácora 26 se cerrará ahora: vuelve a abrirlo.", "Restablecer copia", JOptionPane.INFORMATION_MESSAGE);
+            System.exit(0);
+        } catch (Exception e) {
+            padre.setCursor(Cursor.getDefaultCursor());
+            JOptionPane.showMessageDialog(padre, "No se ha podido restablecer: " + e.getMessage() + "\n\nLos datos de este ordenador no se han tocado.", "Restablecer copia", JOptionPane.ERROR_MESSAGE);
+        } finally {
+            java.util.Arrays.fill(clave, '\0');
+        }
+    }
+
+    /** ¿El operador guarda sus diplomas en Drive / en su FTP? (actividades que no son del radioclub) */
+    static boolean dipOpEnDrive(String op) { return !"0".equals(LibroGuardiaUI.ConfigApp.get("OP_DIP_DRIVE_" + op, "1")); }
+    static boolean dipOpEnFtp(String op) { return "1".equals(LibroGuardiaUI.ConfigApp.get("OP_DIP_FTP_" + op, "0")) && !LibroGuardiaUI.ConfigApp.get("OP_FTP_SERVIDOR_" + op, "").isBlank(); }
+
+    /** Sube un diploma de una actividad del operador a su propio FTP (carpeta diplomas/subcarpeta). null = bien. */
+    static String subirDiplomaFtpOperador(String op, String sub, String nombre, byte[] datos) {
+        int puerto = 21;
+        try { puerto = Integer.parseInt(LibroGuardiaUI.ConfigApp.get("OP_FTP_PUERTO_" + op, "21").trim()); } catch (Exception ignored) { }
+        try (LibroGuardiaUI.FtpSimple f = new LibroGuardiaUI.FtpSimple(LibroGuardiaUI.ConfigApp.get("OP_FTP_SERVIDOR_" + op, ""), puerto,
+                "1".equals(LibroGuardiaUI.ConfigApp.get("OP_FTP_SEGURO_" + op, "0")))) {
+            f.entrar(LibroGuardiaUI.ConfigApp.get("OP_FTP_USUARIO_" + op, ""), LibroGuardiaUI.ConfigApp.get("OP_FTP_CLAVE_" + op, ""));
+            f.irACarpeta(LibroGuardiaUI.ConfigApp.get("OP_FTP_CARPETA_" + op, ""));
+            f.irACarpeta("diplomas");
+            f.irACarpeta(sub);
+            f.subir(nombre, datos);
+            return null;
+        } catch (Exception e) {
+            return e.getMessage();
+        }
+    }
+
+    static String guardarArchivoDiplomaRC(String sub, String nombre, byte[] datos) {
+        if (!dipEnFtp() && !dipEnDrive()) return "el radioclub no tiene configurado dónde guardar los diplomas (Gestión del radioclub)";
+        StringBuilder err = new StringBuilder();
+        if (dipEnFtp()) {
+            try (LibroGuardiaUI.FtpSimple f = abrirFtpDiplomas(sub)) { f.subir(nombre, datos); }
+            catch (Exception e) { err.append("FTP: ").append(e.getMessage()).append(". "); }
+        }
+        if (dipEnDrive()) {
+            try {
+                File dir = new File(LibroGuardiaUI.ConfigApp.get("RC_CARPETA_DIPLOMAS", ""), sub);
+                java.nio.file.Files.createDirectories(dir.toPath());
+                java.nio.file.Files.write(new File(dir, nombre).toPath(), datos);
+            } catch (Exception e) { err.append("Drive: ").append(e.getMessage()).append(". "); }
+        }
+        return err.length() == 0 ? null : err.toString().trim();
+    }
+
+    /** Lee un archivo de diplomas de una actividad del radioclub (primero el FTP, luego Drive), o null si no está. */
+    static volatile String ultimoErrorDiplomaRC = null;
+
+    static byte[] leerArchivoDiplomaRC(String sub, String nombre) {
+        ultimoErrorDiplomaRC = null;
+        if (dipEnFtp()) {
+            try (LibroGuardiaUI.FtpSimple f = abrirFtpDiplomas(sub)) {
+                if (f.archivos().containsKey(nombre)) return f.bajar(nombre, 0);
+            } catch (Exception e) { ultimoErrorDiplomaRC = "FTP: " + e.getMessage(); }
+        }
+        if (dipEnDrive()) {
+            File fi = new File(new File(LibroGuardiaUI.ConfigApp.get("RC_CARPETA_DIPLOMAS", ""), sub), nombre);
+            try { if (fi.isFile()) return java.nio.file.Files.readAllBytes(fi.toPath()); } catch (Exception ignored) { }
+        }
+        return null;
+    }
+
     void diplomasWebOperador() {
         String op = LibroGuardiaUI.operadorActual == null ? "" : LibroGuardiaUI.operadorActual;
-        JTextField txt = new JTextField(LibroGuardiaUI.ConfigApp.get("OP_CARPETA_DIPLOMAS_" + op, ""), 34);
+        // ---- Mis datos: dónde se guarda todo (Google Drive y mi FTP)
+        JTextField txt = new JTextField(LibroGuardiaUI.ConfigApp.get("OP_CARPETA_DIPLOMAS_" + op, ""), 30);
         txt.setEditable(false);
-        JButton elegir = new JButton("Elegir carpeta…"), iframe = new JButton("Generar Buscador de Diplomas…");
+        JButton elegir = new JButton("Elegir carpeta…");
         elegir.addActionListener(ev -> {
             JFileChooser fc = new JFileChooser(txt.getText().isEmpty() ? null : new File(txt.getText()));
-            fc.setDialogTitle("Carpeta de los diplomas de mis actividades (por ejemplo, en Google Drive)");
+            fc.setDialogTitle("Mi carpeta de Google Drive (dentro de «Mi unidad»)");
             fc.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
             if (fc.showOpenDialog(elegir) == JFileChooser.APPROVE_OPTION) {
                 txt.setText(fc.getSelectedFile().getAbsolutePath());
                 LibroGuardiaUI.ConfigApp.put("OP_CARPETA_DIPLOMAS_" + op, txt.getText());
             }
         });
+        String[] ftpOp = {LibroGuardiaUI.ConfigApp.get("OP_FTP_SERVIDOR_" + op, ""), LibroGuardiaUI.ConfigApp.get("OP_FTP_PUERTO_" + op, "21"),
+                LibroGuardiaUI.ConfigApp.get("OP_FTP_USUARIO_" + op, ""), LibroGuardiaUI.ConfigApp.get("OP_FTP_CLAVE_" + op, ""),
+                LibroGuardiaUI.ConfigApp.get("OP_FTP_CARPETA_" + op, ""), LibroGuardiaUI.ConfigApp.get("OP_FTP_SEGURO_" + op, "0")};
+        JLabel lblFtpOp = new JLabel();
+        Runnable pintarFtpOp = () -> lblFtpOp.setText(ftpOp[0].isBlank() ? "(sin configurar)"
+                : (("1".equals(ftpOp[5]) ? "ftps://" : "ftp://") + ftpOp[2] + "@" + ftpOp[0] + (ftpOp[4].isBlank() ? "" : "/" + ftpOp[4].replaceFirst("^/+", ""))));
+        pintarFtpOp.run();
+        JButton bFtpOp = new JButton("Datos del FTP…");
+        bFtpOp.addActionListener(ev -> {
+            String[] r = pedirDatosFtp(bFtpOp, ftpOp, "diplomas", "Datos de mi FTP",
+                    "<html>Los diplomas se guardan en la carpeta «diplomas» de tu servidor (una subcarpeta por actividad)<br>"
+                            + "y las copias de seguridad en «copias_seguridad». Estos datos se guardan solo en este ordenador.</html>");
+            if (r == null) return;
+            System.arraycopy(r, 0, ftpOp, 0, r.length);
+            String[] k = {"SERVIDOR", "PUERTO", "USUARIO", "CLAVE", "CARPETA", "SEGURO"};
+            for (int i = 0; i < k.length; i++) LibroGuardiaUI.ConfigApp.put("OP_FTP_" + k[i] + "_" + op, i == 1 && ftpOp[i].isBlank() ? "21" : ftpOp[i].trim());
+            pintarFtpOp.run();
+        });
+        JCheckBox chkDrive = new JCheckBox("Google Drive", !"0".equals(LibroGuardiaUI.ConfigApp.get("OP_DIP_DRIVE_" + op, "1")));
+        JCheckBox chkFtp = new JCheckBox("Servidor FTP", "1".equals(LibroGuardiaUI.ConfigApp.get("OP_DIP_FTP_" + op, "0")));
+        java.awt.event.ActionListener guardarDondeOp = ev -> {
+            LibroGuardiaUI.ConfigApp.put("OP_DIP_DRIVE_" + op, chkDrive.isSelected() ? "1" : "0");
+            LibroGuardiaUI.ConfigApp.put("OP_DIP_FTP_" + op, chkFtp.isSelected() ? "1" : "0");
+        };
+        chkDrive.addActionListener(guardarDondeOp);
+        chkFtp.addActionListener(guardarDondeOp);
+        JButton iframe = new JButton("Generar Buscador de Diplomas…");
         iframe.addActionListener(ev -> generarIframeDiplomas(iframe, false));
-        JPanel p = new JPanel(new BorderLayout(6, 8));
-        JPanel fila = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        fila.add(txt); fila.add(elegir); fila.add(iframe);
-        p.add(new JLabel("<html><b>Carpeta de mis actividades (diplomas)</b></html>"), BorderLayout.NORTH);
-        p.add(fila, BorderLayout.CENTER);
-        p.add(new JLabel("<html><span style='color:gray'>Para tus actividades (las que no son del radioclub). Al crear un diploma, además de en su carpeta de siempre,<br>"
-                + "se guarda una copia aquí, en la subcarpeta de la actividad.</span><br><br>"
-                + "<b>Importante:</b> instala antes <b>Google Drive para ordenador</b> (google.com/drive/download).<br>"
-                + "La carpeta tiene que estar <b>dentro de «Mi unidad»</b> de Google Drive. Mejor una carpeta con tu indicativo,<br>"
-                + "por ejemplo <b>Mi unidad\\" + (op.isEmpty() ? "EA4XXX" : op) + "</b>.</html>"), BorderLayout.SOUTH);
-        JOptionPane.showMessageDialog(app, p, "Diplomas en la web", JOptionPane.PLAIN_MESSAGE);
+        JCheckBox chkCopiaFtp = new JCheckBox("Servidor FTP", "1".equals(LibroGuardiaUI.ConfigApp.get("OP_COPIA_FTP_" + op, "0")));
+        JCheckBox chkCopiaDrive = new JCheckBox("Google Drive", "1".equals(LibroGuardiaUI.ConfigApp.get("OP_COPIA_DRIVE_" + op, "0")));
+        java.awt.event.ActionListener guardarCopiaOp = ev -> {
+            LibroGuardiaUI.ConfigApp.put("OP_COPIA_FTP_" + op, chkCopiaFtp.isSelected() ? "1" : "0");
+            LibroGuardiaUI.ConfigApp.put("OP_COPIA_DRIVE_" + op, chkCopiaDrive.isSelected() ? "1" : "0");
+        };
+        chkCopiaFtp.addActionListener(guardarCopiaOp);
+        chkCopiaDrive.addActionListener(guardarCopiaOp);
+        JButton bCopia = new JButton("Hacer copia ahora");
+        bCopia.addActionListener(ev -> hacerCopia(bCopia, chkCopiaFtp.isSelected(), chkCopiaDrive.isSelected(),
+                txt.getText().isBlank() ? null : new File(txt.getText(), CARPETA_COPIAS), () -> abrirFtpCopiasOperador(op), op));
+        JButton bRestablecer = new JButton("Restablecer…");
+        bRestablecer.addActionListener(ev -> restablecerCopia(bRestablecer,
+                txt.getText().isBlank() ? null : new File(txt.getText(), CARPETA_COPIAS), ftpOp[0].isBlank() ? null : () -> abrirFtpCopiasOperador(op)));
+
+        // ---- Montaje, con el mismo dibujo que la Gestión del radioclub
+        JPanel p = new JPanel();
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+        p.setBorder(BorderFactory.createEmptyBorder(4, 12, 8, 12));
+        java.util.function.Function<String, JLabel> titulo = t -> {
+            JLabel l = new JLabel(t);
+            l.setFont(l.getFont().deriveFont(Font.BOLD, 14f));
+            l.setForeground(app.TEMA_AMBAR);
+            l.setBorder(BorderFactory.createEmptyBorder(12, 0, 4, 0));
+            return l;
+        };
+        java.util.function.Function<JComponent[], JPanel> fila = cs -> {
+            JPanel f = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
+            f.setOpaque(false);
+            f.setBorder(BorderFactory.createEmptyBorder(0, 16, 0, 0));
+            for (JComponent c : cs) { if (c instanceof JCheckBox ch) ch.setOpaque(false); f.add(c); }
+            return f;
+        };
+        java.util.function.Function<String, JLabel> nota = t -> {
+            JLabel l = new JLabel("<html>" + t + "</html>");
+            l.setFont(l.getFont().deriveFont(11f));
+            l.setForeground(new Color(150, 170, 200));
+            l.setBorder(BorderFactory.createEmptyBorder(2, 22, 0, 0));
+            return l;
+        };
+        java.util.function.Consumer<JComponent> poner = c -> { c.setAlignmentX(Component.LEFT_ALIGNMENT); p.add(c); };
+        JLabel lDrive = new JLabel("Google Drive:"), lFtp = new JLabel("Servidor FTP:");
+        lDrive.setPreferredSize(new Dimension(95, lDrive.getPreferredSize().height));
+        lFtp.setPreferredSize(lDrive.getPreferredSize());
+        poner.accept(titulo.apply("Mis diplomas y copias (" + (op.isEmpty() ? "operador" : op) + ")"));
+        poner.accept(titulo.apply("Dónde se guarda todo"));
+        poner.accept(fila.apply(new JComponent[]{lDrive, txt, elegir}));
+        poner.accept(fila.apply(new JComponent[]{lFtp, lblFtpOp, bFtpOp}));
+        poner.accept(nota.apply("Google Drive: instala antes <b>Google Drive para ordenador</b> y elige una carpeta <b>dentro de «Mi unidad»</b>, mejor con tu indicativo."));
+        poner.accept(titulo.apply("1 · Diplomas de mis actividades"));
+        poner.accept(fila.apply(new JComponent[]{new JLabel("Guardar en:"), chkFtp, chkDrive, iframe}));
+        poner.accept(nota.apply("Para tus actividades (las que no son del radioclub). Al crear un diploma, además de en su carpeta de siempre,<br>"
+                + "se guarda una copia en la subcarpeta de la actividad. La gente lo busca en la página de Bitácora 26."));
+        if (syncActivo()) {
+            // Los diplomas del radioclub se guardan donde lo ha configurado el radioclub: aquí no se elige nada
+            poner.accept(titulo.apply("2 · Diplomas del radioclub (" + nombreRadioclub() + ")"));
+            JButton rc = new JButton("Generar Buscador de una actividad del radioclub…");
+            rc.addActionListener(ev -> generarIframeDiplomas(rc, true));
+            poner.accept(fila.apply(new JComponent[]{rc}));
+            poner.accept(nota.apply("Se guardan donde lo ha configurado el ordenador del radioclub: aquí no hay que poner ninguna carpeta."));
+        }
+        poner.accept(titulo.apply((syncActivo() ? "3" : "2") + " · Copia de seguridad"));
+        poner.accept(fila.apply(new JComponent[]{new JLabel("Guardar en:"), chkCopiaFtp, chkCopiaDrive, bCopia, bRestablecer}));
+        poner.accept(nota.apply("Copia de todos los datos de este ordenador (LOG, actividades, QSL…), protegida con una contraseña que eliges tú."));
+        JOptionPane.showMessageDialog(app, p, "Subir Diplomas", JOptionPane.PLAIN_MESSAGE);
     }
 
     void generarIframeDiplomas(Component padre, boolean delRadioclub) {
@@ -4135,7 +5010,8 @@ class Radioclub {
                 }
             }
         } catch (Exception ignored) { }
-        if (LibroGuardiaUI.ConfigApp.get(claveRaizLocal, "").isEmpty()) {
+        if (!delRadioclub && LibroGuardiaUI.ConfigApp.get(claveRaizLocal, "").isEmpty() && !dipOpEnFtp(op)
+                && LibroGuardiaUI.ConfigApp.get("OP_DIP_WEB_" + op, "").isEmpty()) {
             JOptionPane.showMessageDialog(padre, "Elige primero la carpeta de los diplomas (botón «Elegir carpeta…»).", "Generador de Buscador de Diplomas", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
@@ -4159,9 +5035,66 @@ class Radioclub {
         g.insets = new Insets(4, 4, 4, 4);
         g.anchor = GridBagConstraints.WEST;
         g.fill = GridBagConstraints.HORIZONTAL;
-        Object[][] filas = {{"Actividad:", cbAct}, {"Enlace de " + nombreRaiz + " en Drive:", txtEnlace}, {"Título:", txtTitulo}};   // alto y colores ya no: el buscador está en bitacora26.es
+        // ¿Dónde están los diplomas? Google Drive, el FTP o una dirección web. El buscador es siempre el de bitacora26.es
+        String pre = delRadioclub ? "RC_" : "OP_";
+        String suf = delRadioclub ? "" : "_" + op;
+        String[] ftpO = delRadioclub
+                ? new String[]{LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", ""), LibroGuardiaUI.ConfigApp.get("RC_FTP_PUERTO", "21"), LibroGuardiaUI.ConfigApp.get("RC_FTP_USUARIO", ""),
+                        LibroGuardiaUI.ConfigApp.get("RC_FTP_CLAVE", ""), LibroGuardiaUI.ConfigApp.get("RC_FTP_CARPETA", ""), LibroGuardiaUI.ConfigApp.get("RC_FTP_SEGURO", "0")}
+                : new String[]{LibroGuardiaUI.ConfigApp.get("OP_FTP_SERVIDOR_" + op, ""), LibroGuardiaUI.ConfigApp.get("OP_FTP_PUERTO_" + op, "21"), LibroGuardiaUI.ConfigApp.get("OP_FTP_USUARIO_" + op, ""),
+                        LibroGuardiaUI.ConfigApp.get("OP_FTP_CLAVE_" + op, ""), LibroGuardiaUI.ConfigApp.get("OP_FTP_CARPETA_" + op, ""), LibroGuardiaUI.ConfigApp.get("OP_FTP_SEGURO_" + op, "0")};
+        JComboBox<String> cbOrigen = new JComboBox<>(new String[]{"Google Drive", delRadioclub ? "Servidor FTP del radioclub" : "Mi servidor FTP", "Dirección web"});
+        String origenGuardado = LibroGuardiaUI.ConfigApp.get(pre + "DIP_ORIGEN" + suf, "");
+        boolean ftpPorDefecto = delRadioclub ? (dipEnFtp() && !dipEnDrive()) : (dipOpEnFtp(op) && !dipOpEnDrive(op));
+        cbOrigen.setSelectedIndex("FTP".equals(origenGuardado) ? 1 : "WEB".equals(origenGuardado) ? 2 : "DRIVE".equals(origenGuardado) ? 0 : ftpPorDefecto ? 1 : 0);
+        JLabel lblFtpO = new JLabel(ftpO[0].isBlank() ? "(sin configurar: ponlo en «Datos del FTP…»)"
+                : (("1".equals(ftpO[5]) ? "ftps://" : "ftp://") + (delRadioclub && !esOrdenadorRadioclub() && !soySuperRC() ? "" : ftpO[2] + "@") + ftpO[0]
+                        + (ftpO[4].isBlank() ? "" : "/" + ftpO[4].replaceFirst("^/+", "")) + "/diplomas"));
+        JTextField txtWeb = new JTextField(LibroGuardiaUI.ConfigApp.get(pre + "DIP_WEB" + suf, ""), 40);
+        txtWeb.putClientProperty("JTextField.placeholderText", "https://miradioclub.es/diplomas");
+        CardLayout cartasO = new CardLayout();
+        JPanel dondeO = new JPanel(cartasO);
+        dondeO.add(txtEnlace, "0");
+        dondeO.add(lblFtpO, "1");
+        dondeO.add(txtWeb, "2");
+        JLabel lblDondeO = new JLabel();
+        Runnable verOrigen = () -> {
+            int i = cbOrigen.getSelectedIndex();
+            cartasO.show(dondeO, String.valueOf(i));
+            lblDondeO.setText(i == 0 ? "Enlace de " + nombreRaiz + " en Drive:" : i == 1 ? "Carpeta de los diplomas:" : "Dirección web de la carpeta:");
+        };
+        cbOrigen.addActionListener(e -> verOrigen.run());
+        verOrigen.run();
+        // Origen elegido, en JSON para el servidor (sin la subcarpeta: la pone el servidor con la de la actividad)
+        java.util.function.Supplier<String> jsonOrigen = () -> {
+            int i = cbOrigen.getSelectedIndex();
+            if (i == 1) return "\"tipo\":\"FTP\",\"ftp\":{\"h\":\"" + app.jsonTexto(ftpO[0].trim()) + "\",\"p\":\"" + app.jsonTexto(ftpO[1].trim()) + "\",\"u\":\""
+                    + app.jsonTexto(ftpO[2].trim()) + "\",\"c\":\"" + app.jsonTexto(ftpO[3]) + "\",\"d\":\"" + app.jsonTexto(ftpO[4].trim()) + "\",\"s\":\"" + app.jsonTexto(ftpO[5]) + "\"},";
+            if (i == 2) return "\"tipo\":\"WEB\",\"url\":\"" + app.jsonTexto(txtWeb.getText().trim()) + "\",";
+            return "";
+        };
+        JButton bProbar = new JButton("Probar desde internet");
+        bProbar.setToolTipText("El servidor de Bitácora 26 intenta leer los diplomas de esta actividad, igual que hará el buscador");
+        bProbar.addActionListener(ev -> {
+            if (cbOrigen.getSelectedIndex() == 0) { JOptionPane.showMessageDialog(bProbar, "Con Google Drive se prueba al pulsar Aceptar.", "Probar", JOptionPane.INFORMATION_MESSAGE); return; }
+            String subP = subDe.getOrDefault(String.valueOf(cbAct.getSelectedItem()), "");
+            bProbar.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+            String[] rp = app.cuentaB26.firmadoB26(cuenta, "diplomas_probar", "{" + jsonOrigen.get() + "\"subcarpeta\":\"" + app.jsonTexto(subP) + "\"}");
+            bProbar.setCursor(Cursor.getDefaultCursor());
+            if ("200".equals(rp[0])) {
+                String n = LibroGuardiaUI.campoJson(rp[1], "pdfs");
+                JOptionPane.showMessageDialog(bProbar, "✅ Funciona: el buscador de Bitácora 26 ve tus diplomas" + (n.isEmpty() ? "." : " (" + n + " en esta actividad)."),
+                        "Probar desde internet", JOptionPane.INFORMATION_MESSAGE);
+            } else {
+                JOptionPane.showMessageDialog(bProbar, "❌ " + CuentaBitacora.errorJson(rp), "Probar desde internet", JOptionPane.WARNING_MESSAGE);
+            }
+        });
+        JPanel filaOrigen = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        filaOrigen.add(cbOrigen);
+        filaOrigen.add(bProbar);
+        Object[][] filas = {{"Actividad:", cbAct}, {"Los diplomas están en:", filaOrigen}, {lblDondeO, dondeO}, {"Título:", txtTitulo}};   // el buscador está siempre en bitacora26.es
         for (int i = 0; i < filas.length; i++) {
-            g.gridy = i; g.gridx = 0; g.weightx = 0; p.add(new JLabel((String) filas[i][0]), g);
+            g.gridy = i; g.gridx = 0; g.weightx = 0; p.add(filas[i][0] instanceof JLabel jl ? jl : new JLabel((String) filas[i][0]), g);
             g.gridx = 1; g.weightx = 1; p.add((Component) filas[i][1], g);
         }
         g.gridy = filas.length; g.gridx = 0; g.gridwidth = 2;
@@ -4185,9 +5118,12 @@ class Radioclub {
         p.add(guia, g);
         if (JOptionPane.showConfirmDialog(padre, p, "Generador de Buscador de Diplomas", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
         LibroGuardiaUI.ConfigApp.put(claveDrive, txtEnlace.getText().trim());
+        LibroGuardiaUI.ConfigApp.put(pre + "DIP_ORIGEN" + suf, cbOrigen.getSelectedIndex() == 1 ? "FTP" : cbOrigen.getSelectedIndex() == 2 ? "WEB" : "DRIVE");
+        LibroGuardiaUI.ConfigApp.put(pre + "DIP_WEB" + suf, txtWeb.getText().trim());
+        if (delRadioclub) sincronizarPronto();   // el enlace de Drive del radioclub llega a todos los socios
         // La subcarpeta de la actividad (donde se copian sus diplomas al crearlos)
         String sub = subDe.getOrDefault(String.valueOf(cbAct.getSelectedItem()), "");
-        String[] r = app.cuentaB26.firmadoB26(cuenta, "diplomas_web", "{\"carpeta\":\"" + app.jsonTexto(txtEnlace.getText().trim()) + "\",\"titulo\":\""
+        String[] r = app.cuentaB26.firmadoB26(cuenta, "diplomas_web", "{" + jsonOrigen.get() + "\"carpeta\":\"" + app.jsonTexto(txtEnlace.getText().trim()) + "\",\"titulo\":\""
                 + app.jsonTexto(txtTitulo.getText().trim()) + "\",\"actividad\":\"" + app.jsonTexto(String.valueOf(cbAct.getSelectedItem())) + "\",\"subcarpeta\":\"" + app.jsonTexto(sub) + "\"}");
         if (!"200".equals(r[0])) {
             JOptionPane.showMessageDialog(padre, "No se ha podido crear el buscador: " + CuentaBitacora.errorJson(r), "Generador de Buscador de Diplomas", JOptionPane.WARNING_MESSAGE);
@@ -4203,7 +5139,7 @@ class Radioclub {
         java.util.regex.Matcher mp = java.util.regex.Pattern.compile("\"pdfs\"\\s*:\\s*(\\d+)").matcher(r[1]);
         String cuantos = mp.find() ? mp.group(1) : "?";
         JPanel q = new JPanel(new BorderLayout(4, 8));
-        q.add(new JLabel("<html>Buscador creado (" + cuantos + " diplomas en la carpeta).<br><br>"
+        q.add(new JLabel("<html>Buscador creado (" + cuantos + " diplomas en la carpeta). La gente buscará su diploma en Bitácora 26.<br><br>"
                 + "Pon este enlace en un botón o texto de tu web, QRZ.com, redes…:</html>"), BorderLayout.NORTH);
         JTextField txtEnlaceWeb = new JTextField(enlace, 45);
         txtEnlaceWeb.setEditable(false);
@@ -4440,7 +5376,8 @@ class Radioclub {
         });
         JCheckBox chkEsRC = new JCheckBox("Este es el ordenador del radioclub (el que administra socios, cuotas y datos)", esOrdenadorRadioclub());
         chkEsRC.setEnabled(!esOrdenadorRadioclub() && LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", "").isEmpty());   // el PC Radioclub es fijo
-        JTextField txtCarpeta = new JTextField(syncPorFtp() ? "" : LibroGuardiaUI.ConfigApp.get("RC_SYNC_CARPETA", ""), 24);
+        JTextField txtCarpeta = new JTextField(syncPorFtp() ? carpetaDriveRadioclub() : LibroGuardiaUI.ConfigApp.get("RC_SYNC_CARPETA", ""), 24);
+        final String carpetaDriveAntes = txtCarpeta.getText().trim();
         JButton btnCarpeta = new JButton("Elegir carpeta…");
         btnCarpeta.addActionListener(ev -> {
             JFileChooser fc = new JFileChooser(txtCarpeta.getText().isEmpty() ? null : new File(txtCarpeta.getText()));
@@ -4459,6 +5396,11 @@ class Radioclub {
                 : (("1".equals(ftpDatos[5]) ? "ftps://" : "ftp://") + ftpDatos[2] + "@" + ftpDatos[0] + (ftpDatos[4].isBlank() ? "" : "/" + ftpDatos[4].replaceFirst("^/+", ""))));
         pintarFtp.run();
         JButton btnFtp = new JButton("Datos del FTP…");
+        if (syncActivo() && !esOrdenadorRadioclub() && !soySuperRC()) {
+            // Un socio nunca ve los datos del FTP del radioclub (van dentro de su clave de invitación)
+            lblFtp.setText(ftpDatos[0].isBlank() ? "(sin configurar)" : "configurado por el radioclub");
+            btnFtp.setVisible(false);
+        }
         btnFtp.addActionListener(ev -> {
             String[] r = pedirDatosFtp(btnFtp, ftpDatos);
             if (r != null) { System.arraycopy(r, 0, ftpDatos, 0, r.length); pintarFtp.run(); }
@@ -4550,10 +5492,10 @@ class Radioclub {
             boolean completo = esRC || verAMano[0];
             // «Compartir con el radioclub» (y dónde: carpeta o FTP) se ve siempre, aunque ya esté configurado:
             // si el FTP se cae o el radioclub cambia de carpeta, se cambia aquí
-            chkCompartir.setVisible(true);
+            chkCompartir.setVisible(false);   // ya no se ve: se comparte marcando FTP o Google Drive
             chkEsRC.setVisible(completo);
             notaCompartir.setVisible(completo);
-            cbDonde.setVisible(true);
+            cbDonde.setVisible(false);        // en su lugar, las dos casillas
             filaCarpeta.setVisible(true);
             lblClaveInfo.setVisible(!esRC && !completo);
             if (chkCompartir.isSelected()) {
@@ -4681,15 +5623,73 @@ class Radioclub {
                     @Override public void componentHidden(ComponentEvent e) { titulo.setVisible(false); }
                 });
             };
-            // Compartir
-            poner.accept(tituloRC.apply("Compartir con el radioclub"));
-            poner.accept(chkCompartir);
-            JPanel filaDonde = new JPanel(new BorderLayout(8, 0));
-            filaDonde.setOpaque(false);
-            filaDonde.setBorder(BorderFactory.createEmptyBorder(0, 22, 0, 0));
-            filaDonde.add(filaCarpeta, BorderLayout.CENTER);
-            filaDonde.setMaximumSize(new Dimension(760, filaCarpeta.getPreferredSize().height + 4));
-            poner.accept(filaDonde);
+            // ---- Arriba: dónde se guarda todo (la carpeta de Drive y el FTP del radioclub)
+            java.util.function.Function<JComponent, JPanel> sangria = c -> {
+                JPanel p = new JPanel(new BorderLayout());
+                p.setOpaque(false);
+                p.setBorder(BorderFactory.createEmptyBorder(0, 22, 0, 0));
+                p.add(c, BorderLayout.CENTER);
+                p.setMaximumSize(new Dimension(760, c.getPreferredSize().height + 4));
+                return p;
+            };
+            poner.accept(tituloRC.apply("Dónde se guarda todo"));
+            JPanel filaDriveTodo = new JPanel(new BorderLayout(8, 0));
+            filaDriveTodo.setOpaque(false);
+            JLabel lDriveTodo = new JLabel("Google Drive:");
+            lDriveTodo.setPreferredSize(new Dimension(95, lDriveTodo.getPreferredSize().height));
+            filaDriveTodo.add(lDriveTodo, BorderLayout.WEST);
+            filaDriveTodo.add(filaDisco, BorderLayout.CENTER);
+            filaDisco.setVisible(true);   // antes iban en fichas (o Drive o FTP); ahora se ven las dos
+            filaFtp.setVisible(true);
+            poner.accept(sangria.apply(filaDriveTodo));
+            JPanel filaFtpTodo = new JPanel(new BorderLayout(8, 0));
+            filaFtpTodo.setOpaque(false);
+            JLabel lFtpTodo = new JLabel("Servidor FTP:");
+            lFtpTodo.setPreferredSize(lDriveTodo.getPreferredSize());
+            filaFtpTodo.add(lFtpTodo, BorderLayout.WEST);
+            filaFtpTodo.add(filaFtp, BorderLayout.CENTER);
+            poner.accept(sangria.apply(filaFtpTodo));
+
+            // ---- Bloque 1: datos del radioclub (LOG, actividades, socios, lista CB) por un solo sitio
+            poner.accept(tituloRC.apply("1 · Datos del radioclub"));
+            JPanel filaB1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+            filaB1.setOpaque(false);
+            // «Compartir con el radioclub por: ☐ Servidor FTP ☐ Google Drive» (uno de los dos; ninguno = no se comparte)
+            JCheckBox chkPorFtp = new JCheckBox("Servidor FTP"), chkPorDrive = new JCheckBox("Google Drive");
+            for (JCheckBox ch : new JCheckBox[]{chkPorFtp, chkPorDrive}) ch.setOpaque(false);
+            boolean[] pintando = {false};
+            Runnable pintarPor = () -> {
+                pintando[0] = true;
+                chkPorFtp.setSelected(chkCompartir.isSelected() && cbDonde.getSelectedIndex() == 1);
+                chkPorDrive.setSelected(chkCompartir.isSelected() && cbDonde.getSelectedIndex() == 0);
+                pintando[0] = false;
+            };
+            pintarPor.run();
+            chkCompartir.addItemListener(ev -> pintarPor.run());
+            cbDonde.addActionListener(ev -> pintarPor.run());
+            java.util.function.BiConsumer<JCheckBox, Integer> alMarcar = (ch, indice) -> ch.addActionListener(ev -> {
+                if (pintando[0]) return;
+                if (ch.isSelected()) {
+                    cbDonde.setSelectedIndex(indice);
+                    if (!chkCompartir.isSelected()) chkCompartir.doClick();   // pide la cuenta si hace falta
+                    dejarPulsado[0] = false;
+                } else {
+                    // Sin ninguna marcada: igual que «Dejar de compartir» (con su aviso)
+                    chkCompartir.setSelected(false);
+                    pubInvitacion[0] = null;
+                    dejarPulsado[0] = true;
+                }
+                pintarPor.run();
+                aplicarModo.run();
+            });
+            alMarcar.accept(chkPorFtp, 1);
+            alMarcar.accept(chkPorDrive, 0);
+            filaB1.add(new JLabel("Compartir con el radioclub por:"));
+            filaB1.add(chkPorFtp);
+            filaB1.add(chkPorDrive);
+            filaB1.add(chkCompartir);
+            filaB1.add(cbDonde);
+            poner.accept(filaB1);
             JPanel filaInfo = new JPanel(new FlowLayout(FlowLayout.LEFT, 22, 2));
             filaInfo.setOpaque(false);
             filaInfo.add(lblClaveInfo);
@@ -4698,8 +5698,9 @@ class Radioclub {
             poner.accept(filaClave);
             notaCompartir.setBorder(BorderFactory.createEmptyBorder(4, 22, 0, 0));
             poner.accept(notaCompartir);
-            // Carpeta de actividades (diplomas) y buscador para la web
-            poner.accept(tituloRC.apply("Carpeta de actividades (diplomas)"));
+
+            // ---- Bloque 2: diplomas (diseño y fondo, PDF y buscador de la web)
+            poner.accept(tituloRC.apply("2 · Diplomas"));
             JPanel filaDip = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
             filaDip.setOpaque(false);
             filaDip.setBorder(BorderFactory.createEmptyBorder(0, 16, 0, 0));
@@ -4719,8 +5720,22 @@ class Radioclub {
             bIframe.addActionListener(ev -> generarIframeDiplomas(bIframe));
             filaDip.add(txtDip);
             filaDip.add(bDip);
-            filaDip.add(bIframe);
-            poner.accept(filaDip);
+            JPanel filaDipDonde = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+            filaDipDonde.setOpaque(false);
+            filaDipDonde.setBorder(BorderFactory.createEmptyBorder(4, 16, 0, 0));
+            JLabel lDonde = new JLabel("Diseño de diplomas, fondo y PDF del radioclub en:");
+            String vf = LibroGuardiaUI.ConfigApp.get("RC_DIP_FTP", "");
+            JCheckBox chkDipFtp = new JCheckBox("Servidor FTP del radioclub", vf.isEmpty() ? syncPorFtp() : "1".equals(vf));
+            JCheckBox chkDipDrive = new JCheckBox("Carpeta de Drive", !"0".equals(LibroGuardiaUI.ConfigApp.get("RC_DIP_DRIVE", "")));
+            for (JCheckBox ch : new JCheckBox[]{chkDipFtp, chkDipDrive}) { ch.setOpaque(false); ch.setForeground(lDonde.getForeground()); }
+            java.awt.event.ActionListener guardarDonde = ev -> {
+                LibroGuardiaUI.ConfigApp.put("RC_DIP_FTP", chkDipFtp.isSelected() ? "1" : "0");
+                LibroGuardiaUI.ConfigApp.put("RC_DIP_DRIVE", chkDipDrive.isSelected() ? "1" : "0");
+                sincronizarPronto();   // llega a todos los socios
+            };
+            chkDipFtp.addActionListener(guardarDonde);
+            chkDipDrive.addActionListener(guardarDonde);
+            filaDipDonde.add(lDonde); filaDipDonde.add(chkDipFtp); filaDipDonde.add(chkDipDrive);
             JLabel notaDip = new JLabel("<html>Al crear un diploma de una actividad del radioclub, además de en su carpeta de siempre, se guarda una copia aquí (subcarpeta de la actividad).<br>"
                     + "<b>Importante:</b> instala antes <b>Google Drive para ordenador</b> y elige una carpeta <b>dentro de «Mi unidad»</b> (mejor con el indicativo del radioclub).<br>"
                     + "Si otros socios también generan diplomas, compárteles esa carpeta como Editor. Para el buscador de la web, compártela con «cualquiera con el enlace».<br>"
@@ -4728,7 +5743,6 @@ class Radioclub {
             notaDip.setFont(notaDip.getFont().deriveFont(11f));
             notaDip.setForeground(new Color(150, 170, 200));
             notaDip.setBorder(BorderFactory.createEmptyBorder(4, 22, 0, 0));
-            poner.accept(notaDip);
             JLabel guiaDip = new JLabel("<html><u>¿Cómo se configura? Abre la guía paso a paso con imágenes</u></html>");
             guiaDip.setForeground(new Color(111, 168, 255));
             guiaDip.setFont(guiaDip.getFont().deriveFont(Font.BOLD, 11f));
@@ -4739,7 +5753,50 @@ class Radioclub {
                     try { Desktop.getDesktop().browse(new java.net.URI("https://bitacora26.es/guia.html#buscador-diplomas")); } catch (Exception ignored) { }
                 }
             });
+            lDonde.setText("Guardar en:");
+            chkDipFtp.setText("Servidor FTP");
+            chkDipDrive.setText("Google Drive");
+            filaDipDonde.add(bIframe);
+            poner.accept(filaDipDonde);
+            // La carpeta de Drive de los diplomas ya no se elige aquí: es «Diplomas» dentro de la de Google Drive de arriba
+            notaDip.setText("<html>Los diplomas de las actividades del radioclub se guardan en la carpeta <b>Diplomas</b> de la carpeta de Google Drive de arriba<br>"
+                    + "(una subcarpeta por actividad) y/o en la carpeta <b>diplomas</b> del FTP. Para el buscador de la web, comparte la carpeta Diplomas<br>"
+                    + "de Drive con «cualquiera con el enlace» (el enlace se copia desde drive.google.com, no desde la carpeta del ordenador).</html>");
+            poner.accept(notaDip);
             poner.accept(guiaDip);
+
+            // ---- Bloque 3: copia de seguridad del radioclub
+            if (puedeCopiaSeguridad()) {
+                poner.accept(tituloRC.apply("3 · Copia de seguridad del radioclub"));
+                JPanel filaB3 = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+                filaB3.setOpaque(false);
+                filaB3.setBorder(BorderFactory.createEmptyBorder(0, 16, 0, 0));
+                JCheckBox chkCopiaFtp = new JCheckBox("Servidor FTP", "1".equals(LibroGuardiaUI.ConfigApp.get("RC_COPIA_FTP", "0")));
+                JCheckBox chkCopiaDrive = new JCheckBox("Google Drive", "1".equals(LibroGuardiaUI.ConfigApp.get("RC_COPIA_DRIVE", "0")));
+                for (JCheckBox ch : new JCheckBox[]{chkCopiaFtp, chkCopiaDrive}) {
+                    ch.setOpaque(false);
+                    ch.addActionListener(ev -> {
+                        LibroGuardiaUI.ConfigApp.put("RC_COPIA_FTP", chkCopiaFtp.isSelected() ? "1" : "0");
+                        LibroGuardiaUI.ConfigApp.put("RC_COPIA_DRIVE", chkCopiaDrive.isSelected() ? "1" : "0");
+                    });
+                }
+                JButton bCopia = new JButton("Hacer copia ahora");
+                bCopia.addActionListener(ev -> hacerCopiaSeguridad(bCopia, txtCarpeta.getText()));
+                JButton bRestablecer = new JButton("Restablecer…");
+                bRestablecer.addActionListener(ev -> restablecerCopiaSeguridad(bRestablecer, txtCarpeta.getText()));
+                filaB3.add(new JLabel("Guardar en:"));
+                filaB3.add(chkCopiaFtp);
+                filaB3.add(chkCopiaDrive);
+                filaB3.add(bCopia);
+                filaB3.add(bRestablecer);
+                poner.accept(filaB3);
+                JLabel notaCopia = new JLabel("<html>Guarda una copia de todos los datos de este ordenador (LOG, actividades, socios, cuotas…), protegida con una contraseña que eliges tú.<br>"
+                        + "Sin esa contraseña nadie puede abrirla, ni siquiera los socios que entran en el FTP o en la carpeta de Drive.</html>");
+                notaCopia.setFont(notaCopia.getFont().deriveFont(11f));
+                notaCopia.setForeground(new Color(150, 170, 200));
+                notaCopia.setBorder(BorderFactory.createEmptyBorder(4, 22, 0, 0));
+                poner.accept(notaCopia);
+            }
             // Socios
             if (filaSociosRC.getComponentCount() > 0) {
                 poner.accept(tituloRC.apply("Socios"));
@@ -4797,7 +5854,13 @@ class Radioclub {
             String origenAntes = LibroGuardiaUI.ConfigApp.get("RC_SYNC_ORIGEN", carpetaBaseSync(LibroGuardiaUI.ConfigApp.get("RC_SYNC_CARPETA", "")));
             String origenNuevo = porFtp ? origenFtp(ftpDatos[0], ftpDatos[1], ftpDatos[2], ftpDatos[4]) : carpeta;
             boolean cambiaOrigen = !origenNuevo.equalsIgnoreCase(origenAntes);
-            if (porFtp) {
+            LibroGuardiaUI.ConfigApp.put("RC_DRIVE_CARPETA", txtCarpeta.getText().trim());   // la carpeta de Drive (también para las copias)
+            // Si se ha cambiado la carpeta de Drive, los diplomas pasan a su carpeta «Diplomas»
+            if (!txtCarpeta.getText().trim().isEmpty() && !txtCarpeta.getText().trim().equalsIgnoreCase(carpetaDriveAntes)) {
+                LibroGuardiaUI.ConfigApp.put("RC_CARPETA_DIPLOMAS", new File(txtCarpeta.getText().trim(), "Diplomas").getPath());
+                sincronizarPronto();
+            }
+            if (porFtp || !ftpDatos[0].isBlank()) {   // el FTP también sirve para diplomas y copias de seguridad
                 LibroGuardiaUI.ConfigApp.put("RC_FTP_SERVIDOR", ftpDatos[0].trim());
                 LibroGuardiaUI.ConfigApp.put("RC_FTP_PUERTO", ftpDatos[1].trim().isEmpty() ? "21" : ftpDatos[1].trim());
                 LibroGuardiaUI.ConfigApp.put("RC_FTP_USUARIO", ftpDatos[2].trim());
@@ -4900,8 +5963,9 @@ class Radioclub {
             usarInvitacion[0].accept(inv, !sinVentana);
         }
         JTabbedPane pestanasRC = new JTabbedPane();
+        LibroGuardiaUI.estiloPestanas(pestanasRC);
         // Quien no puede cambiar los datos del radioclub solo ve la pestaña de gestión
-        pestanasRC.addTab("Datos", panel);   // los socios también los ven (sin poder cambiarlos)
+        pestanasRC.addTab("Datos", arriba(panel));   // los socios también los ven (sin poder cambiarlos)
         String nomRc = LibroGuardiaUI.ConfigApp.get("RADIOCLUB_NOMBRE", "").trim();
         // La pestaña de gestión solo para quien puede cambiar algo del radioclub (un socio sin permisos solo ve los datos)
         boolean puedeGestionar = !syncActivo() || esOrdenadorRadioclub() || soySuperRC();
@@ -4916,7 +5980,7 @@ class Radioclub {
                 // Socio con clave: se rellena todo y se enseña la pestaña de gestión para terminar (Aceptar)
                 usarInvitacion[0].accept(invitacionElegida, true);
                 invitacionElegida = null;
-                pestanasRC.setComponentAt(0, panel);   // el panel de datos estuvo en la otra ventana: vuelve a su pestaña
+                pestanasRC.setComponentAt(0, arriba(panel));   // el panel de datos estuvo en la otra ventana: vuelve a su pestaña
                 if (pestanasRC.getTabCount() < 2) pestanasRC.addTab("Gestión del radioclub", pGestion);   // para terminar de unirse
                 pestanasRC.setSelectedIndex(1);
                 resp = JOptionPane.showConfirmDialog(app, pestanasRC, "Configurar Radioclub", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);

@@ -277,6 +277,10 @@ class VentanaDigitales extends JFrame {
         setSize(1440, 930);
         setMinimumSize(new Dimension(1100, 700));
         setLocationRelativeTo(app);
+        // Al abrir: si en la pantalla hay sitio, la ventana crece lo justo para que «Contacto en curso» no necesite barra
+        addWindowListener(new WindowAdapter() {
+            @Override public void windowOpened(WindowEvent e) { SwingUtilities.invokeLater(VentanaDigitales.this::crecerSinBarras); }
+        });
         // empezar a escuchar solo
         SwingUtilities.invokeLater(() -> { btnEscuchar.setSelected(true); escuchar(true); });
         // y comprobar la hora con internet (como pinchar en el reloj); si va mal, se pone en hora sola
@@ -356,7 +360,16 @@ class VentanaDigitales extends JFrame {
         bordeMiFrec = (TitledBorder) ((javax.swing.border.CompoundBorder) c2.getBorder()).getOutsideBorder();
         c2.setPreferredSize(new Dimension(330, 100)); c2.setMinimumSize(new Dimension(260, 100));
         g.gridx = 1; g.weightx = 0.2; medio.add(c2, g);
-        JPanel c3 = caja("CONTACTO EN CURSO", contacto());
+        // Si la ventana es baja, el contacto en curso se puede mover con una barra (no se pierde nada)
+        JPanel envContacto = new PanelAnchoFijo();
+        envContacto.setLayout(new BorderLayout());
+        envContacto.setBackground(FONDO2);
+        envContacto.add(contacto(), BorderLayout.NORTH);
+        spContacto = new JScrollPane(envContacto, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        spContacto.setBorder(BorderFactory.createEmptyBorder());
+        spContacto.getViewport().setBackground(FONDO2);
+        spContacto.getVerticalScrollBar().setUnitIncrement(16);
+        JPanel c3 = caja("CONTACTO EN CURSO", spContacto);
         c3.setPreferredSize(new Dimension(420, 100)); c3.setMinimumSize(new Dimension(330, 100));
         g.gridx = 2; g.weightx = 0.3; g.insets = new Insets(0, 0, 0, 0); medio.add(c3, g);
         cuerpo.add(medio);
@@ -388,6 +401,31 @@ class VentanaDigitales extends JFrame {
         raiz.add(lblEstado, BorderLayout.SOUTH);
         setContentPane(raiz);
         actualizarTituloMiFrec();
+    }
+
+    private JScrollPane spContacto;
+
+    /** Hace la ventana más alta (sin pasarse de la pantalla) hasta que el contacto en curso se vea entero. */
+    private void crecerSinBarras() {
+        if (spContacto == null || (getExtendedState() & Frame.MAXIMIZED_BOTH) != 0) return;
+        validate();
+        int falta = spContacto.getViewport().getView().getPreferredSize().height - spContacto.getViewport().getHeight();
+        if (falta <= 0) return;
+        Rectangle pant = getGraphicsConfiguration() != null ? GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds() : null;
+        if (pant == null) return;
+        int alto = Math.min(pant.height, getHeight() + falta + 4);
+        int y = Math.max(pant.y, Math.min(getY(), pant.y + pant.height - alto));
+        setBounds(getX(), y, getWidth(), alto);
+        validate();
+    }
+
+    /** Panel que siempre ocupa el ancho de su barra de desplazamiento (solo se desplaza hacia abajo). */
+    private static class PanelAnchoFijo extends JPanel implements Scrollable {
+        @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
+        @Override public int getScrollableUnitIncrement(Rectangle r, int o, int d) { return 16; }
+        @Override public int getScrollableBlockIncrement(Rectangle r, int o, int d) { return r.height; }
+        @Override public boolean getScrollableTracksViewportWidth() { return true; }
+        @Override public boolean getScrollableTracksViewportHeight() { return getParent() != null && getParent().getHeight() > getPreferredSize().height; }
     }
 
     private static boolean existeClase(String nombre) {
@@ -460,7 +498,8 @@ class VentanaDigitales extends JFrame {
         botonesModo.get(motor.modo().name()).setSelected(true);
         p.add(izq, BorderLayout.WEST);
 
-        JPanel centro = new JPanel(new GridBagLayout());
+        // Frecuencia y botones de banda: si no caben uno al lado del otro, las bandas bajan a otra línea (no se corta nada)
+        JPanel centro = new JPanel(new LibroGuardiaUI.FilaQueSeParte(FlowLayout.CENTER, 8, 0));
         centro.setOpaque(false);
         lblBandaModo.setFont(f(Font.BOLD, 13));
         lblBandaModo.setForeground(TEXTO);
@@ -468,10 +507,7 @@ class VentanaDigitales extends JFrame {
         cf.setOpaque(false);
         cf.add(lblFrecuencia);
         cf.add(lblBandaModo, BorderLayout.SOUTH);
-        GridBagConstraints gcc = new GridBagConstraints();
-        gcc.anchor = GridBagConstraints.CENTER;
-        gcc.insets = new Insets(0, 8, 0, 14);
-        centro.add(cf, gcc);
+        centro.add(cf);
         JPanel bandas = new JPanel(new GridLayout(2, 7, 4, 4));
         bandas.setOpaque(false);
         for (String b : BANDAS_BOTONES) {
@@ -481,8 +517,7 @@ class VentanaDigitales extends JFrame {
             botonesBanda.put(b, x);
             bandas.add(x);
         }
-        gcc.insets = new Insets(0, 0, 0, 8);
-        centro.add(bandas, gcc);
+        centro.add(bandas);
         p.add(centro);
 
         // Reloj (verde, 7 segmentos) con «UTC» al lado; debajo el aviso del reloj y la barra del periodo,
@@ -643,11 +678,13 @@ class VentanaDigitales extends JFrame {
             if (dxIndicativo.isEmpty()) { lblEstado.setText("  Primero elige una estación con doble clic en la lista."); return; }
             activarTx(true);
         });
-        JPanel filaBot = new JPanel(new BorderLayout(8, 0));
+        // Los dos botones en una línea; si no caben, en dos
+        JPanel filaBot = new JPanel(new LibroGuardiaUI.FilaQueSeParte(FlowLayout.LEFT, 4, 2)) {
+            @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE, getPreferredSize().height); }
+        };
         filaBot.setOpaque(false);
-        filaBot.add(rellenar, BorderLayout.WEST);
-        filaBot.add(responderC, BorderLayout.EAST);
-        filaBot.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
+        filaBot.add(rellenar);
+        filaBot.add(responderC);
         p.add(filaBot);
         // botón derecho sobre el indicativo o el nombre: ver en QRZ.com
         MouseAdapter qrzMenu = new MouseAdapter() {
@@ -1332,16 +1369,16 @@ class VentanaDigitales extends JFrame {
      * Pone el modo en la emisora. Para «Datos (DATA-U)» en los Yaesu modernos (FT-891, FT-991, FT-710, FTDX10, FTDX101)
      * se manda la orden directa MD0C; (DATA-USB), porque OmniRig los pone en RTTY con su modo «datos».
      */
-    static void ponerModoEmisora(com.jacob.com.Dispatch rig, int codigo) {
+    static void ponerModoEmisora(RigCat rig, int codigo) {
         if (codigo == PM_DIG_U) {
             String tipo = "";
-            try { tipo = com.jacob.com.Dispatch.get(rig, "RigType").getString().toUpperCase(Locale.ROOT).replace(" ", "").replace("-", ""); } catch (Exception ignored) { }
+            try { tipo = rig.getTexto("RigType").toUpperCase(Locale.ROOT).replace(" ", "").replace("-", ""); } catch (Exception ignored) { }
             if (tipo.contains("FT891") || tipo.contains("FT991") || tipo.contains("FT710") || tipo.contains("FTDX10") || tipo.contains("FTDX101")) {
-                com.jacob.com.Dispatch.call(rig, "SendCustomCommand", new com.jacob.com.Variant("MD0C;"), new com.jacob.com.Variant(0), new com.jacob.com.Variant(""));
+                rig.orden("MD0C;");
                 return;
             }
         }
-        com.jacob.com.Dispatch.put(rig, "Mode", new com.jacob.com.Variant(codigo));
+        rig.put("Mode", codigo);
     }
 
     /** Antes de transmitir: modo de la emisora (si se ha pedido) y, con PTT por COM, abrir ya el puerto. */

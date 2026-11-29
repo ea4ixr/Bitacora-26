@@ -166,7 +166,7 @@ final class AprenderCw extends JDialog {
         raiz.setBackground(PANEL);
         raiz.setBorder(BorderFactory.createEmptyBorder(10, 12, 12, 12));
         pestanas.setFont(VentanaDigitales.f(Font.BOLD, 13));
-        estiloPestanas(pestanas);
+        LibroGuardiaUI.estiloPestanas(pestanas);   // igual que las del Cluster
         pestanas.addTab("Escuchar letras", vEscuchar = vistaEscuchar());
         pestanas.addTab("Manipular letras", vManLetra = vistaManipLetra());
         pestanas.addTab("Copiar palabras", vCopiar = vistaCopiar());

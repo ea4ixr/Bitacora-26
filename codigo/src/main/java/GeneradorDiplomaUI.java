@@ -109,6 +109,15 @@ public class GeneradorDiplomaUI extends JFrame {
         Color colorFondo = Color.WHITE;
         int transparenciaFondo = 100;
         int radioEsquinas = 0;
+        // Elementos nuevos del diploma: CAMPO (los de siempre), TEXTO (escrito por ti), DATO (un dato del contacto
+        // puesto otra vez), IMAGEN (logo, sello, firma…) y RECUADRO (caja de color)
+        String tipo = "CAMPO";
+        String texto = "";          // TEXTO
+        String campoDato = "CALL";  // DATO: qué dato del contacto
+        String imagen = "";         // IMAGEN: ruta del archivo
+        BufferedImage img;          // IMAGEN: ya leída
+        boolean sombra = false;
+        int opacidad = 100;
     }
 
     /** Etiqueta de un campo en la vista previa: pinta el fondo (color, transparencia y esquinas redondeadas) como saldrá en el PDF. */
@@ -118,6 +127,41 @@ public class GeneradorDiplomaUI extends JFrame {
         @Override protected void paintComponent(Graphics g0) {
             Graphics2D g = (Graphics2D) g0.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            if (prop != null && prop.opacidad < 100) g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, Math.max(0.05f, prop.opacidad / 100f)));
+            float radE = prop == null ? 0 : (float) (prop.radioEsquinas * panelDiseno.getEscala()) * 2f;
+            // Sombra de imágenes y recuadros
+            if (prop != null && prop.sombra && ("IMAGEN".equals(prop.tipo) || "RECUADRO".equals(prop.tipo))) {
+                g.setColor(new Color(0, 0, 0, 90));
+                g.fill(new java.awt.geom.RoundRectangle2D.Float(4, 4, getWidth() - 4, getHeight() - 4, radE, radE));
+            }
+            // Imagen (con esquinas redondeadas si se pide)
+            if (prop != null && "IMAGEN".equals(prop.tipo)) {
+                if (prop.img != null) {
+                    Shape antes = g.getClip();
+                    int sw = prop.sombra ? 4 : 0;
+                    g.clip(new java.awt.geom.RoundRectangle2D.Float(0, 0, getWidth() - sw, getHeight() - sw, radE, radE));
+                    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                    g.drawImage(prop.img, 0, 0, getWidth() - sw, getHeight() - sw, null);
+                    g.setClip(antes);
+                } else {
+                    g.setColor(new Color(120, 120, 120, 120));
+                    g.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
+                }
+                g.dispose();
+                return;
+            }
+            // Sombra del texto
+            if (prop != null && prop.sombra && !"RECUADRO".equals(prop.tipo) && getText() != null && !getText().isEmpty()) {
+                Graphics2D gs = (Graphics2D) g.create();
+                gs.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                gs.setFont(getFont());
+                FontMetrics fm = gs.getFontMetrics();
+                int tx = (getWidth() - fm.stringWidth(getText())) / 2, ty = (getHeight() + fm.getAscent() - fm.getDescent()) / 2;
+                int d = Math.max(1, (int) Math.round(getFont().getSize() / 18.0));
+                gs.setColor(new Color(0, 0, 0, 110));
+                gs.drawString(getText(), tx + d, ty + d);
+                gs.dispose();
+            }
             int b = BordeConNodos.NODO / 2;
             if (prop != null && prop.transparenciaFondo < 100) {
                 int alfa = (int) Math.round(255 * (100 - prop.transparenciaFondo) / 100.0);
@@ -132,7 +176,14 @@ public class GeneradorDiplomaUI extends JFrame {
                 g.drawRect(b, b, getWidth() - 2 * b - 1, getHeight() - 2 * b - 1);
             }
             g.dispose();
-            super.paintComponent(g0);
+            if (prop != null && prop.opacidad < 100) {
+                Graphics2D gt = (Graphics2D) g0.create();
+                gt.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, Math.max(0.05f, prop.opacidad / 100f)));
+                super.paintComponent(gt);
+                gt.dispose();
+            } else {
+                super.paintComponent(g0);
+            }
         }
     }
 
@@ -163,12 +214,10 @@ public class GeneradorDiplomaUI extends JFrame {
         setSize(1350, 900);
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         setLocationRelativeTo(null);
-        setLayout(new BorderLayout(10, 10));
+        setLayout(new BorderLayout(0, 0));
 
-        JPanel panelForm = new JPanel(new GridLayout(5, 3, 5, 5));
-        panelForm.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
-
-        txtActivacion = new JTextField(activacionPredefinida != null ? activacionPredefinida : "");
+        // ======== Ventana nueva: arriba una línea, a la izquierda 3 pasos, en el centro el diploma y abajo los botones ========
+        txtActivacion = new JTextField(activacionPredefinida != null ? activacionPredefinida : "", 22);
         ((AbstractDocument) txtActivacion.getDocument()).setDocumentFilter(new DocumentFilter() {
             @Override
             public void insertString(FilterBypass fb, int offset, String string, AttributeSet attr) throws BadLocationException {
@@ -179,251 +228,181 @@ public class GeneradorDiplomaUI extends JFrame {
                 if (text != null) super.replace(fb, offset, length, text.toUpperCase(), attrs);
             }
         });
-
-        txtAdi = new JTextField(archivoAdiPredefinido != null ? archivoAdiPredefinido.getAbsolutePath() : "");
+        txtAdi = new JTextField(archivoAdiPredefinido != null ? archivoAdiPredefinido.getAbsolutePath() : "", 22);
         txtImagen = new JTextField();
-        txtDestino = new JTextField(archivoAdiPredefinido != null && archivoAdiPredefinido.getParent() != null ? archivoAdiPredefinido.getParent() : "");
-
-        JButton btnBuscarAdi = new JButton("Examinar...");
-        JButton btnBuscarImagen = new JButton("Examinar...");
-        JButton btnBuscarDestino = new JButton("Examinar...");
-
+        txtDestino = new JTextField(archivoAdiPredefinido != null && archivoAdiPredefinido.getParent() != null ? archivoAdiPredefinido.getParent() : "", 22);
+        JButton btnBuscarAdi = new JButton("Examinar…");
+        JButton btnBuscarDestino = new JButton("Examinar…");
         btnBuscarAdi.addActionListener(ignored -> seleccionarArchivoLog(txtAdi));
-        btnBuscarImagen.addActionListener(ignored -> cargarImagenSeleccionada());
         btnBuscarDestino.addActionListener(ignored -> seleccionarCarpeta(txtDestino));
-
-        panelForm.add(new JLabel("Activación:"));
-        panelForm.add(txtActivacion);
-        // El selector de hora (UTC/LOCAL) está en el recuadro "Visibilidad de Campos", junto a Banda
-        panelForm.add(new JLabel(""));
-        panelForm.add(new JLabel("Archivo LOG (.adi):"));
-        panelForm.add(txtAdi);
-        panelForm.add(btnBuscarAdi);
-        panelForm.add(new JLabel("Plantilla Imagen:"));
-        panelForm.add(txtImagen);
-        panelForm.add(btnBuscarImagen);
-        panelForm.add(new JLabel("Carpeta Guardado:"));
-        panelForm.add(txtDestino);
-        panelForm.add(btnBuscarDestino);
-
-        JButton btnGenerar = new JButton("Generar Diplomas PDF");
-        btnGenerar.setFont(new Font("Arial", Font.BOLD, 14));
-        btnGenerar.setBackground(new Color(34, 139, 34));
-        btnGenerar.setForeground(Color.WHITE);
-        btnGenerar.addActionListener(ignored -> procesarDiplomas());
-
-        JLabel lblFirma = new JLabel("created by EA4IXR Apósitos", SwingConstants.RIGHT);
-        lblFirma.setFont(new Font("Arial", Font.ITALIC, 11));
-        lblFirma.setForeground(new Color(100, 100, 100));
-        JPanel celdaAyuda = new JPanel(new BorderLayout(8, 0));
-        celdaAyuda.add(new JLabel("Pincha un campo de la imagen para editarlo ->"), BorderLayout.CENTER);
-        panelForm.add(celdaAyuda);
-
-        JPanel panelAccionDerecha = new JPanel(new BorderLayout(10, 0));
-        // Aceptar: deja el diploma configurado y pregunta si se crean solos al añadir cada contacto o todos a la vez
-        JButton btnAceptarDip = new JButton("Aceptar");
-        btnAceptarDip.setFont(new Font("Arial", Font.BOLD, 14));
-        btnAceptarDip.setToolTipText("Guarda la configuración del diploma de esta actividad");
-        btnAceptarDip.addActionListener(ignored -> aceptarConfiguracion());
-        JPanel botonesDip = new JPanel(new GridLayout(1, 2, 8, 0));
-        botonesDip.add(btnAceptarDip);
-        botonesDip.add(btnGenerar);
-        panelAccionDerecha.add(botonesDip, BorderLayout.CENTER);
-        // La firma va a la derecha de la fila de ayuda, para que quepan bien los dos botones
-        celdaAyuda.add(lblFirma, BorderLayout.EAST);
-
-        panelForm.add(panelAccionDerecha);
-        add(panelForm, BorderLayout.NORTH);
+        JPanel arriba = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6));
+        arriba.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, new Color(62, 80, 108)));
+        arriba.add(new JLabel("Generador de diplomas ·"));
+        arriba.add(txtActivacion);
+        arriba.add(new JLabel("  LOG:"));
+        arriba.add(txtAdi);
+        arriba.add(btnBuscarAdi);
+        arriba.add(new JLabel("  Guardar en:"));
+        arriba.add(txtDestino);
+        arriba.add(btnBuscarDestino);
+        add(arriba, BorderLayout.NORTH);
 
         panelDiseno = new PanelDiseno();
         panelDiseno.setLayout(null);
         panelDiseno.setBorder(BorderFactory.createEtchedBorder());
-        add(panelDiseno, BorderLayout.CENTER);
 
-        // Panel de la derecha: ancho fijo y, si la ventana es baja, se desplaza hacia abajo (no se esconde nada)
-        JPanel panelDerecho = new JPanel() {
-            @Override public Dimension getPreferredSize() {
-                return new Dimension(310, super.getPreferredSize().height);
-            }
-        };
-        panelDerecho.setLayout(new BoxLayout(panelDerecho, BoxLayout.Y_AXIS));
-
+        // Los campos de siempre (sus casillas ya no se ven: se ocultan con el ojo de la lista)
         JPanel panelVisibilidad = new JPanel(new GridBagLayout());
-        panelVisibilidad.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createEtchedBorder(), "Visibilidad de Campos", TitledBorder.LEFT, TitledBorder.TOP, new Font("Arial", Font.BOLD, 12)));
-        panelVisibilidad.setMaximumSize(new Dimension(310, 236));
-
-        crearCampoConVisibilidad(panelVisibilidad, "CALL", "Indicativo", "EA1DEMO", 50, 50, "Negrita", 28, new Color(0, 0, 255), 0, 0);
-        crearCampoConVisibilidad(panelVisibilidad, "QRA", "QRA (Nombre)", "JUAN EJEMPLO", 350, 50, "Negrita", 16, new Color(0, 0, 255), 0, 1);
+        crearCampoConVisibilidad(panelVisibilidad, "CALL", "QRZ (indicativo)", "EA1DEMO", 50, 50, "Negrita", 28, new Color(0, 0, 255), 0, 0);
+        crearCampoConVisibilidad(panelVisibilidad, "QRA", "QRA (nombre)", "JUAN EJEMPLO", 350, 50, "Negrita", 16, new Color(0, 0, 255), 0, 1);
         crearCampoConVisibilidad(panelVisibilidad, "DATE", "Fecha", "10/01/1985", 50, 100, "Negrita", 16, new Color(0, 0, 255), 0, 2);
         crearCampoConVisibilidad(panelVisibilidad, "TIME", "Hora", "14:02 UTC", 200, 100, "Negrita", 16, new Color(0, 0, 255), 0, 3);
         crearCampoConVisibilidad(panelVisibilidad, "BAND", "Banda", "40M", 350, 100, "Negrita", 16, new Color(0, 0, 255), 0, 4);
-        crearCampoConVisibilidad(panelVisibilidad, "QTH", "QTH", "QTH", 500, 140, "Negrita", 16, new Color(0, 0, 255), 1, 0);
         crearCampoConVisibilidad(panelVisibilidad, "MODE", "Modo", "SSB", 50, 140, "Negrita", 16, new Color(0, 0, 255), 1, 1);
-        crearCampoConVisibilidad(panelVisibilidad, "RST_SENT", "RST Send", "59", 200, 140, "Negrita", 16, new Color(0, 0, 255), 1, 2);
-        crearCampoConVisibilidad(panelVisibilidad, "RST_RCVD", "RST TX", "59", 350, 140, "Negrita", 16, new Color(0, 0, 255), 1, 3);
+        crearCampoConVisibilidad(panelVisibilidad, "RST_SENT", "RST enviado", "59", 200, 140, "Negrita", 16, new Color(0, 0, 255), 1, 2);
+        crearCampoConVisibilidad(panelVisibilidad, "RST_RCVD", "RST recibido", "59", 350, 140, "Negrita", 16, new Color(0, 0, 255), 1, 3);
         crearCampoConVisibilidad(panelVisibilidad, "FREQ", "Frecuencia", "7.150 MHz", 500, 100, "Negrita", 16, new Color(0, 0, 255), 1, 4);
+        crearCampoConVisibilidad(panelVisibilidad, "QTH", "QTH", "QTH", 500, 140, "Negrita", 16, new Color(0, 0, 255), 1, 0);
         {   // La frecuencia es nueva: sale oculta, para no descolocar los diplomas que ya estaban configurados
             PropiedadesCampo pf = camposMap.get("FREQ");
             pf.visible = false;
             pf.chkVisible.setSelected(false);
             pf.label.setVisible(false);
         }
-        // Si no hay plantilla elegida, se pone la de Bitácora 26 con los campos ya colocados (así es más intuitivo)
         SwingUtilities.invokeLater(this::cargarPlantillaPorDefecto);
 
-        // Selector de hora del diploma (UTC/LOCAL), en su propia fila debajo de las casillas
-        JPanel panelHoraDiploma = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-        panelHoraDiploma.setOpaque(false);
-        JLabel lblHoraDiploma = new JLabel("Hora:");
-        lblHoraDiploma.setFont(new Font("Arial", Font.BOLD, 12));
-        lblHoraDiploma.setForeground(UIManager.getColor("CheckBox.foreground"));
-        cbHoraDiploma.setFont(new Font("Arial", Font.BOLD, 12));
-        cbHoraDiploma.setToolTipText("Hora que se imprime en el diploma: UTC o LOCAL");
-        panelHoraDiploma.add(lblHoraDiploma);
-        panelHoraDiploma.add(cbHoraDiploma);
-        GridBagConstraints gbcHora = new GridBagConstraints();
-        gbcHora.gridx = 0;
-        gbcHora.gridy = 5;   // fila propia, debajo de todas las casillas
-        gbcHora.gridwidth = 2;
-        gbcHora.anchor = GridBagConstraints.WEST;
-        gbcHora.insets = new Insets(3, 4, 3, 8);
-        panelVisibilidad.add(panelHoraDiploma, gbcHora);
-
-        panelDerecho.add(panelVisibilidad);
-
-        JPanel panelPropiedades = new JPanel(new GridBagLayout());
-        panelPropiedades.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createEtchedBorder(), "Propiedades del Campo", TitledBorder.LEFT, TitledBorder.TOP, new Font("Arial", Font.BOLD, 12)));
-
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(6, 6, 6, 6);
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        gbc.anchor = GridBagConstraints.NORTHWEST;
-        gbc.gridx = 0;
-        gbc.gridy = 0;
-        gbc.gridwidth = 2;
-
-        lblCampoSeleccionado = new JLabel("Campo: Ninguno seleccionado");
-        lblCampoSeleccionado.setFont(new Font("Arial", Font.BOLD, 13));
-        lblCampoSeleccionado.setForeground(new Color(120, 180, 255));
-        panelPropiedades.add(lblCampoSeleccionado, gbc);
-
-        gbc.gridwidth = 1;
-        gbc.gridy++;
-        gbc.gridx = 0;
-        panelPropiedades.add(new JLabel("Tipografía:"), gbc);
+        // ---- Paso 3: propiedades del elegido
+        lblCampoSeleccionado = new JLabel("Elige algo en la lista o pincha en el diploma");
+        lblCampoSeleccionado.setFont(new Font("Arial", Font.PLAIN, 11));
+        lblCampoSeleccionado.setForeground(new Color(169, 186, 211));
         cbFuente = new JComboBox<>(new String[]{"Helvetica", "Times-Roman", "Courier"});
-        gbc.gridx = 1;
-        panelPropiedades.add(cbFuente, gbc);
-
-        gbc.gridy++;
-        gbc.gridx = 0;
-        panelPropiedades.add(new JLabel("Modo:"), gbc);
+        cbFuente.setPrototypeDisplayValue("Times-Roman XX");
         cbEstilo = new JComboBox<>(new String[]{"Normal", "Negrita", "Cursiva", "Negrita-Cursiva"});
-        gbc.gridx = 1;
-        panelPropiedades.add(cbEstilo, gbc);
-
-        gbc.gridy++;
-        gbc.gridx = 0;
-        panelPropiedades.add(new JLabel("Tamaño:"), gbc);
-        spinTamano = new JSpinner(new SpinnerNumberModel(16, 6, 120, 1));
-        gbc.gridx = 1;
-        panelPropiedades.add(spinTamano, gbc);
-
-        gbc.gridy++;
-        gbc.gridx = 0;
-        panelPropiedades.add(new JLabel("Color Texto:"), gbc);
-        btnColorTexto = new JButton(" Elegir Color ");
+        spinTamano = new JSpinner(new SpinnerNumberModel(16, 6, 400, 1));
+        btnColorTexto = new JButton("Color…");
         btnColorTexto.setFocusPainted(false);
-        gbc.gridx = 1;
-        panelPropiedades.add(btnColorTexto, gbc);
-
-        gbc.gridy++;
-        gbc.gridx = 0;
-        panelPropiedades.add(new JLabel("Color Fondo:"), gbc);
-        btnColorFondo = new JButton(" Elegir Color ");
+        btnColorFondo = new JButton("Fondo…");
         btnColorFondo.setFocusPainted(false);
-        gbc.gridx = 1;
-        panelPropiedades.add(btnColorFondo, gbc);
-
-        gbc.gridy++;
-        gbc.gridx = 0;
-        JLabel lblTransp = new JLabel("Transparencia (%):");
-        lblTransp.setToolTipText("0 = fondo sólido · 100 = sin fondo");
-        panelPropiedades.add(lblTransp, gbc);
         spinTransparencia = new JSpinner(new SpinnerNumberModel(100, 0, 100, 5));
         spinTransparencia.setToolTipText("0 = fondo sólido · 100 = sin fondo");
-        gbc.gridx = 1;
-        panelPropiedades.add(spinTransparencia, gbc);
-
-        gbc.gridy++;
-        gbc.gridx = 0;
-        panelPropiedades.add(new JLabel("Esquinas (px):"), gbc);
         spinRadio = new JSpinner(new SpinnerNumberModel(0, 0, 1000, 1));
         spinRadio.setToolTipText("0 = esquinas rectas. Cuanto más grande, más redondeadas");
-        gbc.gridx = 1;
-        panelPropiedades.add(spinRadio, gbc);
-
-        gbc.gridy++;
-        gbc.gridx = 0;
-        panelPropiedades.add(new JLabel("Posición X (px):"), gbc);
-        spinPosX = new JSpinner(new SpinnerNumberModel(0, 0, 10000, 1));
-        gbc.gridx = 1;
-        panelPropiedades.add(spinPosX, gbc);
-
-        gbc.gridy++;
-        gbc.gridx = 0;
-        panelPropiedades.add(new JLabel("Posición Y (px):"), gbc);
-        spinPosY = new JSpinner(new SpinnerNumberModel(0, 0, 10000, 1));
-        gbc.gridx = 1;
-        panelPropiedades.add(spinPosY, gbc);
-
-        gbc.gridy++;
-        gbc.gridx = 0;
-        panelPropiedades.add(new JLabel("Ancho caja (px):"), gbc);
+        spinPosX = new JSpinner(new SpinnerNumberModel(0, -5000, 10000, 1));
+        spinPosY = new JSpinner(new SpinnerNumberModel(0, -5000, 10000, 1));
         spinAnchoCaja = new JSpinner(new SpinnerNumberModel(200, 10, 10000, 1));
-        gbc.gridx = 1;
-        panelPropiedades.add(spinAnchoCaja, gbc);
-
-        gbc.gridy++;
-        gbc.gridx = 0;
-        panelPropiedades.add(new JLabel("Alto caja (px):"), gbc);
         spinAltoCaja = new JSpinner(new SpinnerNumberModel(40, 10, 10000, 1));
-        gbc.gridx = 1;
-        panelPropiedades.add(spinAltoCaja, gbc);
+        for (JSpinner sp : new JSpinner[]{spinTamano, spinTransparencia, spinRadio, spinPosX, spinPosY, spinAnchoCaja, spinAltoCaja, spinOpacidad})
+            ((JSpinner.DefaultEditor) sp.getEditor()).getTextField().setColumns(4);
+        chkSombra.setOpaque(false);
+        txtTextoEl.getDocument().addDocumentListener(new DocumentListener() {
+            private void cambio() { aplicarTextoElegido(); }
+            public void insertUpdate(DocumentEvent e) { cambio(); }
+            public void removeUpdate(DocumentEvent e) { cambio(); }
+            public void changedUpdate(DocumentEvent e) { }
+        });
+        filaTextoEl = filaPaso(new JLabel("Texto:"), txtTextoEl);
+        filaLetra = filaPaso(cbFuente, spinTamano, btnColorTexto);
+        filaEstilo = filaPaso(cbEstilo, chkSombra);
+        filaFondoEl = filaPaso(btnColorFondo, new JLabel("Transparencia %:"), spinTransparencia);
+        filaSombraImg = filaPaso(chkSombraImg);
+        chkSombraImg.setOpaque(false);
+        JPanel filaBotonesEl = filaPaso(btnFrente, btnAlFondo, btnBorrarEl);
+        for (JButton b : new JButton[]{btnFrente, btnAlFondo, btnBorrarEl, btnColorTexto, btnColorFondo}) b.setMargin(new Insets(2, 8, 2, 8));
+        JPanel paso3 = paso("3 · El elemento elegido", lblCampoSeleccionado, filaTextoEl, filaLetra, filaEstilo, filaFondoEl, filaSombraImg,
+                filaPaso(new JLabel("Esquinas:"), spinRadio),
+                filaPaso(new JLabel("X:"), spinPosX, new JLabel("Y:"), spinPosY),
+                filaPaso(new JLabel("Ancho:"), spinAnchoCaja, new JLabel("Alto:"), spinAltoCaja),
+                filaPaso(new JLabel("Opacidad %:"), spinOpacidad),
+                filaBotonesEl);
 
-        panelDerecho.add(panelPropiedades);
-
-        JPanel panelColores = new JPanel();
-        panelColores.setLayout(new BoxLayout(panelColores, BoxLayout.Y_AXIS));
-        panelColores.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createEtchedBorder(), "Colores Banda / Modo", TitledBorder.LEFT, TitledBorder.TOP, new Font("Arial", Font.BOLD, 12)));
-        panelColores.setMaximumSize(new Dimension(310, 120));
-
-        // Ya no hay colores automáticos por banda/modo: cada campo usa su propio color (azul por defecto)
-        chkColoresAutomaticos = new JCheckBox("Usar colores automáticos", false);
-        chkColoresAutomaticos.setAlignmentX(Component.LEFT_ALIGNMENT);
-        panelColores.add(chkColoresAutomaticos);
-        panelColores.add(Box.createVerticalStrut(8));
-
-        btnConfigurarColores = new JButton("Configurar colores Banda/Modo...");
-        btnConfigurarColores.setAlignmentX(Component.LEFT_ALIGNMENT);
+        // ---- Paso 2: qué sale en el diploma
+        listaElementos.setLayout(new BoxLayout(listaElementos, BoxLayout.Y_AXIS));
+        listaElementos.setOpaque(false);
+        JButton bAddTexto = new JButton("+ Texto"), bAddImagen = new JButton("+ Imagen"), bAddRecuadro = new JButton("+ Recuadro"), bAddDato = new JButton("+ Dato");
+        JComboBox<String> cbDato = new JComboBox<>();
+        for (String[] dt : DATOS_DIPLOMA) cbDato.addItem(dt[1]);
+        for (JButton b : new JButton[]{bAddTexto, bAddImagen, bAddRecuadro, bAddDato}) b.setMargin(new Insets(2, 8, 2, 8));
+        bAddTexto.addActionListener(e -> anadirElemento("TEXTO", null));
+        bAddRecuadro.addActionListener(e -> anadirElemento("RECUADRO", null));
+        bAddDato.addActionListener(e -> anadirElemento("DATO", DATOS_DIPLOMA[cbDato.getSelectedIndex()][0]));
+        bAddImagen.addActionListener(e -> {
+            JFileChooser fc = new JFileChooser();
+            fc.setFileFilter(new FileNameExtensionFilter("Imágenes (JPG, PNG)", "jpg", "jpeg", "png"));
+            if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) anadirElemento("IMAGEN", fc.getSelectedFile().getAbsolutePath());
+        });
+        chkColoresAutomaticos = new JCheckBox("Colores por banda y modo", false);
+        chkColoresAutomaticos.setOpaque(false);
+        btnConfigurarColores = new JButton("Configurar…");
+        btnConfigurarColores.setMargin(new Insets(2, 8, 2, 8));
         btnConfigurarColores.addActionListener(e -> mostrarDialogoColores());
-        panelColores.add(btnConfigurarColores);
+        JPanel paso2 = paso("2 · Qué sale en el diploma", listaElementos,
+                filaPaso(bAddTexto, bAddImagen), filaPaso(bAddRecuadro), filaPaso(cbDato, bAddDato),
+                filaPaso(chkColoresAutomaticos, btnConfigurarColores));
 
-        panelDerecho.add(Box.createVerticalGlue());
-        JScrollPane scrollDerecho = new JScrollPane(panelDerecho, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
-                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER) {
-            @Override public Dimension getPreferredSize() {
-                // Siempre deja sitio para la barra, así el panel no se corta por la derecha cuando aparece
-                return new Dimension(310 + getVerticalScrollBar().getPreferredSize().width, super.getPreferredSize().height);
-            }
-        };
-        scrollDerecho.setBorder(null);
-        scrollDerecho.getVerticalScrollBar().setUnitIncrement(16);
-        add(scrollDerecho, BorderLayout.EAST);
+        // ---- Paso 1: fondo
+        JButton bFondoImg = new JButton("Elegir imagen…"), bFondoColor = new JButton("Color…"), bFondoQuitar = new JButton("Quitar");
+        for (JButton b : new JButton[]{bFondoImg, bFondoColor, bFondoQuitar}) b.setMargin(new Insets(2, 8, 2, 8));
+        bFondoImg.addActionListener(ignored -> cargarImagenSeleccionada());
+        bFondoColor.addActionListener(ignored -> {
+            Color c = LibroGuardiaUI.elegirColor(this, "Color de fondo del diploma", new Color(243, 234, 210));
+            if (c != null) ponerFondoDeColor(c);
+        });
+        bFondoQuitar.addActionListener(ignored -> ponerFondoDeColor(Color.WHITE));
+        JPanel paso1 = paso("1 · Fondo", filaPaso(bFondoImg, bFondoColor, bFondoQuitar));
 
+        JPanel izquierda = new JPanel();
+        izquierda.setLayout(new BoxLayout(izquierda, BoxLayout.Y_AXIS));
+        izquierda.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 4));
+        for (JPanel pp : new JPanel[]{paso1, paso2, paso3}) { pp.setAlignmentX(Component.LEFT_ALIGNMENT); izquierda.add(pp); izquierda.add(Box.createVerticalStrut(8)); }
+        JPanel izqArriba = new JPanel(new BorderLayout());
+        izqArriba.add(izquierda, BorderLayout.NORTH);
+        JScrollPane spIzq = new JScrollPane(izqArriba, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        spIzq.setBorder(null);
+        spIzq.getVerticalScrollBar().setUnitIncrement(16);
+        spIzq.setPreferredSize(new Dimension(330, 500));
+        add(spIzq, BorderLayout.WEST);
+
+        // ---- Centro: el diploma, y debajo la ayuda y la hora
+        JPanel centro = new JPanel(new BorderLayout());
+        centro.setBorder(BorderFactory.createEmptyBorder(8, 4, 4, 8));
+        centro.add(panelDiseno, BorderLayout.CENTER);
+        JPanel pie = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
+        JLabel ayuda = new JLabel("Pincha para elegir · arrastra con el botón izquierdo para mover · nodos o rueda para el tamaño · doble clic en un texto para escribir ·");
+        ayuda.setFont(ayuda.getFont().deriveFont(11f));
+        ayuda.setForeground(new Color(169, 186, 211));
+        pie.add(ayuda);
+        pie.add(new JLabel("Hora:"));
+        cbHoraDiploma.setToolTipText("Hora que se imprime en el diploma: UTC o LOCAL");
+        pie.add(cbHoraDiploma);
+        centro.add(pie, BorderLayout.SOUTH);
+        add(centro, BorderLayout.CENTER);
+
+        // ---- Abajo: la consola y los botones
+        JButton btnGenerar = new JButton("Generar diplomas PDF");
+        btnGenerar.setFont(new Font("Arial", Font.BOLD, 13));
+        btnGenerar.setBackground(new Color(34, 139, 34));
+        btnGenerar.setForeground(Color.WHITE);
+        btnGenerar.addActionListener(ignored -> procesarDiplomas());
+        JButton btnAceptarDip = new JButton("Guardar");
+        btnAceptarDip.setFont(new Font("Arial", Font.BOLD, 13));
+        btnAceptarDip.setToolTipText("Guarda la configuración del diploma de esta actividad (si es del radioclub, también la sube al radioclub)");
+        btnAceptarDip.addActionListener(ignored -> aceptarConfiguracion());
+        btnSubirRC.addActionListener(ignored -> subirConfiguracionRadioclub());
+        btnSubirRC.setVisible(false);
+        btnVistaReal.addActionListener(e -> cambiarVistaReal());
+        txtLog = new JTextArea(2, 50);
+        txtLog.setEditable(false);
+        JScrollPane scrollLog = new JScrollPane(txtLog);
+        scrollLog.setBorder(BorderFactory.createTitledBorder("Consola"));
+        JPanel abajo = new JPanel(new BorderLayout(8, 0));
+        abajo.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, new Color(62, 80, 108)), BorderFactory.createEmptyBorder(4, 8, 6, 8)));
+        abajo.add(scrollLog, BorderLayout.CENTER);
+        JPanel botonesAbajo = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 8));
+        botonesAbajo.add(btnVistaReal); botonesAbajo.add(btnAceptarDip); botonesAbajo.add(btnGenerar);
+        abajo.add(botonesAbajo, BorderLayout.EAST);
+        add(abajo, BorderLayout.SOUTH);
+
+        // ---- Acciones del paso 3
         cbFuente.addActionListener(ignored -> {
             if (actualizandoUI) return;
             String antes = (String) cbEstilo.getSelectedItem();
@@ -440,11 +419,16 @@ public class GeneradorDiplomaUI extends JFrame {
         spinPosY.addChangeListener(ignored -> aplicarCambiosDesdeUI());
         spinAnchoCaja.addChangeListener(ignored -> aplicarCambiosDesdeUI());
         spinAltoCaja.addChangeListener(ignored -> aplicarCambiosDesdeUI());
+        spinOpacidad.addChangeListener(ignored -> aplicarCambiosDesdeUI());
+        chkSombra.addActionListener(ignored -> aplicarCambiosDesdeUI());
+        chkSombraImg.addActionListener(ignored -> { chkSombra.setSelected(chkSombraImg.isSelected()); aplicarCambiosDesdeUI(); });
         btnColorTexto.addActionListener(ignored -> seleccionarColorTexto());
         btnColorFondo.addActionListener(ignored -> seleccionarColorFondo());
         spinTransparencia.addChangeListener(ignored -> aplicarCambiosDesdeUI());
         spinRadio.addChangeListener(ignored -> aplicarCambiosDesdeUI());
-        // Las fuentes instaladas en el ordenador se buscan en segundo plano (la ventana no espera)
+        btnFrente.addActionListener(e -> moverCapa(true));
+        btnAlFondo.addActionListener(e -> moverCapa(false));
+        btnBorrarEl.addActionListener(e -> borrarElegido());
         cargarFuentesDelSistemaEnSegundoPlano();
 
         panelDiseno.addComponentListener(new ComponentAdapter() {
@@ -454,13 +438,24 @@ public class GeneradorDiplomaUI extends JFrame {
             }
         });
 
-        txtLog = new JTextArea(4, 50);
-        txtLog.setEditable(false);
-        JScrollPane scrollLog = new JScrollPane(txtLog);
-        scrollLog.setBorder(BorderFactory.createTitledBorder("Consola de Proceso"));
-        add(scrollLog, BorderLayout.SOUTH);
-
+        rellenarLista();
         seleccionarCampo("CALL");
+        ajustarTamanoVentana();
+    }
+
+    /** La ventana se abre con el tamaño que necesita para que no se corte nada; si no cabe en la pantalla, maximizada. */
+    private void ajustarTamanoVentana() {
+        Rectangle pantalla = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        pack();
+        Dimension pref = getSize();
+        int w = Math.max(1600, pref.width + 20), h = Math.max(1000, pref.height + 20);   // con esto se ve todo el panel de propiedades
+        if (w <= pantalla.width && h <= pantalla.height) {
+            setSize(w, h);
+            setLocationRelativeTo(null);
+        } else {
+            setBounds(pantalla);
+            setExtendedState(getExtendedState() | MAXIMIZED_BOTH);
+        }
     }
 
     // ===================== CONFIGURACIÓN GUARDADA DEL DIPLOMA (por actividad) =====================
@@ -472,9 +467,410 @@ public class GeneradorDiplomaUI extends JFrame {
         if (numeral <= 0) return;
         String cfg = LibroGuardiaUI.ConfigApp.get("DIPLOMA_CFG_" + numeral, "");
         if (!cfg.isEmpty()) aplicarConfiguracion(cfg);
+        String sub = subcarpetaRadioclub(numeral);
+        btnSubirRC.setVisible(false);   // ya no hace falta: «Guardar» también lo sube al radioclub
+        String subDis = carpetaDisenoRadioclub(numeral);
+        if (subDis != null) cargarConfiguracionRadioclub(subDis);
         String modo = LibroGuardiaUI.ConfigApp.get("DIPLOMA_MODO_" + numeral, "");
         if ("AUTO".equals(modo)) log("Este diploma se crea automáticamente al añadir cada contacto (se guarda en: " + txtDestino.getText().trim() + ").");
         else if ("LOTE".equals(modo)) log("Este diploma se crea con el botón \"Generar Diplomas PDF\" (todos a la vez).");
+    }
+
+    private final JButton btnSubirRC = new JButton("Subir configuración al radioclub");
+
+    /** Subcarpeta de la actividad si es del radioclub y se comparte con el radioclub; si no, null. */
+    private static String subcarpetaRadioclub(int numeral) {
+        if (numeral <= 0) return null;
+        try (java.sql.Connection c = LibroGuardiaUI.DatabaseManager.conectar();
+             java.sql.PreparedStatement ps = c.prepareStatement("SELECT nombre FROM actividades WHERE numeral = ? AND COALESCE(radioclub,0) = 1")) {
+            ps.setInt(1, numeral);
+            try (java.sql.ResultSet rs = ps.executeQuery()) { return rs.next() ? subcarpetaWeb(rs.getString(1)) : null; }
+        } catch (Exception e) { return null; }
+    }
+
+    /** Carpeta del diseño de una actividad del radioclub: por su identificador (el mismo en todos los ordenadores). */
+    private static String carpetaDisenoRadioclub(int numeral) {
+        try (java.sql.Connection c = LibroGuardiaUI.DatabaseManager.conectar();
+             java.sql.PreparedStatement ps = c.prepareStatement("SELECT COALESCE(uuid,'') FROM actividades WHERE numeral = ? AND COALESCE(radioclub,0) = 1")) {
+            ps.setInt(1, numeral);
+            try (java.sql.ResultSet rs = ps.executeQuery()) { if (rs.next() && !rs.getString(1).isEmpty()) return "diseno_" + rs.getString(1); }
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    /** Botón "Subir configuración al radioclub": el diseño y la imagen de fondo, al FTP y/o Drive del radioclub. */
+    private void subirConfiguracionRadioclub() { subirConfiguracionRadioclub(false); }
+
+    /** Sube el diseño y el fondo al radioclub. Con «silencioso», solo se avisa si algo falla. */
+    private void subirConfiguracionRadioclub(boolean silencioso) {
+        String sub = carpetaDisenoRadioclub(numeralConfig);
+        if (silencioso && (sub == null || (!Radioclub.dipEnFtp() && !Radioclub.dipEnDrive()))) return;
+        if (sub == null) { JOptionPane.showMessageDialog(this, "Esta actividad del radioclub aún no se ha compartido: sincroniza con el radioclub y vuelve a probar.", "Subir configuración", JOptionPane.WARNING_MESSAGE); return; }
+        File fondo = new File(txtImagen.getText().trim());
+        if (!fondo.isFile()) { JOptionPane.showMessageDialog(this, "Elige primero la plantilla (imagen de fondo).", "Subir configuración", JOptionPane.WARNING_MESSAGE); return; }
+        LibroGuardiaUI.ConfigApp.put("DIPLOMA_CFG_" + numeralConfig, exportarConfiguracion());
+        String n = fondo.getName().toLowerCase();
+        String nombreFondo = "fondo" + (n.contains(".") ? n.substring(n.lastIndexOf('.')) : ".jpg");
+        setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+        String err;
+        try {
+            byte[] img = java.nio.file.Files.readAllBytes(fondo.toPath());
+            String quien = LibroGuardiaUI.operadorActual == null ? "" : LibroGuardiaUI.operadorActual;
+            String txt = nombreFondo + "\n" + quien + "\n" + System.currentTimeMillis() + "\n" + exportarConfiguracion();
+            err = Radioclub.guardarArchivoDiplomaRC(sub, nombreFondo, img);
+            if (err == null) err = Radioclub.guardarArchivoDiplomaRC(sub, "diseno.cfg", txt.getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) { err = e.getMessage(); }
+        setCursor(Cursor.getDefaultCursor());
+        if (err == null) log("Configuración subida al radioclub (" + (Radioclub.dipEnFtp() ? "FTP" : "") + (Radioclub.dipEnFtp() && Radioclub.dipEnDrive() ? " y " : "") + (Radioclub.dipEnDrive() ? "Drive" : "") + "): los demás socios verán este diseño al configurar el diploma de esta actividad.");
+        else JOptionPane.showMessageDialog(this, "No se ha podido subir: " + err, "Subir configuración al radioclub", JOptionPane.WARNING_MESSAGE);
+    }
+
+    /** Al configurar el diploma de una actividad del radioclub: se carga el diseño y el fondo que haya subido un socio. */
+    private void cargarConfiguracionRadioclub(String sub) {
+        try {
+            if (!Radioclub.dipEnFtp() && !Radioclub.dipEnDrive()) { log("Radioclub: no está configurado dónde se guardan los diplomas (Gestión del radioclub)."); return; }
+            byte[] b = Radioclub.leerArchivoDiplomaRC(sub, "diseno.cfg");
+            if (b == null) { log(Radioclub.ultimoErrorDiplomaRC != null ? "No se ha podido leer el diseño del radioclub (" + Radioclub.ultimoErrorDiplomaRC + ")." : "Todavía no hay un diseño de este diploma subido al radioclub."); return; }
+            String[] partes = new String(b, StandardCharsets.UTF_8).split("\n", 4);
+            if (partes.length < 4) return;
+            byte[] img = Radioclub.leerArchivoDiplomaRC(sub, partes[0].trim());
+            if (img == null) return;
+            File dir = new File(new File(new File(LibroGuardiaUI.DatabaseManager.obtenerRutaActiva()).getParentFile(), "diplomas_radioclub"), sub);
+            java.nio.file.Files.createDirectories(dir.toPath());
+            File fondo = new File(dir, partes[0].trim());
+            java.nio.file.Files.write(fondo.toPath(), img);
+            java.util.Properties p = new java.util.Properties();
+            p.load(new java.io.StringReader(new String(java.util.Base64.getDecoder().decode(partes[3].trim()), StandardCharsets.UTF_8)));
+            p.setProperty("img", fondo.getAbsolutePath());
+            String miDestino = txtDestino.getText().trim();   // la carpeta de guardado es la de este ordenador
+            if (!miDestino.isEmpty()) p.setProperty("dest", miDestino);
+            java.io.StringWriter sw = new java.io.StringWriter();
+            p.store(sw, null);
+            String cfg = java.util.Base64.getEncoder().encodeToString(sw.toString().getBytes(StandardCharsets.UTF_8));
+            aplicarConfiguracion(cfg);
+            LibroGuardiaUI.ConfigApp.put("DIPLOMA_CFG_" + numeralConfig, cfg);
+            String cuando = "";
+            try { cuando = new java.text.SimpleDateFormat("dd/MM HH:mm").format(new java.util.Date(Long.parseLong(partes[2].trim()))); } catch (Exception ignored) { }
+            log("Configuración del radioclub cargada" + (partes[1].isBlank() ? "" : " (subida por " + partes[1].trim() + (cuando.isEmpty() ? "" : ", " + cuando) + ")") + ".");
+        } catch (Exception e) {
+            log("No se ha podido cargar la configuración del radioclub: " + e.getMessage());
+        }
+    }
+
+
+    // ======================= ELEMENTOS NUEVOS DEL DIPLOMA (texto, imagen, recuadro, dato) =======================
+    /** Datos del contacto que se pueden poner con «+ Dato» (código, nombre). */
+    static final String[][] DATOS_DIPLOMA = {{"CALL", "QRZ (indicativo)"}, {"QRA", "QRA (nombre)"}, {"QTH", "QTH"}, {"DATE", "Fecha"},
+            {"TIME", "Hora"}, {"BAND", "Banda"}, {"MODE", "Modo"}, {"RST_SENT", "RST enviado"}, {"RST_RCVD", "RST recibido"}, {"FREQ", "Frecuencia"}};
+    private static final Map<String, String> MUESTRA = Map.of("CALL", "EA1DEMO", "QRA", "JUAN EJEMPLO", "QTH", "QTH", "DATE", "10/01/1985",
+            "TIME", "14:02 UTC", "BAND", "40M", "MODE", "SSB", "RST_SENT", "59", "RST_RCVD", "59", "FREQ", "7.150 MHz");
+    /** Orden de dibujo: el primero, al fondo; el último, delante. */
+    private final java.util.List<String> orden = new ArrayList<>();
+    private int contadorExtras = 0;
+    private Map<String, String> textosVista = null;   // datos del contacto real de la vista previa (null = de ejemplo)
+    private final JPanel listaElementos = new JPanel();
+    private final JCheckBox chkSombra = new JCheckBox("Sombra"), chkSombraImg = new JCheckBox("Sombra");
+    private final JSpinner spinOpacidad = new JSpinner(new SpinnerNumberModel(100, 5, 100, 5));
+    private final JTextField txtTextoEl = new JTextField(16);
+    private JPanel filaTextoEl, filaLetra, filaEstilo, filaFondoEl, filaSombraImg;
+    private final JButton btnFrente = new JButton("Al frente"), btnAlFondo = new JButton("Al fondo"), btnBorrarEl = new JButton("Borrar");
+    private final JButton btnVistaReal = new JButton("Vista previa con un contacto real");
+
+    /** Un paso de la izquierda: caja oscura con su título en ámbar. */
+    private JPanel paso(String titulo, JComponent... cs) {
+        JPanel p = new JPanel();
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+        p.setBackground(new Color(36, 50, 74));
+        p.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        JLabel t = new JLabel(titulo);
+        t.setFont(t.getFont().deriveFont(Font.BOLD, 13f));
+        t.setForeground(LibroGuardiaUI.TEMA_AMBAR);
+        t.setAlignmentX(Component.LEFT_ALIGNMENT);
+        t.setBorder(BorderFactory.createEmptyBorder(0, 0, 6, 0));
+        p.add(t);
+        for (JComponent c : cs) { c.setAlignmentX(Component.LEFT_ALIGNMENT); p.add(c); }
+        p.setMaximumSize(new Dimension(310, Integer.MAX_VALUE));
+        return p;
+    }
+
+    private JPanel filaPaso(JComponent... cs) {
+        JPanel f = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+        f.setOpaque(false);
+        for (JComponent c : cs) f.add(c);
+        f.setAlignmentX(Component.LEFT_ALIGNMENT);
+        f.setMaximumSize(new Dimension(310, f.getPreferredSize().height));
+        return f;
+    }
+
+    private String nombreElemento(String id) {
+        PropiedadesCampo p = camposMap.get(id);
+        if (p == null) return id;
+        switch (p.tipo) {
+            case "TEXTO": { String t = p.texto.replace("\n", " "); return "Texto: «" + (t.length() > 16 ? t.substring(0, 15) + "…" : t) + "»"; }
+            case "IMAGEN": return "Imagen: " + new File(p.imagen).getName();
+            case "RECUADRO": return "Recuadro";
+            case "DATO": for (String[] d : DATOS_DIPLOMA) if (d[0].equals(p.campoDato)) return "Dato: " + d[1]; return "Dato";
+            default: { JLabel n = nombresCampo.get(id); return n == null ? id : n.getText(); }
+        }
+    }
+
+    /** Lista del paso 2: «Datos del contacto» y «Añadido por ti», con el ojo (ver / ocultar) y el lápiz. */
+    private void rellenarLista() {
+        listaElementos.removeAll();
+        for (int g = 0; g < 2; g++) {
+            boolean campos = g == 0;
+            java.util.List<String> ids = new ArrayList<>();
+            for (String id : orden) { PropiedadesCampo p = camposMap.get(id); if (p != null && "CAMPO".equals(p.tipo) == campos) ids.add(id); }
+            if (campos) ids.sort(java.util.Comparator.comparingInt(id -> java.util.Arrays.asList("CALL", "QRA", "DATE", "TIME", "BAND", "MODE", "RST_SENT", "RST_RCVD", "FREQ", "QTH").indexOf(id)));
+            if (ids.isEmpty()) continue;
+            JLabel h = new JLabel(campos ? "Datos del contacto" : "Añadido por ti");
+            h.setFont(h.getFont().deriveFont(10.5f));
+            h.setForeground(new Color(169, 186, 211));
+            h.setBorder(BorderFactory.createEmptyBorder(4, 2, 2, 0));
+            h.setAlignmentX(Component.LEFT_ALIGNMENT);
+            listaElementos.add(h);
+            for (String id : ids) {
+                PropiedadesCampo p = camposMap.get(id);
+                boolean sel = id.equals(idCampoSeleccionado);
+                JPanel fila = new JPanel(new BorderLayout());
+                fila.setBackground(sel ? LibroGuardiaUI.TEMA_AMBAR : new Color(36, 50, 74));
+                fila.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
+                fila.setMaximumSize(new Dimension(290, 24));
+                fila.setAlignmentX(Component.LEFT_ALIGNMENT);
+                Color fg = sel ? new Color(27, 38, 56) : new Color(232, 238, 248);
+                JLabel nom = new JLabel(nombreElemento(id));
+                nom.setForeground(fg);
+                if (!p.visible) nom.setText("<html><s>" + nom.getText() + "</s></html>");
+                JLabel ojo = new JLabel(p.visible ? "👁" : "–"), lapiz = new JLabel(" ✎");
+                ojo.setForeground(fg); lapiz.setForeground(fg);
+                ojo.setToolTipText("Ver u ocultar en el diploma");
+                ojo.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                ojo.addMouseListener(new MouseAdapter() {
+                    @Override public void mousePressed(MouseEvent e) {
+                        p.visible = !p.visible;
+                        if (p.chkVisible != null) p.chkVisible.setSelected(p.visible);
+                        p.label.setVisible(p.visible);
+                        seleccionarCampo(id);
+                        panelDiseno.repaint();
+                    }
+                });
+                lapiz.setToolTipText("TEXTO".equals(p.tipo) ? "Escribir el texto" : "Elegir");
+                lapiz.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                lapiz.addMouseListener(new MouseAdapter() {
+                    @Override public void mousePressed(MouseEvent e) { seleccionarCampo(id); if ("TEXTO".equals(p.tipo)) editarEnLinea(id); }
+                });
+                JPanel der = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
+                der.setOpaque(false);
+                der.add(ojo); der.add(lapiz);
+                fila.add(nom, BorderLayout.CENTER);
+                fila.add(der, BorderLayout.EAST);
+                fila.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                MouseAdapter elegir = new MouseAdapter() { @Override public void mousePressed(MouseEvent e) { seleccionarCampo(id); } };
+                fila.addMouseListener(elegir);
+                nom.addMouseListener(elegir);
+                listaElementos.add(fila);
+            }
+        }
+        listaElementos.revalidate();
+        listaElementos.repaint();
+    }
+
+    /** Crea un elemento nuevo (TEXTO, IMAGEN, RECUADRO o DATO) en el centro del diploma. */
+    private void anadirElemento(String tipo, String valor) {
+        String id = "X" + (++contadorExtras);
+        while (camposMap.containsKey(id)) id = "X" + (++contadorExtras);
+        PropiedadesCampo p = crearElemento(id, tipo);
+        int w = panelDiseno.imagenAncho(), h = panelDiseno.imagenAlto();
+        if (w <= 0) { w = 2480; h = 1754; }
+        switch (tipo) {
+            case "TEXTO" -> { p.texto = "Texto nuevo"; p.anchoCaja = w / 4; p.altoCaja = h / 18; p.tamanoFuente = Math.max(16, h / 40); p.estiloFuente = "Normal"; }
+            case "RECUADRO" -> { p.anchoCaja = w / 4; p.altoCaja = h / 8; p.colorFondo = new Color(27, 58, 107); p.transparenciaFondo = 70; p.radioEsquinas = Math.max(4, h / 80); }
+            case "DATO" -> { p.campoDato = valor; p.anchoCaja = w / 5; p.altoCaja = h / 18; p.tamanoFuente = Math.max(16, h / 40); }
+            case "IMAGEN" -> {
+                p.imagen = valor;
+                try { p.img = ImageIO.read(new File(valor)); } catch (Exception ignored) { }
+                int lado = h / 6;
+                if (p.img != null) { p.anchoCaja = lado * p.img.getWidth() / Math.max(1, p.img.getHeight()); p.altoCaja = lado; }
+                else { p.anchoCaja = lado; p.altoCaja = lado; }
+            }
+        }
+        p.posXOriginal = (w - p.anchoCaja) / 2;
+        p.posYOriginal = (h - p.altoCaja) / 2;
+        actualizarTextoMuestra(id);
+        recalcularPosicionEtiquetaVisual(p);
+        aplicarOrden();
+        rellenarLista();
+        seleccionarCampo(id);
+        final String idF = id;
+        if ("TEXTO".equals(tipo)) SwingUtilities.invokeLater(() -> editarEnLinea(idF));
+    }
+
+    /** Pone en marcha un elemento (su dibujo en la vista previa y el ratón). */
+    private PropiedadesCampo crearElemento(String id, String tipo) {
+        EtiquetaCampo label = new EtiquetaCampo("");
+        PropiedadesCampo prop = new PropiedadesCampo();
+        prop.tipo = tipo;
+        prop.label = label;
+        label.prop = prop;
+        prop.familiaFuente = "Helvetica";
+        prop.estiloFuente = "Negrita";
+        prop.colorTexto = new Color(27, 58, 107);
+        ControladorArrastre cd = new ControladorArrastre(id);
+        label.addMouseListener(cd);
+        label.addMouseMotionListener(cd);
+        label.addMouseWheelListener(cd);
+        camposMap.put(id, prop);
+        orden.add(id);
+        panelDiseno.add(label);
+        return prop;
+    }
+
+    /** Texto que se ve en la vista previa (ejemplo o contacto real). */
+    private void actualizarTextoMuestra(String id) {
+        PropiedadesCampo p = camposMap.get(id);
+        if (p == null || p.label == null) return;
+        String clave = "DATO".equals(p.tipo) ? p.campoDato : "CAMPO".equals(p.tipo) ? id : null;
+        String t;
+        if ("TEXTO".equals(p.tipo)) t = p.texto;
+        else if (clave != null) t = textosVista != null ? textosVista.getOrDefault(clave, "") : MUESTRA.getOrDefault(clave, "");
+        else t = "";
+        p.label.setText(t);
+    }
+
+    private void actualizarTodasLasMuestras() { for (String id : orden) actualizarTextoMuestra(id); panelDiseno.repaint(); }
+
+    /** Vista previa con el último contacto de la actividad (o vuelve al ejemplo). */
+    private void cambiarVistaReal() {
+        if (textosVista != null) {
+            textosVista = null;
+            btnVistaReal.setText("Vista previa con un contacto real");
+            actualizarTodasLasMuestras();
+            return;
+        }
+        Map<String, String> q = new HashMap<>();
+        try (java.sql.Connection c = LibroGuardiaUI.DatabaseManager.conectar();
+             java.sql.PreparedStatement ps = c.prepareStatement("SELECT indicativo, fecha, hora, banda, modo, rst_sent, rst_rcvd, qth, nombre, freq_tx FROM qsos "
+                     + (numeralConfig > 0 ? "WHERE actividad_numeral = ? " : "") + "ORDER BY id DESC LIMIT 1")) {
+            if (numeralConfig > 0) ps.setInt(1, numeralConfig);
+            try (java.sql.ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) { JOptionPane.showMessageDialog(this, "Esta actividad todavía no tiene contactos.", "Vista previa", JOptionPane.INFORMATION_MESSAGE); return; }
+                q.put("CALL", rs.getString(1));
+                String f = rs.getString(2) == null ? "" : rs.getString(2);
+                String[] fp = f.split("/");
+                q.put("QSO_DATE", fp.length == 3 ? fp[2] + fp[1] + fp[0] : f.replace("-", ""));
+                q.put("TIME_ON", rs.getString(3) == null ? "" : rs.getString(3).replace(":", ""));
+                q.put("BAND", rs.getString(4)); q.put("MODE", rs.getString(5));
+                q.put("RST_SENT", rs.getString(6)); q.put("RST_RCVD", rs.getString(7));
+                q.put("QTH", rs.getString(8)); q.put("NAME", rs.getString(9)); q.put("FREQ", rs.getString(10));
+            }
+        } catch (Exception ex) {
+            log("No se ha podido leer el contacto: " + ex.getMessage());
+            return;
+        }
+        q.replaceAll((k, v) -> v == null ? "" : v);
+        textosVista = textosDiploma(q);
+        btnVistaReal.setText("Volver al ejemplo");
+        actualizarTodasLasMuestras();
+    }
+
+    /** Doble clic (o lápiz) en un texto propio: se escribe directamente dentro del recuadro. */
+    private void editarEnLinea(String id) {
+        PropiedadesCampo p = camposMap.get(id);
+        if (p == null || !"TEXTO".equals(p.tipo)) return;
+        JTextField ed = new JTextField(p.texto);
+        ed.setFont(p.label.getFont());
+        ed.setHorizontalAlignment(JTextField.CENTER);
+        ed.setBorder(BorderFactory.createLineBorder(LibroGuardiaUI.TEMA_AMBAR, 2));
+        ed.setBounds(p.label.getBounds());
+        panelDiseno.add(ed, 0);
+        panelDiseno.revalidate();
+        panelDiseno.repaint();
+        ed.requestFocusInWindow();
+        ed.selectAll();
+        boolean[] hecho = {false};
+        Runnable terminar = () -> {
+            if (hecho[0]) return;
+            hecho[0] = true;
+            p.texto = ed.getText();
+            panelDiseno.remove(ed);
+            actualizarTextoMuestra(id);
+            rellenarLista();
+            seleccionarCampo(id);
+            panelDiseno.repaint();
+        };
+        ed.addActionListener(e -> terminar.run());
+        ed.addFocusListener(new FocusAdapter() { @Override public void focusLost(FocusEvent e) { terminar.run(); } });
+        ed.addKeyListener(new KeyAdapter() { @Override public void keyPressed(KeyEvent e) { if (e.getKeyCode() == KeyEvent.VK_ESCAPE) { ed.setText(p.texto); terminar.run(); } } });
+    }
+
+    private void aplicarTextoElegido() {
+        if (actualizandoUI || idCampoSeleccionado == null) return;
+        PropiedadesCampo p = camposMap.get(idCampoSeleccionado);
+        if (p == null || !"TEXTO".equals(p.tipo)) return;
+        p.texto = txtTextoEl.getText();
+        actualizarTextoMuestra(idCampoSeleccionado);
+        rellenarLista();
+    }
+
+    /** Al frente / al fondo: cambia el orden de dibujo (en la vista previa y en el PDF). */
+    private void moverCapa(boolean alFrente) {
+        if (idCampoSeleccionado == null) return;
+        orden.remove(idCampoSeleccionado);
+        if (alFrente) orden.add(idCampoSeleccionado); else orden.add(0, idCampoSeleccionado);
+        aplicarOrden();
+    }
+
+    private void aplicarOrden() {
+        int n = orden.size();
+        for (int i = 0; i < n; i++) {
+            PropiedadesCampo p = camposMap.get(orden.get(i));
+            if (p != null && p.label != null && p.label.getParent() == panelDiseno) {
+                try { panelDiseno.setComponentZOrder(p.label, Math.max(0, panelDiseno.getComponentCount() - 1 - i)); } catch (Exception ignored) { }
+            }
+        }
+        panelDiseno.repaint();
+    }
+
+    /** Borrar: los añadidos se quitan; los datos del contacto solo se ocultan (salen del LOG). */
+    private void borrarElegido() {
+        String id = idCampoSeleccionado;
+        PropiedadesCampo p = id == null ? null : camposMap.get(id);
+        if (p == null) return;
+        if ("CAMPO".equals(p.tipo)) {
+            p.visible = false;
+            if (p.chkVisible != null) p.chkVisible.setSelected(false);
+            p.label.setVisible(false);
+        } else {
+            panelDiseno.remove(p.label);
+            camposMap.remove(id);
+            orden.remove(id);
+            idCampoSeleccionado = null;
+        }
+        rellenarLista();
+        panelDiseno.repaint();
+        if (idCampoSeleccionado != null) seleccionarCampo(idCampoSeleccionado);
+        else lblCampoSeleccionado.setText("Elige algo en la lista o pincha en el diploma");
+    }
+
+    /** Fondo de un solo color (o blanco al quitar la imagen): se guarda como imagen para el PDF. */
+    private void ponerFondoDeColor(Color c) {
+        try {
+            int w = panelDiseno.imagenAncho() > 0 ? panelDiseno.imagenAncho() : 2480, h = panelDiseno.imagenAlto() > 0 ? panelDiseno.imagenAlto() : 1754;
+            BufferedImage im = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = im.createGraphics();
+            g.setColor(c);
+            g.fillRect(0, 0, w, h);
+            g.dispose();
+            File carpeta = new File(System.getProperty("user.home"), "Documents" + File.separator + LibroGuardiaUI.NOMBRE_APP + File.separator + "diplomas_fondos");
+            carpeta.mkdirs();
+            File f = new File(carpeta, "fondo_" + String.format("%06X", c.getRGB() & 0xFFFFFF) + "_" + w + "x" + h + ".png");
+            ImageIO.write(im, "png", f);
+            txtImagen.setText(f.getAbsolutePath());
+            panelDiseno.setImagenFondo(im);
+            log("Fondo de color puesto.");
+        } catch (Exception e) {
+            log("No se ha podido poner el color de fondo: " + e.getMessage());
+        }
     }
 
     private static String rgb(Color c) { return String.valueOf(c.getRGB()); }
@@ -510,7 +906,14 @@ public class GeneradorDiplomaUI extends JFrame {
             p.setProperty(k + "cf", rgb(c.colorFondo));
             p.setProperty(k + "tr", String.valueOf(c.transparenciaFondo));
             p.setProperty(k + "rad", String.valueOf(c.radioEsquinas));
+            p.setProperty(k + "tipo", c.tipo);
+            p.setProperty(k + "txt", c.texto == null ? "" : c.texto);
+            p.setProperty(k + "dat", c.campoDato == null ? "" : c.campoDato);
+            p.setProperty(k + "img", c.imagen == null ? "" : c.imagen);
+            p.setProperty(k + "som", c.sombra ? "1" : "0");
+            p.setProperty(k + "op", String.valueOf(c.opacidad));
         }
+        p.setProperty("orden", String.join(",", orden));
         try {
             java.io.StringWriter sw = new java.io.StringWriter();
             p.store(sw, null);
@@ -537,9 +940,37 @@ public class GeneradorDiplomaUI extends JFrame {
         chkColoresAutomaticos.setSelected("1".equals(p.getProperty("colAuto", "0")));
         for (String k : new ArrayList<>(coloresBanda.keySet())) coloresBanda.put(k, color(p.getProperty("colB." + k), coloresBanda.get(k)));
         for (String k : new ArrayList<>(coloresModo.keySet())) coloresModo.put(k, color(p.getProperty("colM." + k), coloresModo.get(k)));
+        // Quitar los añadidos que hubiera y crear los guardados
+        for (String id : new ArrayList<>(camposMap.keySet())) {
+            PropiedadesCampo c = camposMap.get(id);
+            if (!"CAMPO".equals(c.tipo)) { panelDiseno.remove(c.label); camposMap.remove(id); orden.remove(id); }
+        }
+        for (String key : p.stringPropertyNames()) {
+            if (!key.startsWith("f.X") || !key.endsWith(".x")) continue;
+            String id = key.substring(2, key.length() - 2);
+            if (camposMap.containsKey(id)) continue;
+            String tipo = p.getProperty("f." + id + ".tipo", "TEXTO");
+            PropiedadesCampo c = crearElemento(id, tipo);
+            c.imagen = p.getProperty("f." + id + ".img", "");
+            if ("IMAGEN".equals(tipo) && !c.imagen.isEmpty()) { try { c.img = ImageIO.read(new File(c.imagen)); } catch (Exception ignored) { } }
+            try { contadorExtras = Math.max(contadorExtras, Integer.parseInt(id.substring(1))); } catch (Exception ignored) { }
+        }
+        String ord = p.getProperty("orden", "");
+        if (!ord.isEmpty()) {
+            java.util.List<String> nuevo = new ArrayList<>();
+            for (String id : ord.split(",")) if (camposMap.containsKey(id) && !nuevo.contains(id)) nuevo.add(id);
+            for (String id : orden) if (!nuevo.contains(id)) nuevo.add(id);
+            orden.clear(); orden.addAll(nuevo);
+        }
         for (Map.Entry<String, PropiedadesCampo> e : camposMap.entrySet()) {
             String k = "f." + e.getKey() + ".";
             if (p.getProperty(k + "x") == null) continue;
+            PropiedadesCampo cx = e.getValue();
+            cx.texto = p.getProperty(k + "txt", cx.texto);
+            String dat = p.getProperty(k + "dat", "");
+            if (!dat.isEmpty()) cx.campoDato = dat;
+            cx.sombra = "1".equals(p.getProperty(k + "som", "0"));
+            cx.opacidad = num(p.getProperty(k + "op"), 100);
             PropiedadesCampo c = e.getValue();
             c.visible = !"0".equals(p.getProperty(k + "vis", "1"));
             c.familiaFuente = p.getProperty(k + "fam", c.familiaFuente);
@@ -570,8 +1001,11 @@ public class GeneradorDiplomaUI extends JFrame {
                 }
             } catch (Exception ignored) { }
         }
+        actualizarTodasLasMuestras();
         recalcularTodasLasEtiquetas();
-        if (idCampoSeleccionado != null) seleccionarCampo(idCampoSeleccionado);
+        aplicarOrden();
+        rellenarLista();
+        if (idCampoSeleccionado != null && camposMap.containsKey(idCampoSeleccionado)) seleccionarCampo(idCampoSeleccionado);
     }
 
     /** Botón Aceptar: guarda el diploma de la actividad y pregunta cómo se quieren crear los diplomas. */
@@ -586,6 +1020,8 @@ public class GeneradorDiplomaUI extends JFrame {
             return;
         }
         LibroGuardiaUI.ConfigApp.put("DIPLOMA_CFG_" + numeralConfig, exportarConfiguracion());
+        // Actividad del radioclub con FTP o Drive configurado: el diseño se sube también al radioclub
+        if (subcarpetaRadioclub(numeralConfig) != null) subirConfiguracionRadioclub(true);
         Object[] opciones = {"Automáticamente al añadir cada contacto", "Todos a la vez (Generar Diplomas PDF)"};
         String actual = LibroGuardiaUI.ConfigApp.get("DIPLOMA_MODO_" + numeralConfig, "");
         int r = JOptionPane.showOptionDialog(this,
@@ -738,6 +1174,7 @@ public class GeneradorDiplomaUI extends JFrame {
         dialog.setLayout(new BorderLayout(10, 10));
 
         JTabbedPane tabs = new JTabbedPane();
+        LibroGuardiaUI.estiloPestanas(tabs);
 
         JPanel panelBandas = new JPanel(new GridBagLayout());
         panelBandas.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
@@ -863,8 +1300,10 @@ public class GeneradorDiplomaUI extends JFrame {
         ControladorArrastre cd = new ControladorArrastre(id);
         label.addMouseListener(cd);
         label.addMouseMotionListener(cd);
+        label.addMouseWheelListener(cd);
 
         camposMap.put(id, prop);
+        orden.add(id);
         panelDiseno.add(label);
 
         // Casilla = se ve o no en el diploma.  Nombre = pinchar para seleccionar el campo en la vista previa
@@ -906,7 +1345,21 @@ public class GeneradorDiplomaUI extends JFrame {
         if (prop == null) return;
 
         actualizandoUI = true;
-        lblCampoSeleccionado.setText("Campo: " + id);
+        boolean esImagen = "IMAGEN".equals(prop.tipo), esRecuadro = "RECUADRO".equals(prop.tipo), conTexto = !esImagen && !esRecuadro;
+        lblCampoSeleccionado.setText(nombreElemento(id));
+        lblCampoSeleccionado.setVisible(true);
+        if (filaTextoEl != null) {
+            filaTextoEl.setVisible("TEXTO".equals(prop.tipo));
+            filaLetra.setVisible(conTexto);
+            filaEstilo.setVisible(conTexto);
+            filaFondoEl.setVisible(!esImagen);
+            filaSombraImg.setVisible(!conTexto);
+            btnBorrarEl.setText("CAMPO".equals(prop.tipo) ? "Ocultar" : "Borrar");
+        }
+        txtTextoEl.setText(prop.texto);
+        chkSombra.setSelected(prop.sombra);
+        chkSombraImg.setSelected(prop.sombra);
+        spinOpacidad.setValue(prop.opacidad);
         cbFuente.setSelectedItem(prop.familiaFuente);
         rellenarEstilos(prop.familiaFuente, prop.estiloFuente);
         if (!prop.estiloFuente.equals(cbEstilo.getSelectedItem())) prop.estiloFuente = (String) cbEstilo.getSelectedItem();
@@ -937,7 +1390,10 @@ public class GeneradorDiplomaUI extends JFrame {
                 n.setFont(n.getFont().deriveFont(esSeleccionado ? Font.BOLD : Font.PLAIN));
             }
         }
+        if (filaTextoEl != null) rellenarLista();
     }
+
+    private void seleccionarColorTextoLista() { rellenarLista(); }
 
     private void seleccionarColorTexto() {
         if (idCampoSeleccionado == null) return;
@@ -1004,6 +1460,8 @@ public class GeneradorDiplomaUI extends JFrame {
         if (spinAltoCaja != null) prop.altoCaja = (Integer) spinAltoCaja.getValue();
         prop.transparenciaFondo = (Integer) spinTransparencia.getValue();
         prop.radioEsquinas = (Integer) spinRadio.getValue();
+        prop.sombra = chkSombra.isSelected();
+        prop.opacidad = (Integer) spinOpacidad.getValue();
 
         actualizarEstiloVisualEtiqueta(prop);
         recalcularPosicionEtiquetaVisual(prop);
@@ -1305,6 +1763,18 @@ public class GeneradorDiplomaUI extends JFrame {
         }
     }
 
+    /** Subcarpeta de la web de una actividad (por su nombre), o null si no existe. */
+    static String subcarpetaWebDe(int numeral) {
+        if (numeral <= 0) return null;
+        try (java.sql.Connection c = LibroGuardiaUI.DatabaseManager.conectar();
+             java.sql.PreparedStatement ps = c.prepareStatement("SELECT nombre FROM actividades WHERE numeral = ?")) {
+            ps.setInt(1, numeral);
+            try (java.sql.ResultSet rs = ps.executeQuery()) { return rs.next() ? subcarpetaWeb(rs.getString(1)) : null; }
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** Nombre de la subcarpeta de una actividad (el que se ve, sin número ni caracteres no válidos). */
     static String subcarpetaWeb(String nombre) {
         String n = nombre == null ? "" : nombre;
@@ -1316,7 +1786,28 @@ public class GeneradorDiplomaUI extends JFrame {
     /** Copia del diploma en la carpeta de la web (Drive), si la actividad la tiene configurada. */
     private void copiarACarpetaWeb(File pdf) {
         if (!enviarPorBitacora) return;   // un diploma descargado a mano no se publica
+        // Actividad del radioclub con diplomas en el FTP del radioclub: también se sube allí
+        String subRC = subcarpetaRadioclub(numeralConfig);
+        if (subRC != null && Radioclub.dipEnFtp()) {
+            try {
+                String e = Radioclub.guardarArchivoDiplomaRC(subRC, pdf.getName(), java.nio.file.Files.readAllBytes(pdf.toPath()));
+                if (e != null && e.startsWith("FTP")) logSeguro("No se ha podido subir el diploma al FTP del radioclub: " + e);
+            } catch (Exception ex) { logSeguro("No se ha podido subir el diploma al radioclub: " + ex.getMessage()); }
+            return;   // guardarArchivoDiplomaRC ya lo deja también en la carpeta de Drive, si está marcada
+        }
         File dir = carpetaWebDe(numeralConfig);
+        // Actividad propia: si el operador lo ha elegido, también a su FTP
+        String opDip = LibroGuardiaUI.operadorActual == null ? "" : LibroGuardiaUI.operadorActual;
+        if (subRC == null && Radioclub.dipOpEnFtp(opDip)) {
+            String sub = subcarpetaWebDe(numeralConfig);
+            if (sub != null) {
+                try {
+                    String e = Radioclub.subirDiplomaFtpOperador(opDip, sub, pdf.getName(), java.nio.file.Files.readAllBytes(pdf.toPath()));
+                    if (e != null) logSeguro("No se ha podido subir el diploma a tu FTP: " + e);
+                } catch (Exception ex) { logSeguro("No se ha podido subir el diploma a tu FTP: " + ex.getMessage()); }
+            }
+        }
+        if (subRC == null && !Radioclub.dipOpEnDrive(opDip)) return;   // no quiere copia en Drive
         if (dir == null) return;
         try {
             dir.mkdirs();
@@ -1570,16 +2061,20 @@ public class GeneradorDiplomaUI extends JFrame {
 
                 float[] ctx = new float[]{imgX, imgY, imgAltoPx, escala};
 
-                escribirCampoPDF(contentStream, textos.get("CALL"), "CALL", ctx, null);
-                escribirCampoPDF(contentStream, textos.get("DATE"), "DATE", ctx, null);
-                escribirCampoPDF(contentStream, textos.get("TIME"), "TIME", ctx, null);
-                escribirCampoPDF(contentStream, textos.get("BAND"), "BAND", ctx, obtenerColorBanda(textos.get("BAND")));
-                escribirCampoPDF(contentStream, textos.get("MODE"), "MODE", ctx, obtenerColorModo(textos.get("MODE")));
-                escribirCampoPDF(contentStream, textos.get("RST_SENT"), "RST_SENT", ctx, null);
-                escribirCampoPDF(contentStream, textos.get("RST_RCVD"), "RST_RCVD", ctx, null);
-                escribirCampoPDF(contentStream, textos.get("QTH"), "QTH", ctx, null);
-                escribirCampoPDF(contentStream, textos.get("QRA"), "QRA", ctx, null);
-                escribirCampoPDF(contentStream, textos.get("FREQ"), "FREQ", ctx, null);
+                docPdf = document;
+                for (String id : new ArrayList<>(orden)) {
+                    PropiedadesCampo pe = camposMap.get(id);
+                    if (pe == null) continue;
+                    switch (pe.tipo) {
+                        case "TEXTO" -> escribirCampoPDF(contentStream, pe.texto, id, ctx, null);
+                        case "DATO" -> escribirCampoPDF(contentStream, textos.get(pe.campoDato), id, ctx,
+                                "BAND".equals(pe.campoDato) ? obtenerColorBanda(textos.get("BAND")) : "MODE".equals(pe.campoDato) ? obtenerColorModo(textos.get("MODE")) : null);
+                        case "RECUADRO" -> escribirCampoPDF(contentStream, "", id, ctx, null);
+                        case "IMAGEN" -> dibujarImagenPDF(contentStream, pe, ctx);
+                        default -> escribirCampoPDF(contentStream, textos.get(id), id, ctx,
+                                "BAND".equals(id) ? obtenerColorBanda(textos.get("BAND")) : "MODE".equals(id) ? obtenerColorModo(textos.get("MODE")) : null);
+                    }
+                }
             }
 
             document.save(archivoDestino);
@@ -1593,7 +2088,10 @@ public class GeneradorDiplomaUI extends JFrame {
 
     private void escribirCampoPDF(PDPageContentStream stream, String texto, String fieldKey, float[] ctx, Color colorForzado) throws IOException {
         PropiedadesCampo prop = camposMap.get(fieldKey);
-        if (prop == null || !prop.visible || texto == null || texto.isEmpty()) return;
+        if (prop == null || !prop.visible) return;
+        if (texto == null) texto = "";
+        if (texto.isEmpty() && !"RECUADRO".equals(prop.tipo)) return;
+        float opac = prop.opacidad / 100f;
 
         float imgX = ctx[0];
         float imgY = ctx[1];
@@ -1621,24 +2119,45 @@ public class GeneradorDiplomaUI extends JFrame {
 
         // Fondo del campo (color, transparencia y esquinas redondeadas)
         if (prop.transparenciaFondo < 100) {
-            float alfa = (100 - prop.transparenciaFondo) / 100f;
+            float alfa = (100 - prop.transparenciaFondo) / 100f * opac;
             org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState gs = new org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState();
             gs.setNonStrokingAlphaConstant(alfa);
             stream.saveGraphicsState();
             stream.setGraphicsStateParameters(gs);
             Color cf = prop.colorFondo;
-            stream.setNonStrokingColor(cf.getRed() / 255f, cf.getGreen() / 255f, cf.getBlue() / 255f);
             float rr = Math.min(prop.radioEsquinas * escala, Math.min(cajaAnchoPt, cajaAltoPt) / 2f);
+            if (prop.sombra && "RECUADRO".equals(prop.tipo)) {
+                float d = Math.max(1f, Math.min(cajaAnchoPt, cajaAltoPt) * 0.04f);
+                stream.setGraphicsStateParameters(alfaPdf(0.35f * opac));
+                stream.setNonStrokingColor(0f, 0f, 0f);
+                rectanguloRedondeado(stream, cajaX + d, cajaYBottom - d, cajaAnchoPt, cajaAltoPt, rr);
+                stream.fill();
+                stream.setGraphicsStateParameters(gs);
+            }
+            stream.setNonStrokingColor(cf.getRed() / 255f, cf.getGreen() / 255f, cf.getBlue() / 255f);
             rectanguloRedondeado(stream, cajaX, cajaYBottom, cajaAnchoPt, cajaAltoPt, rr);
             stream.fill();
             stream.restoreGraphicsState();
         }
+        if (texto.isEmpty()) return;
 
         float inicioX = cajaX + (cajaAnchoPt - anchoTexto) / 2f;
         float capHeight = fuentePDF.getFontDescriptor().getCapHeight() / 1000f * fontSize;
         float centroY = cajaYBottom + cajaAltoPt / 2f;
         float baselineY = centroY - capHeight / 2f;
 
+        stream.saveGraphicsState();
+        if (prop.sombra) {
+            float d = Math.max(0.6f, fontSize * 0.06f);
+            stream.setGraphicsStateParameters(alfaPdf(0.45f * opac));
+            stream.beginText();
+            stream.setFont(fuentePDF, fontSize);
+            stream.setNonStrokingColor(0f, 0f, 0f);
+            stream.newLineAtOffset(inicioX + d, baselineY - d);
+            try { stream.showText(texto); } catch (IllegalArgumentException ignored) { }
+            stream.endText();
+        }
+        stream.setGraphicsStateParameters(alfaPdf(opac));
         stream.beginText();
         stream.setFont(fuentePDF, fontSize);
 
@@ -1652,6 +2171,41 @@ public class GeneradorDiplomaUI extends JFrame {
             throw new IOException("la tipografía «" + prop.familiaFuente + "» no puede escribir «" + texto + "» (" + sinLetra.getMessage() + ")");
         }
         stream.endText();
+        stream.restoreGraphicsState();
+    }
+
+    private PDDocument docPdf;
+
+    private static org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState alfaPdf(float a) {
+        org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState g = new org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState();
+        g.setNonStrokingAlphaConstant(Math.max(0f, Math.min(1f, a)));
+        g.setStrokingAlphaConstant(Math.max(0f, Math.min(1f, a)));
+        return g;
+    }
+
+    /** Imagen añadida por el usuario: con su opacidad, sombra y esquinas redondeadas. */
+    private void dibujarImagenPDF(PDPageContentStream stream, PropiedadesCampo p, float[] ctx) throws IOException {
+        if (!p.visible || p.imagen == null || !new File(p.imagen).isFile() || docPdf == null) return;
+        float escala = ctx[3];
+        float w = p.anchoCaja * escala, h = p.altoCaja * escala;
+        float x = ctx[0] + p.posXOriginal * escala;
+        float y = ctx[1] + (ctx[2] - p.posYOriginal) * escala - h;
+        float opac = p.opacidad / 100f;
+        float rr = Math.min(p.radioEsquinas * escala, Math.min(w, h) / 2f);
+        org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject im = org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject.createFromFile(p.imagen, docPdf);
+        stream.saveGraphicsState();
+        if (p.sombra) {
+            float d = Math.max(1f, Math.min(w, h) * 0.04f);
+            stream.setGraphicsStateParameters(alfaPdf(0.35f * opac));
+            stream.setNonStrokingColor(0f, 0f, 0f);
+            rectanguloRedondeado(stream, x + d, y - d, w, h, rr);
+            stream.fill();
+        }
+        stream.setGraphicsStateParameters(alfaPdf(opac));
+        rectanguloRedondeado(stream, x, y, w, h, rr);
+        stream.clip();
+        stream.drawImage(im, x, y, w, h);
+        stream.restoreGraphicsState();
     }
 
     /** Trazado de un rectángulo con las esquinas redondeadas (radio 0 = rectángulo normal). */
@@ -1732,6 +2286,8 @@ public class GeneradorDiplomaUI extends JFrame {
         }
 
         public double getEscala() { return escala; }
+        public int imagenAncho() { return imagenFondo == null ? 0 : imagenFondo.getWidth(); }
+        public int imagenAlto() { return imagenFondo == null ? 0 : imagenFondo.getHeight(); }
         public int getImgX() { return imgX; }
         public int getImgY() { return imgY; }
 
@@ -1839,7 +2395,33 @@ public class GeneradorDiplomaUI extends JFrame {
         }
 
         @Override
+        public void mouseClicked(MouseEvent e) {
+            if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e)) editarEnLinea(idCampo);
+        }
+
+        @Override
+        public void mouseWheelMoved(java.awt.event.MouseWheelEvent e) {
+            PropiedadesCampo prop = camposMap.get(idCampo);
+            if (prop == null) return;
+            if (!idCampo.equals(idCampoSeleccionado)) seleccionarCampo(idCampo);
+            int paso = e.getWheelRotation() < 0 ? 1 : -1;
+            if ("IMAGEN".equals(prop.tipo) || "RECUADRO".equals(prop.tipo)) {
+                double f = paso > 0 ? 1.05 : 1 / 1.05;
+                prop.anchoCaja = Math.max(10, (int) Math.round(prop.anchoCaja * f));
+                prop.altoCaja = Math.max(10, (int) Math.round(prop.altoCaja * f));
+            } else {
+                prop.tamanoFuente = Math.max(6, Math.min(400, prop.tamanoFuente + paso * Math.max(1, prop.tamanoFuente / 20)));
+            }
+            seleccionarCampo(idCampo);
+            recalcularPosicionEtiquetaVisual(prop);
+        }
+
+        private boolean arrastrando = false;
+
+        @Override
         public void mousePressed(MouseEvent e) {
+            arrastrando = SwingUtilities.isLeftMouseButton(e);   // solo se mueve con el botón izquierdo
+            if (!arrastrando) return;
             int[] n = nodoEn(e);
             bordeX = n[0];
             bordeY = n[1];
@@ -1857,6 +2439,7 @@ public class GeneradorDiplomaUI extends JFrame {
 
         @Override
         public void mouseDragged(MouseEvent e) {
+            if (!arrastrando) return;
             PropiedadesCampo prop = camposMap.get(idCampo);
             if (prop == null) return;
 
@@ -1868,8 +2451,8 @@ public class GeneradorDiplomaUI extends JFrame {
             int dx = (int) Math.round(deltaX / escala), dy = (int) Math.round(deltaY / escala);
 
             if (bordeX == 0 && bordeY == 0) {
-                prop.posXOriginal = Math.max(0, originalPosX + dx);
-                prop.posYOriginal = Math.max(0, originalPosY + dy);
+                prop.posXOriginal = originalPosX + dx;
+                prop.posYOriginal = originalPosY + dy;
             } else {
                 // Cambiar el tamaño desde el nodo pulsado (mínimo 10 px)
                 if (bordeX == 1) prop.anchoCaja = Math.max(10, originalAncho + dx);

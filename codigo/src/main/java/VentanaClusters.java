@@ -34,7 +34,7 @@ final class VentanaClusters extends JFrame {
     private final List<ClustersDX.Aviso> visibles = new ArrayList<>();
     private final JLabel pie = new JLabel(" "), conectadoComo = new JLabel(" ");
     private final Map<String, JToggleButton> chipsBanda = new LinkedHashMap<>(), chipsModo = new LinkedHashMap<>(), chipsCont = new LinkedHashMap<>();
-    private final JTextField buscar = new JTextField(12);
+    private final JTextField buscar = new JTextField(16);
     private final JCheckBox soloNuevos = new JCheckBox("Solo los que me faltan (país nuevo)");
     private final JCheckBox conEqsl = new JCheckBox("Con eQSL"), conLotw = new JCheckBox("Con LoTW"), soloB26 = new JCheckBox("Solo usuarios Bitácora 26");
     private final JComboBox<String> ultimos = new JComboBox<>(new String[]{"15 min", "30 min", "60 min", "2 horas", "Todo"});
@@ -128,15 +128,15 @@ final class VentanaClusters extends JFrame {
         for (int i = 0; i < CONTS.length; i++) { ids[i] = CONTS[i][0]; nombres[i] = CONTS[i][1]; }
         y = filaChips(filtros, g, y, "Continente", ids, nombres, chipsCont, "Todos");
         g.gridy = y; g.gridx = 0; g.anchor = GridBagConstraints.WEST; g.weightx = 0; g.fill = GridBagConstraints.NONE;
-        filtros.add(etiqueta("Mostrar"), g);
+        filtros.add(etiqueta("Frecuencia"), g);
         JPanel otros = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         otros.setOpaque(false);
         buscar.setBackground(new Color(14, 21, 33));
         buscar.setForeground(Color.WHITE);
         buscar.setCaretColor(Color.WHITE);
         buscar.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(BORDE), BorderFactory.createEmptyBorder(3, 6, 3, 6)));
-        buscar.putClientProperty("JTextField.placeholderText", "Indicativo o país…");
-        buscar.setToolTipText("Escribe un indicativo, parte de él o un país");
+        buscar.putClientProperty("JTextField.placeholderText", "Indicativo, país o frecuencia…");
+        buscar.setToolTipText("Escribe un indicativo, parte de él, un país o una frecuencia (7.150 o 27.555): salen los avisos a 3 kHz o menos");
         otros.add(buscar);
         for (JCheckBox c : new JCheckBox[]{soloNuevos, conEqsl, conLotw, soloB26}) { c.setOpaque(false); c.setForeground(TEXTO); c.setFocusable(false); c.addActionListener(e -> cambios = true); otros.add(c); }
         otros.add(etiqueta("Últimos"));
@@ -482,11 +482,28 @@ final class VentanaClusters extends JFrame {
         return l;
     }
 
+    /** Margen (kHz) al buscar por frecuencia: salen los avisos que estén a esta distancia o menos. */
+    private static final double MARGEN_KHZ = 3.0;
+
+    /** Si en «Mostrar» se ha escrito una frecuencia (7.150, 7150, 27.555, 14.074,5…), la devuelve en kHz; si no, 0. */
+    static double frecuenciaBuscada(String t) {
+        t = t.replace(" ", "");
+        if (!t.matches("[0-9]+([.,][0-9]+)*")) return 0;
+        if (t.contains(",") && t.contains(".")) t = t.replace(".", "");   // 14.074,5 -> 14074,5
+        t = t.replace(',', '.');
+        if (t.indexOf('.') != t.lastIndexOf('.')) return 0;
+        double v;
+        try { v = Double.parseDouble(t); } catch (NumberFormatException e) { return 0; }
+        if (v <= 0) return 0;
+        return v < 1000 ? v * 1000 : v;   // menos de 1000: son MHz (7.150); si no, kHz (7150)
+    }
+
     private void rellenar() {
         String pest = pestanaSel < 0 || pestanaSel >= idsPestana.size() ? "" : idsPestana.get(pestanaSel);
         String fuentePest = pest.isEmpty() ? null : pest.equals("B26") ? "Bitácora 26" : pest.equals("CBB") ? "Cluster CB" : fuente(pest).nombre();
         Set<String> bandas = seleccion(chipsBanda), modos = seleccion(chipsModo), conts = seleccion(chipsCont);
         String q = buscar.getText().trim().toUpperCase(Locale.ROOT);
+        double khzBuscada = frecuenciaBuscada(q);
         long limite = switch (String.valueOf(ultimos.getSelectedItem())) {
             case "15 min" -> 15; case "60 min" -> 60; case "2 horas" -> 120; case "Todo" -> 100_000; default -> 30; };
         long desde = System.currentTimeMillis() - limite * 60_000;
@@ -507,7 +524,8 @@ final class VentanaClusters extends JFrame {
             if (!bandas.isEmpty() && !bandas.contains(a.banda())) continue;
             if (!modos.isEmpty() && !(modos.contains(a.modo()) || modos.contains("Fonía") && ClustersDX.esFonia(a.modo()))) continue;
             if (!conts.isEmpty() && !conts.contains(a.continente())) continue;
-            if (!q.isEmpty() && !a.dx().contains(q) && !nombrePais(a).toUpperCase(Locale.ROOT).contains(q) && !a.pais().toUpperCase(Locale.ROOT).contains(q)) continue;
+            if (khzBuscada > 0) { if (Math.abs(a.hz() / 1000.0 - khzBuscada) > MARGEN_KHZ) continue; }
+            else if (!q.isEmpty() && !a.dx().contains(q) && !nombrePais(a).toUpperCase(Locale.ROOT).contains(q) && !a.pais().toUpperCase(Locale.ROOT).contains(q)) continue;
             if (soloNuevos.isSelected() && !esNuevo(a)) continue;
             if (conEqsl.isSelected() && !ClustersDX.usaEqsl(a.dx())) continue;
             if (conLotw.isSelected() && !ClustersDX.usaLotw(a.dx())) continue;
@@ -632,6 +650,9 @@ final class VentanaClusters extends JFrame {
     }
 
     // ------------------------------------------------------------------------------------------------------
+    /** Copia de los avisos que van llegando (para el cluster de debajo del mapa mientras esta ventana está abierta). */
+    List<ClustersDX.Aviso> copiaAvisos() { synchronized (avisos) { return new ArrayList<>(avisos); } }
+
     private String indicativoHf() {
         String[] d = app.leerDatosOperador(app.operadorActual == null ? "" : app.operadorActual);
         return d == null || d[0] == null ? "" : d[0].trim().toUpperCase(Locale.ROOT);

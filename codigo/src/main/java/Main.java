@@ -48,10 +48,50 @@ public class Main {
         LibroGuardiaUI.DatabaseManager.inicializarBaseDatos();
 
         // === LANZAR INTERFAZ GRAFICA ===
+        // Todas las ventanas con la barra de título y el marco de Bitácora 26 (antes de crear ninguna)
+        try { VentanasB26.instalar(); } catch (Throwable t) { System.err.println("Barra propia no disponible: " + t.getMessage()); }
+        if (Boolean.getBoolean("b26.diagnostico")) vigilarLentitud();
         javax.swing.SwingUtilities.invokeLater(() -> {
             LibroGuardiaUI ventana = new LibroGuardiaUI();
             ventana.setVisible(true);
         });
+    }
+
+    /**
+     * Diagnóstico (solo con -Db26.diagnostico=true, desde diagnostico_lentitud.bat): si la ventana se queda parada
+     * más de 80 ms, apunta en Documentos\Libro de Guardia\lentitud.txt qué estaba haciendo en ese momento.
+     */
+    private static void vigilarLentitud() {
+        Thread t = new Thread(() -> {
+            java.io.File f = new java.io.File(System.getProperty("user.home"), "Documents" + java.io.File.separator + "Libro de Guardia" + java.io.File.separator + "lentitud.txt");
+            int apuntes = 0;
+            try (java.io.PrintWriter pw = new java.io.PrintWriter(new java.io.FileWriter(f, java.nio.charset.StandardCharsets.UTF_8))) {
+                pw.println("Diagnóstico de lentitud · " + java.time.LocalDateTime.now());
+                pw.flush();
+                while (apuntes < 300) {
+                    final long[] hecho = {0};
+                    long ini = System.nanoTime();
+                    javax.swing.SwingUtilities.invokeLater(() -> hecho[0] = System.nanoTime());
+                    Thread.sleep(80);
+                    if (hecho[0] == 0) {
+                        // La ventana sigue ocupada: qué está haciendo
+                        Thread edt = null;
+                        for (Thread x : Thread.getAllStackTraces().keySet()) if (x.getName().startsWith("AWT-EventQueue")) edt = x;
+                        StringBuilder sb = new StringBuilder();
+                        if (edt != null) for (StackTraceElement el : edt.getStackTrace()) { sb.append("    at ").append(el).append('\n'); if (sb.length() > 6000) break; }
+                        while (hecho[0] == 0) Thread.sleep(5);
+                        long ms = (hecho[0] - ini) / 1_000_000;
+                        pw.println("---- " + java.time.LocalTime.now() + " · parada de " + ms + " ms");
+                        pw.print(sb);
+                        pw.flush();
+                        apuntes++;
+                    }
+                    Thread.sleep(20);
+                }
+            } catch (Exception ignored) { }
+        }, "VigilaLentitud");
+        t.setDaemon(true);
+        t.start();
     }
 
     // Por debajo de esta altura útil de pantalla (en puntos reales), todo se dibuja al 70 %
@@ -66,13 +106,15 @@ public class Main {
     private static boolean ajustarTamanoPantalla(String[] args) {
         try {
             String guardada = LibroGuardiaUI.ConfigApp.get("ESCALA_PANTALLA", "").trim();
-            if (System.getProperty("sun.java2d.uiScale") == null && !guardada.isEmpty())
-                System.setProperty("sun.java2d.uiScale", guardada);   // antes de crear ninguna ventana
+            // Desde la 1.46 la escala guardada (el 70 % de antes) ya no se aplica: la letra siempre al 100 %
+            if (!guardada.isEmpty()) { LibroGuardiaUI.ConfigApp.put("ESCALA_PANTALLA", ""); return false; }
             java.awt.GraphicsConfiguration gc = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice().getDefaultConfiguration();
             double escala = gc.getDefaultTransform().getScaleY();
             java.awt.Insets ins = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(gc);
             double altoReal = (gc.getBounds().height - ins.top - ins.bottom) * escala;
-            String quiere = altoReal < ALTO_PANTALLA_BAJA ? ESCALA_PANTALLA_BAJA : "";
+            // Desde el diseño para pantallas pequeñas (1.46) ya no se encoge al 70 %: se ve al 100 % con su diseño propio.
+            // A quien lo tenía guardado al 70 % se le quita solo (se guarda "" y el programa se vuelve a abrir una vez).
+            String quiere = "";
             if (quiere.equals(guardada)) return false;
             LibroGuardiaUI.ConfigApp.put("ESCALA_PANTALLA", quiere);
             System.out.println("=== [INIT] Pantalla: " + Math.round(altoReal) + " puntos de alto -> " + (quiere.isEmpty() ? "tamaño normal" : "al 70 %"));

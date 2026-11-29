@@ -386,6 +386,51 @@ class Cluster {
 
     private VentanaClusters ventanaClusters;
 
+    // ---- Cluster de debajo del mapa: además de los usuarios de Bitácora 26, los avisos de los clústeres DX (URE, DXFun...) ----
+    private ClustersDX dxMini;
+    private final java.util.List<ClustersDX.Aviso> avisosMini = java.util.Collections.synchronizedList(new ArrayList<>());
+    private boolean miniConectado = false;
+
+    /** Conecta los clústeres DX mientras se ve el cluster de debajo del mapa (si la ventana Cluster está abierta, usa los suyos). */
+    void gestionarClusterMini(boolean seVe) {
+        boolean ventanaAbierta = ventanaClusters != null && ventanaClusters.isShowing();
+        boolean quiere = seVe && !ventanaAbierta;
+        if (quiere == miniConectado) return;
+        miniConectado = quiere;
+        if (!quiere) { if (dxMini != null) dxMini.pararTodo(); return; }
+        if (dxMini == null) dxMini = new ClustersDX(new ClustersDX.Oyente() {
+            @Override public void aviso(ClustersDX.Aviso a) {
+                synchronized (avisosMini) {
+                    avisosMini.add(0, a);
+                    while (avisosMini.size() > 800) avisosMini.remove(avisosMini.size() - 1);
+                }
+            }
+            @Override public void estado(String id, boolean ok, String texto) { }
+        });
+        String[] d = app.leerDatosOperador(app.operadorActual == null ? "" : app.operadorActual);
+        String hf = d == null || d[0] == null ? "" : d[0].trim().toUpperCase(java.util.Locale.ROOT);
+        String cb = d == null || d.length < 2 || d[1] == null || d[1].isBlank() ? hf : d[1].trim().toUpperCase(java.util.Locale.ROOT);
+        for (ClustersDX.Fuente f : ClustersDX.FUENTES) {
+            if (ClustersDX.activa(f) && !"RBN".equals(f.id())) dxMini.conectar(f, f.cb() ? cb : hf);   // RBN manda demasiados para este hueco
+        }
+    }
+
+    /** Avisos de los últimos 30 minutos, uno por indicativo (el más nuevo), lo más reciente arriba. */
+    java.util.List<ClustersDX.Aviso> avisosRecientes() {
+        java.util.List<ClustersDX.Aviso> todos;
+        if (ventanaClusters != null && ventanaClusters.isShowing()) todos = ventanaClusters.copiaAvisos();
+        else synchronized (avisosMini) { todos = new ArrayList<>(avisosMini); }
+        long limite = System.currentTimeMillis() - 30 * 60_000L;
+        java.util.Map<String, ClustersDX.Aviso> uno = new java.util.LinkedHashMap<>();
+        todos.sort((x, y) -> Long.compare(y.ms(), x.ms()));
+        for (ClustersDX.Aviso a : todos) {
+            if (a.ms() < limite || "RBN".equals(a.fuente())) continue;
+            uno.putIfAbsent(a.dx(), a);
+            if (uno.size() >= 80) break;
+        }
+        return new ArrayList<>(uno.values());
+    }
+
     /** Ventana Cluster con una pestaña por clúster (Bitácora 26, URE, DXFun, RBN) y filtros. */
     void abrirVentanaCluster() {
         if (ventanaClusters == null) ventanaClusters = new VentanaClusters(app, this);
@@ -546,10 +591,10 @@ class Cluster {
             app.cat.enviarOrden("Cluster: " + o.op(), rig -> {
                 if (tx == rx) app.cat.ponerFrecuenciaEmisora(rig, rx);
                 else {
-                    try { Dispatch.call(rig, "SetSplitMode", new Variant(rx), new Variant(tx)); }
+                    try { rig.splitMode(rx, tx); }
                     catch (Exception ex) { app.cat.ponerFrecuenciaEmisora(rig, rx); }
                 }
-                if (codModo != 0) Dispatch.put(rig, "Mode", new Variant(codModo));
+                if (codModo != 0) rig.put("Mode", codModo);
             });
         }
         app.cat.refrescarFrontal();
@@ -570,6 +615,8 @@ class Cluster {
         };
         private final JLabel cabecera = new JLabel(" ");
         private final java.util.List<OpCluster> filas = new ArrayList<>();
+        private final java.util.List<ClustersDX.Aviso> filasDx = new ArrayList<>();
+        private boolean ultimaConexionBien = true;
 
         PanelCluster() { this(false); }
 
@@ -619,7 +666,7 @@ class Cluster {
                 @Override public Component getTableCellRendererComponent(JTable t, Object v, boolean sel, boolean foco, int f, int c) {
                     super.getTableCellRendererComponent(t, v, sel, foco, f, c);
                     setFont(getFont().deriveFont(Font.BOLD));
-                    if (!sel) setForeground(app.TEMA_AMBAR);
+                    if (!sel) setForeground(f < filas.size() ? app.TEMA_AMBAR : new Color(222, 229, 238));   // ámbar = usuarios de Bitácora 26
                     return this;
                 }
             });
@@ -635,8 +682,9 @@ class Cluster {
             tabla.addMouseListener(new MouseAdapter() {
                 @Override public void mouseClicked(MouseEvent e) {
                     int f = tabla.rowAtPoint(e.getPoint());
-                    if (f < 0 || f >= filas.size()) return;
-                    irAOperadorCluster(filas.get(f));
+                    if (f < 0) return;
+                    if (f < filas.size()) irAOperadorCluster(filas.get(f));
+                    else if (f - filas.size() < filasDx.size()) irA(filasDx.get(f - filas.size()));
                 }
             });
             JScrollPane sc = new JScrollPane(tabla, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
@@ -645,10 +693,15 @@ class Cluster {
             panelesCluster.add(this);
             asegurarSondeoCluster();
             actualizar(true);
+            if (corto) {   // cada 5 s: conectar o no los clústeres DX y repintar
+                new javax.swing.Timer(5000, e -> { gestionarClusterMini(isShowing()); if (isShowing()) actualizar(ultimaConexionBien); }).start();
+            }
         }
 
         void actualizar(boolean conexionBien) {
+            ultimaConexionBien = conexionBien;
             filas.clear();
+            filasDx.clear();
             filas.addAll(operadoresCluster);
             modelo.setRowCount(0);
             java.time.format.DateTimeFormatter hhmm = java.time.format.DateTimeFormatter.ofPattern("HH:mm");
@@ -666,7 +719,19 @@ class Cluster {
                     modelo.addRow(new Object[]{o.pais(), o.op(), o.nombre(), fTx, fRx, o.banda(), o.modo(), desde, info});
                 }
             }
-            String txt = "CLUSTER BITÁCORA 26 · " + (filas.isEmpty() ? "nadie en el aire" : filas.size() + (filas.size() == 1 ? " operador en el aire" : " operadores en el aire"));
+            String txt;
+            if (corto) {
+                // Debajo del mapa: los de Bitácora 26 (arriba, en ámbar) y después los avisos de los clústeres DX
+                for (ClustersDX.Aviso a : avisosRecientes()) {
+                    filasDx.add(a);
+                    String fr = a.hz() > 0 ? String.format(java.util.Locale.GERMANY, "%,d", a.hz()) : "—";
+                    String com = (a.comentario() == null ? "" : a.comentario()) + (a.avisa() == null || a.avisa().isBlank() ? "" : "  · de " + a.avisa());
+                    modelo.addRow(new Object[]{a.iso() == null ? "" : a.iso(), a.dx(), fr, com});
+                }
+                int n = filas.size() + filasDx.size();
+                txt = "CLUSTER · " + (n == 0 ? "nadie en el aire" : n + (n == 1 ? " operador en el aire" : " operadores en el aire"));
+            } else
+            txt = "CLUSTER BITÁCORA 26 · " + (filas.isEmpty() ? "nadie en el aire" : filas.size() + (filas.size() == 1 ? " operador en el aire" : " operadores en el aire"));
             if (!conexionBien) txt += " · " + (motivoCluster.isEmpty() ? "sin conexión" : motivoCluster);
             cabecera.setText(txt);
         }

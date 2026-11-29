@@ -89,6 +89,8 @@ class CuentaBitacora {
     private long ultimoTCuentas = 0;
     private volatile int qslSinLeer = 0;
     private JMenu menuQsl;
+    JMenu menuActividades;
+    JMenuItem itemDiplomasRecibidos;
     private java.util.concurrent.ScheduledExecutorService hiloCuentas;
     private final java.util.concurrent.atomic.AtomicBoolean syncCuentasEnMarcha = new java.util.concurrent.atomic.AtomicBoolean(false);
     private volatile String ultimoProblemaCuentas = null;
@@ -476,11 +478,18 @@ class CuentaBitacora {
         t.start();
     }
 
-    private void actualizarMenuQsl() {
+    void actualizarMenuQsl() {
         if (menuQsl == null) return;
-        int n = qslSinLeer + diplomasSinVer();
+        int n = qslSinLeer;
         menuQsl.setText(n > 0 ? "QSL (" + n + ")" : "QSL");
         menuQsl.setForeground(n > 0 ? app.TEMA_AMBAR : null);
+        // Los diplomas no son QSL: se avisan en Actividades → Diplomas recibidos
+        int d = diplomasSinVer();
+        if (menuActividades != null) {
+            menuActividades.setText(d > 0 ? "Actividades (" + d + ")" : "Actividades");
+            menuActividades.setForeground(d > 0 ? app.TEMA_AMBAR : null);
+        }
+        if (itemDiplomasRecibidos != null) itemDiplomasRecibidos.setText(d > 0 ? "Diplomas recibidos (" + d + ")" : "Diplomas recibidos");
     }
 
     /** Texto de la columna "Confirmación". */
@@ -1473,7 +1482,16 @@ class CuentaBitacora {
             if (e.giro != 0) g.rotate(Math.toRadians(e.giro), e.x + e.w / 2.0, e.y + e.h / 2.0);
             if ("IMAGEN".equals(e.tipo)) {
                 BufferedImage im = imagenQsl(carpeta, e.imagen, cache);
-                if (im != null) g.drawImage(im, e.x, e.y, e.w, e.h, null);
+                if (im != null) {
+                    if (e.radio > 0) {   // esquinas redondeadas: la imagen se recorta con esa forma
+                        Shape clipAntes = g.getClip();
+                        g.clip(new java.awt.geom.RoundRectangle2D.Float(e.x, e.y, e.w, e.h, e.radio * 2f, e.radio * 2f));
+                        g.drawImage(im, e.x, e.y, e.w, e.h, null);
+                        g.setClip(clipAntes);
+                    } else {
+                        g.drawImage(im, e.x, e.y, e.w, e.h, null);
+                    }
+                }
             } else {
                 String texto = resolverTextoQsl(e.texto, v);
                 boolean soloDatosVacios = !e.texto.isBlank() && texto.isBlank();   // p. ej. {CB} fuera de CB: no se pinta nada
@@ -1603,7 +1621,7 @@ class CuentaBitacora {
                 @Override protected void paintComponent(Graphics g0) {
                     super.paintComponent(g0);
                     Graphics2D g = (Graphics2D) g0.create();
-                    pintarQsl(g, d, valoresEjemplo(), carpetaDisenoQsl(cuenta), escala, cache);
+                    pintarQsl(g, d, valoresVista(), carpetaDisenoQsl(cuenta), escala, cache);
                     // Marco del elemento elegido y su tirador para cambiar el tamaño (no salen en la QSL)
                     for (ElementoQsl e : d.elementos) {
                         boolean elegido = e == sel;
@@ -1639,85 +1657,192 @@ class CuentaBitacora {
             JButton bPorDefecto = new JButton("Empezar de nuevo");
             JComboBox<String> cbZoom = new JComboBox<>(new String[]{"Zoom 100%", "Zoom 150%", "Zoom 200%", "Zoom 300%"});
             cbZoom.setSelectedIndex(2);
-            JPanel arriba1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3));
-            arriba1.add(new JLabel("Indicativo:")); arriba1.add(cbCuenta);
-            arriba1.add(cbOrientacion);
-            arriba1.add(bFondo); arriba1.add(bQuitarFondo); arriba1.add(bColorFondo);
-            arriba1.add(bPorDefecto); arriba1.add(cbZoom);
-            JButton bAddTexto = new JButton("+ Texto"), bAddDato = new JButton("+ Dato del contacto"), bAddImagen = new JButton("+ Imagen o logo…");
-            JButton bDuplicar = new JButton("Duplicar"), bBorrar = new JButton("Borrar"), bFrente = new JButton("Traer al frente"), bFondoCapa = new JButton("Enviar al fondo");
+            // ======== Diseño de la ventana: 3 pasos a la izquierda, la tarjeta en el centro y los botones abajo ========
+            bFondo.setText("Elegir imagen…"); bColorFondo.setText("Color…"); bQuitarFondo.setText("Quitar");
+            JButton bAddTexto = new JButton("+ Añadir texto"), bAddDato = new JButton("+ Dato del contacto"), bAddImagen = new JButton("+ Añadir imagen");
+            JButton bDuplicar = new JButton("Duplicar"), bBorrar = new JButton("Borrar"), bFrente = new JButton("Al frente"), bFondoCapa = new JButton("Al fondo");
             JComboBox<String> cbAddDato = new JComboBox<>();
             for (String[] dato : DATOS_QSL) cbAddDato.addItem(dato[1]);
-            JPanel arriba2 = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3));
-            arriba2.add(bAddTexto); arriba2.add(cbAddDato); arriba2.add(bAddDato); arriba2.add(bAddImagen);
-            arriba2.add(new JLabel("   ")); arriba2.add(bDuplicar); arriba2.add(bBorrar); arriba2.add(bFrente); arriba2.add(bFondoCapa);
-            JPanel arriba = new JPanel(new GridLayout(2, 1));
-            arriba.add(arriba1); arriba.add(arriba2);
+            // Arriba: solo el indicativo, la forma y el zoom
+            JPanel arriba = new JPanel(new BorderLayout());
+            JPanel arribaIzq = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6));
+            JLabel lTit = new JLabel("Diseñar mi QSL  ·");
+            lTit.setFont(lTit.getFont().deriveFont(Font.BOLD, 13f));
+            arribaIzq.add(lTit); arribaIzq.add(cbCuenta); arribaIzq.add(cbOrientacion);
+            JPanel arribaDer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 6));
+            arribaDer.add(bPorDefecto); arribaDer.add(cbZoom);
+            arriba.add(arribaIzq, BorderLayout.WEST); arriba.add(arribaDer, BorderLayout.EAST);
+            arriba.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, new Color(62, 80, 108)));
 
-            // ---- Propiedades (derecha)
+            // Paso 3 (propiedades del elegido)
             txtTexto.setLineWrap(false);
             JButton bInsertar = new JButton("Insertar");
-            cbFuente.setPrototypeDisplayValue("Arial Rounded MT Bold XXX");
-            cbDato.setPrototypeDisplayValue("\"Confirmado en Bitácora 26\" XX");
+            cbFuente.setPrototypeDisplayValue("Arial Rounded MT Bold");
+            cbDato.setPrototypeDisplayValue("Frecuencia (MHz)");
             JScrollPane spTexto = new JScrollPane(txtTexto);
-            spTexto.setPreferredSize(new Dimension(310, 70));
-            spTexto.setMaximumSize(new Dimension(310, 70));
+            spTexto.setPreferredSize(new Dimension(250, 60));
+            spTexto.setMaximumSize(new Dimension(250, 60));
             panelTexto.setLayout(new BoxLayout(panelTexto, BoxLayout.Y_AXIS));
             panelComun.setLayout(new BoxLayout(panelComun, BoxLayout.Y_AXIS));
+            panelTexto.setOpaque(false); panelComun.setOpaque(false);
+            // Paso 3, como en el boceto: solo Letra · Tamaño · Color (lo demás, en «Más ajustes»)
+            cbFuente.setPrototypeDisplayValue("Arial Black");
+            bColor.setText("Color…");
+            bColor.setMargin(new Insets(2, 8, 2, 8));
+            JPanel filaLTC = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+            filaLTC.setOpaque(false);
+            filaLTC.add(cbFuente); filaLTC.add(spTam); filaLTC.add(bColor);
+            filaLTC.setAlignmentX(Component.LEFT_ALIGNMENT);
+            panelTexto.add(filaLTC);
+            JPanel masTexto = new JPanel();
+            masTexto.setOpaque(false);
+            masTexto.setLayout(new BoxLayout(masTexto, BoxLayout.Y_AXIS));
+            // Solo para textos (el texto en sí se cambia con el lápiz de la lista)
             for (JComponent c : new JComponent[]{
-                    fila(new JLabel("Texto (Intro = otra línea; los datos van entre llaves):")), spTexto,
-                    fila(cbDato, bInsertar),
-                    fila(new JLabel("Letra:"), cbFuente),
-                    fila(cbEstilo, new JLabel("Tamaño:"), spTam),
-                    fila(cbAlinear, chkSombra),
-                    fila(bColor),
-                    fila(bColorFondoEl, new JLabel("Opacidad del fondo %:"), spFondoOp),
-                    fila(new JLabel("Esquinas redondeadas:"), spRadio)}) {
+                    fila(cbAlinear, cbEstilo),
+                    fila(chkSombra),
+                    fila(bColorFondoEl),
+                    fila(new JLabel("Opacidad del fondo %:"), spFondoOp)}) {
                 c.setAlignmentX(Component.LEFT_ALIGNMENT);
-                panelTexto.add(c);
+                masTexto.add(c);
             }
             for (JComponent c : new JComponent[]{
-                    fila(new JLabel("X:"), spX, new JLabel("  Y:"), spY),
-                    fila(new JLabel("Ancho:"), spW, new JLabel("  Alto:"), spH),
-                    fila(new JLabel("Giro (grados):"), spGiro, new JLabel("  Opacidad %:"), spOpacidad),
+                    fila(new JLabel("X:"), spX, new JLabel("Y:"), spY),
+                    fila(new JLabel("Ancho:"), spW, new JLabel("Alto:"), spH),
+                    fila(new JLabel("Giro (grados):"), spGiro),
+                    fila(new JLabel("Opacidad %:"), spOpacidad),
+                    fila(new JLabel("Esquinas redondeadas:"), spRadio),
                     fila(chkProporcion)}) {
                 c.setAlignmentX(Component.LEFT_ALIGNMENT);
                 panelComun.add(c);
             }
-            JPanel derecha = new JPanel();
-            derecha.setLayout(new BoxLayout(derecha, BoxLayout.Y_AXIS));
-            lblSel.setFont(lblSel.getFont().deriveFont(Font.BOLD));
-            for (JComponent c : new JComponent[]{lblSel, panelTexto, panelComun}) { c.setAlignmentX(Component.LEFT_ALIGNMENT); derecha.add(c); }
-            JLabel ayuda = new JLabel("<html><div style='width:270px'><br>Arrastra para mover; el cuadrito naranja de la esquina cambia el tamaño. "
-                    + "Flechas: mover 1 píxel (con Mayúsculas, 10). Supr: borrar el elemento elegido.<br><br>"
-                    + "Datos que puedes poner en cualquier texto: {MI_INDICATIVO} {MI_NOMBRE} {MI_QTH} {MI_LOCATOR} {INDICATIVO} {FECHA} {HORA} "
-                    + "{BANDA} {MODO} {RST} {FRECUENCIA} {CB} {CONFIRMADO}</div></html>");
-            ayuda.setFont(ayuda.getFont().deriveFont(11f));
-            ayuda.setAlignmentX(Component.LEFT_ALIGNMENT);
-            derecha.add(ayuda);
-            derecha.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
+            JToggleButton bMas = new JToggleButton("Más ajustes ▾");
+            JPanel masAjustes = new JPanel();
+            masAjustes.setOpaque(false);
+            masAjustes.setLayout(new BoxLayout(masAjustes, BoxLayout.Y_AXIS));
+            panelComun.setAlignmentX(Component.LEFT_ALIGNMENT);
+            masTexto.setAlignmentX(Component.LEFT_ALIGNMENT);
+            masAjustes.add(masTexto);
+            masAjustes.add(panelComun);
+            this.masTextoRef = masTexto;
+            masAjustes.setVisible(true);   // ya no se esconde: se ve lo que toca (texto o imagen)
+            bMas.addActionListener(e -> { masAjustes.setVisible(bMas.isSelected()); bMas.setText(bMas.isSelected() ? "Menos ajustes ▴" : "Más ajustes ▾"); });
 
-            // ---- Abajo
-            JButton bGuardar = new JButton("Guardar"), bCancelar = new JButton("Cerrar sin guardar");
+            // Paso 2: lista de lo que sale en la QSL
+            listaModelo = new DefaultListModel<>();
+            listaEl = new JList<>(listaModelo);
+            listaEl.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+            listaEl.setVisibleRowCount(6);
+            listaEl.setFixedCellHeight(24);
+            listaEl.setCellRenderer(new DefaultListCellRenderer() {
+                @Override public Component getListCellRendererComponent(JList<?> l, Object v, int i, boolean s, boolean f) {
+                    JPanel fila = new JPanel(new BorderLayout());
+                    fila.setBackground(s ? new Color(255, 190, 60) : new Color(36, 50, 74));
+                    fila.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 8));
+                    JLabel nom = new JLabel(nombreElemento((ElementoQsl) v)), lapiz = new JLabel("✎");
+                    Color fg = s ? new Color(27, 38, 56) : new Color(232, 238, 248);
+                    nom.setForeground(fg); lapiz.setForeground(fg);
+                    nom.setFont(l.getFont()); lapiz.setFont(l.getFont().deriveFont(13f));
+                    fila.add(nom, BorderLayout.CENTER); fila.add(lapiz, BorderLayout.EAST);
+                    return fila;
+                }
+            });
+            listaEl.setBackground(new Color(36, 50, 74));
+            listaEl.addListSelectionListener(e -> {
+                if (e.getValueIsAdjusting() || cargandoLista) return;
+                ElementoQsl el = listaEl.getSelectedValue();
+                if (el != sel) elegir(el);
+            });
+            listaEl.setToolTipText("Pincha para elegir · el lápiz o doble clic: cambiar el texto");
+            listaEl.addMouseListener(new MouseAdapter() {
+                @Override public void mouseClicked(MouseEvent e) {
+                    int i = listaEl.locationToIndex(e.getPoint());
+                    if (i < 0) return;
+                    boolean enLapiz = e.getX() > listaEl.getWidth() - 30;
+                    if (e.getClickCount() == 2 || enLapiz) editarTexto(listaModelo.get(i));
+                }
+            });
+            JScrollPane spLista = new JScrollPane(listaEl);
+            spLista.setPreferredSize(new Dimension(250, 150));
+            spLista.setMaximumSize(new Dimension(250, 150));
+            spLista.setBorder(BorderFactory.createLineBorder(new Color(62, 80, 108)));
+
+            JPanel paso1 = paso("1 · Fondo", fila(bFondo, bColorFondo, bQuitarFondo));
+            JPanel paso2 = paso("2 · Qué sale en la QSL", spLista, fila(bAddTexto, bAddImagen));
+            bColorFondoEl.setText("Color del fondo…");
+            chkSombra.setOpaque(false);
+            chkProporcion.setOpaque(false);
+            JPanel paso3 = paso("3 · El elemento elegido", lblSel, panelTexto, masAjustes, fila(bFrente, bFondoCapa, bBorrar));
+            lblSel.setFont(lblSel.getFont().deriveFont(Font.PLAIN, 11f));
+            JPanel izquierda = new JPanel();
+            izquierda.setLayout(new BoxLayout(izquierda, BoxLayout.Y_AXIS));
+            izquierda.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 4));
+            for (JPanel p : new JPanel[]{paso1, paso2, paso3}) { p.setAlignmentX(Component.LEFT_ALIGNMENT); izquierda.add(p); izquierda.add(Box.createVerticalStrut(8)); }
+            for (JButton b : new JButton[]{bFondo, bColorFondo, bQuitarFondo, bAddTexto, bAddImagen, bFrente, bFondoCapa, bBorrar, bDuplicar}) b.setMargin(new Insets(2, 8, 2, 8));
+            bMas.setMargin(new Insets(2, 8, 2, 8));
+            JPanel izqArriba = new JPanel(new BorderLayout());   // los pasos pegados arriba, cada uno de su tamaño
+            izqArriba.add(izquierda, BorderLayout.NORTH);
+            JScrollPane spIzq = new JScrollPane(izqArriba, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+            spIzq.setBorder(null);
+            spIzq.setPreferredSize(new Dimension(322, 500));
+
+            // Centro: la tarjeta y una línea de ayuda
+            JPanel centroLienzo = new JPanel(new GridBagLayout());
+            centroLienzo.setBackground(new Color(45, 52, 64));
+            centroLienzo.add(lienzo);
+            JLabel ayuda = new JLabel("Pincha en la tarjeta para elegir · arrastra para mover · rueda del ratón para el tamaño · Supr para borrar");
+            ayuda.setForeground(new Color(169, 186, 211));
+            ayuda.setFont(ayuda.getFont().deriveFont(11f));
+            ayuda.setBorder(BorderFactory.createEmptyBorder(6, 4, 2, 4));
+            JPanel centro = new JPanel(new BorderLayout());
+            JScrollPane spCentro = new JScrollPane(centroLienzo);
+            spCentro.setBorder(null);
+            centro.add(spCentro, BorderLayout.CENTER);
+            JPanel pieCentro = new JPanel(new BorderLayout());
+            pieCentro.add(ayuda, BorderLayout.WEST);
+            lblTam.setForeground(new Color(169, 186, 211));
+            lblTam.setFont(lblTam.getFont().deriveFont(11f));
+            lblTam.setHorizontalAlignment(SwingConstants.RIGHT);
+            pieCentro.add(lblTam, BorderLayout.SOUTH);
+            centro.add(pieCentro, BorderLayout.SOUTH);
+            centro.setBorder(BorderFactory.createEmptyBorder(8, 4, 8, 8));
+
+            // Abajo
+            JButton bGuardar = new JButton("Guardar"), bCancelar = new JButton("Cancelar");
+            bGuardar.setBackground(new Color(46, 139, 71));
+            bGuardar.setForeground(Color.WHITE);
+            bGuardar.setFont(bGuardar.getFont().deriveFont(Font.BOLD));
+            bVistaReal = new JButton("Vista previa con un contacto real");
+            bVistaReal.addActionListener(e -> {
+                vistaReal = !vistaReal;
+                if (vistaReal && valoresContactoReal() == null) {
+                    vistaReal = false;
+                    JOptionPane.showMessageDialog(this, "Todavía no hay ningún contacto en el LOG para la vista previa.", "Diseñar mi QSL", JOptionPane.INFORMATION_MESSAGE);
+                }
+                bVistaReal.setText(vistaReal ? "Volver al ejemplo" : "Vista previa con un contacto real");
+                lienzo.repaint();
+            });
             JPanel abajo = new JPanel(new BorderLayout());
-            JPanel izq = new JPanel(new FlowLayout(FlowLayout.LEFT));
+            abajo.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, new Color(62, 80, 108)));
+            chkAuto.setText("Enviar mi QSL al guardar cada contacto");
+            JPanel izq = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 8));
             izq.add(chkAuto);
-            izq.add(lblTam);
-            JPanel der = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-            der.add(bGuardar); der.add(bCancelar);
+            JPanel der = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 8));
+            der.add(bVistaReal); der.add(bGuardar); der.add(bCancelar);
             abajo.add(izq, BorderLayout.CENTER); abajo.add(der, BorderLayout.EAST);
 
-            JPanel centroLienzo = new JPanel(new GridBagLayout());
-            centroLienzo.setBackground(new Color(60, 60, 60));
-            centroLienzo.add(lienzo);
-            JScrollPane spDerecha = new JScrollPane(derecha);
-            spDerecha.setPreferredSize(new Dimension(380, 500));
-            spDerecha.setMinimumSize(new Dimension(380, 200));
-            JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, new JScrollPane(centroLienzo), spDerecha);
-            split.setResizeWeight(1.0);
-            setLayout(new BorderLayout(4, 4));
+            // Todo en oscuro, como en el boceto
+            Color oscuro = new Color(27, 38, 56), texto = new Color(232, 238, 248);
+            getContentPane().setBackground(oscuro);
+            for (JComponent c : new JComponent[]{arriba, arribaIzq, arribaDer, izquierda, izqArriba, centro, pieCentro, abajo, izq, der}) { c.setOpaque(true); c.setBackground(oscuro); }
+            spIzq.getViewport().setBackground(oscuro);
+            lTit.setForeground(texto);
+            chkAuto.setOpaque(false); chkAuto.setForeground(texto);
+            centroLienzo.setBackground(new Color(20, 28, 42));
+            setLayout(new BorderLayout());
             add(arriba, BorderLayout.NORTH);
-            add(split, BorderLayout.CENTER);
+            add(spIzq, BorderLayout.WEST);
+            add(centro, BorderLayout.CENTER);
             add(abajo, BorderLayout.SOUTH);
 
             // ---- Acciones
@@ -1766,7 +1891,7 @@ class CuentaBitacora {
                 ElementoQsl el = new ElementoQsl();
                 el.texto = "Texto nuevo"; el.x = 30; el.y = 30;
                 d.elementos.add(el); elegir(el); cambio();
-                txtTexto.requestFocusInWindow(); txtTexto.selectAll();
+                editarTexto(el);
             });
             bAddDato.addActionListener(e -> {
                 ElementoQsl el = new ElementoQsl();
@@ -1828,8 +1953,94 @@ class CuentaBitacora {
             setLocationRelativeTo(app);
         }
 
+        private JPanel masTextoRef;
+
+        /** Lápiz de la lista: cambiar el texto del elemento (con los datos del contacto entre llaves). */
+        private void editarTexto(ElementoQsl e) {
+            if (e == null) return;
+            elegir(e);
+            if (!"TEXTO".equals(e.tipo)) return;
+            JTextArea ta = new JTextArea(e.texto, 4, 30);
+            JComboBox<String> cb = new JComboBox<>();
+            for (String[] dato : DATOS_QSL) cb.addItem(dato[1]);
+            JButton ins = new JButton("Insertar dato");
+            ins.addActionListener(x -> { ta.insert(DATOS_QSL[cb.getSelectedIndex()][0], ta.getCaretPosition()); ta.requestFocusInWindow(); });
+            JPanel p = new JPanel(new BorderLayout(4, 6));
+            p.add(new JLabel("Texto (Intro = otra línea):"), BorderLayout.NORTH);
+            p.add(new JScrollPane(ta), BorderLayout.CENTER);
+            JPanel f = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+            f.add(cb); f.add(ins);
+            p.add(f, BorderLayout.SOUTH);
+            if (JOptionPane.showConfirmDialog(this, p, "Cambiar el texto", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
+            e.texto = ta.getText();
+            elegir(e);
+            cambio();
+        }
+
+        private DefaultListModel<ElementoQsl> listaModelo;
+        private JList<ElementoQsl> listaEl;
+        private boolean cargandoLista = false;
+        private boolean vistaReal = false;
+        private JButton bVistaReal;
+
+        /** Un paso de la izquierda: caja oscura con su título en ámbar. */
+        private JPanel paso(String titulo, JComponent... cs) {
+            JPanel p = new JPanel();
+            p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+            p.setBackground(new Color(36, 50, 74));
+            p.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+            JLabel t = new JLabel(titulo);
+            t.setFont(t.getFont().deriveFont(Font.BOLD, 13f));
+            t.setForeground(app.TEMA_AMBAR);
+            t.setAlignmentX(Component.LEFT_ALIGNMENT);
+            t.setBorder(BorderFactory.createEmptyBorder(0, 0, 6, 0));
+            p.add(t);
+            for (JComponent c : cs) { c.setAlignmentX(Component.LEFT_ALIGNMENT); if (c instanceof JPanel jp) jp.setOpaque(false); p.add(c); }
+            p.setMaximumSize(new Dimension(290, Integer.MAX_VALUE));
+            return p;
+        }
+
+        /** Nombre de un elemento para la lista: los datos entre llaves se ven con su nombre. */
+        private String nombreElemento(ElementoQsl e) {
+            if (e == null) return "";
+            if ("IMAGEN".equals(e.tipo)) return "Imagen";
+            String t = e.texto == null ? "" : e.texto.replace("\n", " ").trim();
+            for (String[] dato : DATOS_QSL) t = t.replace(dato[0], dato[1].replace("\"", ""));
+            if (t.isEmpty()) t = "Recuadro";
+            return t.length() > 30 ? t.substring(0, 29) + "…" : t;
+        }
+
+        /** Vuelve a rellenar la lista de elementos (de delante a atrás) y marca el elegido. */
+        private void rellenarLista() {
+            if (listaModelo == null) return;
+            cargandoLista = true;
+            listaModelo.clear();
+            for (int i = d.elementos.size() - 1; i >= 0; i--) listaModelo.addElement(d.elementos.get(i));
+            if (sel != null) listaEl.setSelectedValue(sel, true); else listaEl.clearSelection();
+            cargandoLista = false;
+        }
+
+        /** Datos del último contacto del LOG, para la vista previa real (null si no hay ninguno). */
+        private Map<String, String> valoresContactoReal() {
+            try (Connection c = LibroGuardiaUI.DatabaseManager.conectar();
+                 PreparedStatement ps = c.prepareStatement("SELECT indicativo, fecha, hora, banda, modo, rst_sent, freq_tx FROM qsos ORDER BY id DESC LIMIT 1");
+                 ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) return null;
+                String f = rs.getString(7) == null ? "" : rs.getString(7);
+                return valoresQsl(cuenta, new String[]{rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6), f, "1"});
+            } catch (Exception e) {
+                return null;
+            }
+        }
+
+        private Map<String, String> valoresVista() {
+            Map<String, String> r = vistaReal ? valoresContactoReal() : null;
+            return r != null ? r : valoresEjemplo();
+        }
+
         private JPanel fila(JComponent... cs) {
             JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+            p.setOpaque(false);   // se ve el fondo del paso
             for (JComponent c : cs) p.add(c);
             p.setMaximumSize(new Dimension(Integer.MAX_VALUE, p.getPreferredSize().height));
             return p;
@@ -1892,6 +2103,7 @@ class CuentaBitacora {
 
         private void cambio() {
             cambiado = true;
+            rellenarLista();
             lienzo.repaint();
             actualizarVista();
         }
@@ -1915,9 +2127,12 @@ class CuentaBitacora {
             sel = e;
             cargando = true;
             boolean hay = e != null, texto = hay && "TEXTO".equals(e.tipo);
-            lblSel.setText(!hay ? "Pincha en un elemento de la QSL para cambiarlo" : texto ? "Texto elegido" : "Imagen elegida");
+            lblSel.setText(!hay ? "Elige algo en la lista o pincha en la tarjeta" : texto ? "Texto elegido" : "Imagen elegida");
             panelTexto.setVisible(texto);
             panelComun.setVisible(hay);
+            if (masTextoRef != null) masTextoRef.setVisible(texto);
+            lblSel.setVisible(!hay || !texto);   // con un texto elegido ya se ve «Letra · Tamaño · Color»
+            rellenarLista();
             chkProporcion.setVisible(hay && !texto);
             if (hay) {
                 if (texto) {
@@ -1928,8 +2143,8 @@ class CuentaBitacora {
                     cbAlinear.setSelectedIndex(e.alinear);
                     chkSombra.setSelected(e.sombra);
                     spFondoOp.setValue(e.fondoOpacidad);
-                    spRadio.setValue(e.radio);
                 }
+                spRadio.setValue(e.radio);
                 spX.setValue(e.x); spY.setValue(e.y); spW.setValue(e.w); spH.setValue(e.h);
                 spGiro.setValue(e.giro); spOpacidad.setValue(e.opacidad);
                 chkProporcion.setSelected(e.proporcion);
@@ -1948,8 +2163,8 @@ class CuentaBitacora {
                 sel.alinear = cbAlinear.getSelectedIndex();
                 sel.sombra = chkSombra.isSelected();
                 sel.fondoOpacidad = (Integer) spFondoOp.getValue();
-                sel.radio = (Integer) spRadio.getValue();
             }
+            sel.radio = (Integer) spRadio.getValue();   // textos e imágenes
             int nw = (Integer) spW.getValue(), nh = (Integer) spH.getValue();
             sel.proporcion = chkProporcion.isSelected();
             if ("IMAGEN".equals(sel.tipo) && sel.proporcion && sel.w > 0 && sel.h > 0) {
@@ -2036,6 +2251,20 @@ class CuentaBitacora {
             };
             lienzo.addMouseListener(m);
             lienzo.addMouseMotionListener(m);
+            // Rueda del ratón sobre el elemento elegido: más grande o más pequeño
+            lienzo.addMouseWheelListener(e -> {
+                if (sel == null) return;
+                int paso = e.getWheelRotation() < 0 ? 1 : -1;
+                if ("TEXTO".equals(sel.tipo)) {
+                    sel.tam = Math.max(4, Math.min(160, sel.tam + paso));
+                } else {
+                    double f = paso > 0 ? 1.05 : 1 / 1.05;
+                    sel.w = Math.max(8, (int) Math.round(sel.w * f));
+                    sel.h = Math.max(8, (int) Math.round(sel.h * f));
+                }
+                elegir(sel);
+                cambio();
+            });
         }
 
         private void configurarTeclado() {

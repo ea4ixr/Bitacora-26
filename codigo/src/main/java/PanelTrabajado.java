@@ -19,7 +19,10 @@ class PanelTrabajado extends JComponent {
     static final String[] ETIQ_BANDAS = {"160", "80", "60", "40", "30", "20", "17", "15", "12", "10", "6", "2", "70", "CB"};
     static final String[] MODOS = {"PH", "CW", "DIG"};
 
-    private static final int ANCHO_ETIQ = 34, CELDA_W = 34, CELDA_H = 15, HUECO = 3, ALTO_CABECERA = 16, MARGEN = 1;
+    // En pantallas pequeñas (portátiles) la cuadrícula es más baja, para que la tabla de contactos suba
+    private static final boolean PEQ = LibroGuardiaUI.PANTALLA_PEQUENA;
+    private static final int ANCHO_ETIQ = PEQ ? 30 : 34, CELDA_W = PEQ ? 30 : 34, CELDA_H = PEQ ? 10 : 15, HUECO = PEQ ? 2 : 3,
+            ALTO_CABECERA = PEQ ? 12 : 16, MARGEN = 1;
     private static final Color VERDE = new Color(20, 200, 20);
     // Fonía: un color por tipo (si hay varios, la casilla se reparte en franjas)
     static final String[] TIPOS_FONIA = {"SSB", "AM", "FM", "DV"};
@@ -145,7 +148,7 @@ class PanelTrabajado extends JComponent {
         if (texto == null) texto = Color.LIGHT_GRAY;
 
         // Cabecera: bandas
-        g.setFont(new Font("Arial", Font.BOLD, 11));
+        g.setFont(new Font("Arial", Font.BOLD, PEQ ? 10 : 11));
         FontMetrics fm = g.getFontMetrics();
         g.setColor(texto);
         for (int i = 0; i < ETIQ_BANDAS.length; i++) {
@@ -154,7 +157,7 @@ class PanelTrabajado extends JComponent {
             g.drawString(s, r.x + (CELDA_W - fm.stringWidth(s)) / 2, MARGEN + ALTO_CABECERA - 4);
         }
         // Filas: PH / CW / DIG
-        g.setFont(new Font("Arial", Font.BOLD, 12));
+        g.setFont(new Font("Arial", Font.BOLD, PEQ ? 10 : 12));
         fm = g.getFontMetrics();
         for (int f = 0; f < MODOS.length; f++) {
             Rectangle r0 = celda(0, f);

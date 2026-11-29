@@ -405,6 +405,12 @@ public class LibroGuardiaUI extends JFrame {
         javax.swing.plaf.ColorUIResource texto = new javax.swing.plaf.ColorUIResource(TEMA_TEXTO);
         javax.swing.plaf.ColorUIResource oscuro = new javax.swing.plaf.ColorUIResource(new Color(20, 28, 40));
         javax.swing.plaf.ColorUIResource linea = new javax.swing.plaf.ColorUIResource(TEMA_LINEA);
+        // Barras de progreso (Actualizar contactos, copias...): se rellenan en ámbar sobre fondo oscuro
+        UIManager.put("ProgressBar.foreground", ambar);
+        UIManager.put("ProgressBar.background", campo);
+        UIManager.put("ProgressBar.selectionBackground", ambar);   // texto sobre la parte vacía
+        UIManager.put("ProgressBar.selectionForeground", oscuro);  // texto sobre la parte llena
+        UIManager.put("ProgressBar.border", new javax.swing.plaf.BorderUIResource(BorderFactory.createLineBorder(TEMA_LINEA)));
         for (String k : new String[]{"Panel.background", "OptionPane.background", "Viewport.background", "ScrollPane.background",
                 "CheckBox.background", "RadioButton.background", "TabbedPane.background", "SplitPane.background",
                 "MenuBar.background", "Menu.background", "PopupMenu.background", "MenuItem.background",
@@ -551,7 +557,9 @@ public class LibroGuardiaUI extends JFrame {
         setSize(1350, 820);
         setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
         setLocationRelativeTo(null);
-        setExtendedState(JFrame.MAXIMIZED_BOTH);   // la aplicación se abre maximizada
+        Dimension prueba = ventanaDePrueba();
+        if (prueba != null) { setSize(prueba); setLocation(0, 0); }   // prueba de pantalla pequeña en un monitor grande
+        else setExtendedState(JFrame.MAXIMIZED_BOTH);   // la aplicación se abre maximizada
         setLayout(new BorderLayout(8, 8));
 
         // Si la base de datos todavía no existe, es un arranque "desde cero": se piden operador y radioclub
@@ -740,6 +748,33 @@ public class LibroGuardiaUI extends JFrame {
             }
         });
 
+        // Todas las ventanas que se abren (menos la principal) llevan un marco claro: así se distinguen del fondo oscuro
+        Toolkit.getDefaultToolkit().addAWTEventListener(ev -> {
+            if (ev.getID() != java.awt.event.WindowEvent.WINDOW_OPENED || ev.getSource() == this) return;
+            JRootPane rp = ev.getSource() instanceof RootPaneContainer rc ? rc.getRootPane() : null;
+            if (rp != null && rp.getBorder() == null) {
+                rp.setBorder(BorderFactory.createLineBorder(new Color(143, 166, 200), 2));
+                rp.revalidate();
+            }
+            // Que no se corte nada: si lo de dentro necesita más sitio, la ventana crece (sin pasar de la pantalla)
+            if (ev.getSource() instanceof Window w && !(w instanceof Frame f && (f.getExtendedState() & Frame.MAXIMIZED_BOTH) != 0)) {
+                SwingUtilities.invokeLater(() -> {
+                    Dimension pref = w.getPreferredSize(), act = w.getSize();
+                    Rectangle pant = w.getGraphicsConfiguration() == null ? GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds()
+                            : GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+                    int nw = Math.min(Math.max(act.width, pref.width), pant.width), nh = Math.min(Math.max(act.height, pref.height), pant.height);
+                    if (nw != act.width || nh != act.height) {
+                        w.setSize(nw, nh);
+                        Rectangle b = w.getBounds();
+                        int x = Math.max(pant.x, Math.min(b.x - (nw - act.width) / 2, pant.x + pant.width - nw));
+                        int y = Math.max(pant.y, Math.min(b.y - (nh - act.height) / 2, pant.y + pant.height - nh));
+                        w.setLocation(x, y);
+                        w.validate();
+                    }
+                });
+            }
+        }, AWTEvent.WINDOW_EVENT_MASK);
+
         // Clic izquierdo fuera del LOG (en esta ventana): se quita la selección del contacto
         Toolkit.getDefaultToolkit().addAWTEventListener(ev -> {
             if (ev.getID() != MouseEvent.MOUSE_PRESSED || !(ev instanceof MouseEvent me) || !SwingUtilities.isLeftMouseButton(me)) return;
@@ -751,6 +786,7 @@ public class LibroGuardiaUI extends JFrame {
             Component c = SwingUtilities.getDeepestComponentAt(getContentPane(), pv.x, pv.y);
             if (c == null) c = origen;
             if (scrollTabla != null && SwingUtilities.isDescendingFrom(c, scrollTabla)) return;   // dentro del LOG
+            if (c instanceof MapaQso || SwingUtilities.getAncestorOfClass(MapaQso.class, c) != null) return;   // en el mapa: mover o acercar sin perder el contacto
             if (c instanceof AbstractButton || c instanceof JComboBox || SwingUtilities.getAncestorOfClass(JComboBox.class, c) != null
                     || SwingUtilities.getAncestorOfClass(JPopupMenu.class, c) != null
                     || SwingUtilities.getAncestorOfClass(JMenuBar.class, c) != null) return;   // botones y menús pueden usar la selección
@@ -924,6 +960,17 @@ public class LibroGuardiaUI extends JFrame {
                         SwingUtilities.invokeLater(this::cargarQSOsDesdeBaseDatos);   // se deja como estaba
                         return;
                     }
+                    // Banda, modo o frecuencia de un contacto de una actividad: no se cambian aquí (punto 11)
+                    if (column >= 4 && column <= 7 && actividadDeQso(idQso) > 0) {
+                        SwingUtilities.invokeLater(() -> {
+                            cargarQSOsDesdeBaseDatos();   // se deja como estaba
+                            JOptionPane.showMessageDialog(this,
+                                    "<html><b>Esto no se cambia aquí.</b><br><br>La banda, el modo y la frecuencia de una actividad<br>"
+                                            + "se cambian en <b>Actividades → Gestión de actividades</b>:<br>elige la actividad y cámbialo allí.</html>",
+                                    "Contacto de una actividad", JOptionPane.WARNING_MESSAGE);
+                        });
+                        return;
+                    }
                     // Se apunta quién lo ha cambiado (columna "Modificado")
                     actualizarQSOEnBaseDatos(idQso, "modificado_por", operadorActual == null ? "" : operadorActual);
                     if (modeloTabla.getColumnCount() > COL_ESTANDAR_MODIFICADO) {
@@ -962,7 +1009,7 @@ public class LibroGuardiaUI extends JFrame {
         scrollTabla = new JScrollPane(tablaQSOs);
         scrollTabla.setBorder(BorderFactory.createTitledBorder("Log de QSOs (BD: " + DatabaseManager.obtenerRutaActiva() + ")"));
         // Buscador encima de la tabla: sirve para todos los LOG y actividades
-        filaBuscar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3));
+        filaBuscar = new JPanel(new FilaQueSeParte(FlowLayout.LEFT, 6, 3));   // si no cabe en una línea, baja entera sin cortarse
         filaBuscar.setBorder(BorderFactory.createEmptyBorder(4, 4, 10, 4));
         lblBuscarCB = new JLabel("Buscar:");
         lblBuscarCB.setFont(new Font("Arial", Font.BOLD, 12));
@@ -1010,6 +1057,16 @@ public class LibroGuardiaUI extends JFrame {
         btnActualizarContactos.addActionListener(e -> actualizarContactosQueFaltan());
         filaBuscar.add(Box.createHorizontalStrut(14));   // separación con la casilla de buscar
         filaBuscar.add(btnActualizarContactos);
+        // Solo en el LOG del radioclub y en sus actividades (y solo para socios con la sincronización puesta)
+        btnSyncRC = new JButton("⟳ Sincronizar con el radioclub");
+        btnSyncRC.setToolTipText("Envía tus contactos nuevos al radioclub y recoge los de los demás socios (también se hace solo cada 2 minutos)");
+        btnSyncRC.setMargin(new Insets(2, 10, 2, 10));
+        btnSyncRC.setVisible(false);
+        btnSyncRC.addActionListener(e -> {
+            if (!cuentaB26.exigirCuenta(this, "sincronizar con el radioclub")) return;
+            radioclub.sincronizarRadioclubConVentana();
+        });
+        filaBuscar.add(btnSyncRC);
         // Ver todos los contactos, solo los de HF o solo los de CB (no borra nada: solo filtra lo que se ve)
         ButtonGroup grupoVerBanda = new ButtonGroup();
         filaBuscar.add(Box.createHorizontalStrut(24));
@@ -1032,15 +1089,15 @@ public class LibroGuardiaUI extends JFrame {
         cluster.filaSobreTabla = new JPanel(new BorderLayout());
         cluster.filaSobreTabla.setOpaque(false);
         cluster.filaSobreTabla.add(filaBuscar, BorderLayout.CENTER);
-        cluster.btnClusterMapa = cat.botonSeleccion("CLUSTER BITÁCORA 26");
+        cluster.btnClusterMapa = cat.botonSeleccion("CLUSTER");
         cluster.btnClusterMapa.setFocusable(false);
         cluster.btnClusterMapa.setMargin(new Insets(3, 14, 3, 14));
-        cluster.btnClusterMapa.setToolTipText("Mostrar u ocultar debajo del mapa el Cluster de Bitácora 26");
+        cluster.btnClusterMapa.setToolTipText("Mostrar u ocultar debajo del mapa el Cluster: usuarios de Bitácora 26 y avisos de los clústeres DX");
         cluster.btnClusterMapa.addActionListener(e -> {
             cluster.clusterDesplegado = cluster.btnClusterMapa.isSelected();
             cluster.actualizarClusterIncrustado();
         });
-        JPanel huecoBtnCluster = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 3)) {
+        JPanel huecoBtnCluster = new JPanel(PANTALLA_PEQUENA ? new GridBagLayout() : new FlowLayout(FlowLayout.LEFT, 0, 3)) {   // pantalla pequeña: el radioclub centrado en la vertical
             @Override public Dimension getPreferredSize() {
                 Dimension d = super.getPreferredSize();
                 int w = cluster.envolturaDerechaRef != null && cluster.envolturaDerechaRef.getWidth() > 0 ? cluster.envolturaDerechaRef.getWidth() + 10 : d.width;
@@ -1048,12 +1105,19 @@ public class LibroGuardiaUI extends JFrame {
             }
         };
         huecoBtnCluster.setOpaque(false);
+        if (PANTALLA_PEQUENA && filaRadioclubDerecha != null) {
+            // Pantalla pequeña: sin el botón CLUSTER BITÁCORA 26; en su sitio, el radioclub
+            cluster.clusterDesplegado = false;
+            filaRadioclubDerecha.setOpaque(false);
+            huecoBtnCluster.add(filaRadioclubDerecha);
+        } else
         huecoBtnCluster.add(cluster.btnClusterMapa);
         cluster.filaSobreTabla.add(huecoBtnCluster, BorderLayout.EAST);
         zonaTabla.add(cluster.filaSobreTabla, BorderLayout.NORTH);
         SwingUtilities.invokeLater(cluster::actualizarClusterIncrustado);   // el botón CLUSTER solo sin cascada
         zonaTabla.add(scrollTabla, BorderLayout.CENTER);
-        add(zonaTabla, BorderLayout.CENTER);
+        // La parte de abajo lleva una barra a la derecha cuando no cabe (ventana pequeña o cascada abierta): la tabla nunca desaparece
+        add(new ParteDeAbajoDesplazable(zonaTabla), BorderLayout.CENTER);
 
         JPanel panelInferior = new JPanel(new BorderLayout());
         panelInferior.setBorder(BorderFactory.createEmptyBorder(5, 10, 8, 10));
@@ -1084,6 +1148,21 @@ public class LibroGuardiaUI extends JFrame {
         radioclub.lblSyncOp.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 18));
         derInferior.add(radioclub.lblSyncOp, BorderLayout.CENTER);
         derInferior.add(lblFirma, BorderLayout.EAST);
+        if (PANTALLA_PEQUENA) {
+            // Pantalla pequeña: la barra de abajo en dos líneas, para que los textos no se monten
+            panelInferior.remove(lblEstado);
+            panelInferior.remove(lblSubida);
+            panelInferior.setLayout(new GridLayout(2, 1, 0, 2));
+            JPanel lin1 = new JPanel(new BorderLayout());
+            lin1.setOpaque(false);
+            lin1.add(lblEstado, BorderLayout.WEST);
+            lin1.add(lblSubida, BorderLayout.CENTER);
+            panelInferior.add(lin1);
+            JPanel lin2 = new JPanel(new BorderLayout());
+            lin2.setOpaque(false);
+            lin2.add(derInferior, BorderLayout.WEST);
+            panelInferior.add(lin2);
+        } else
         panelInferior.add(derInferior, BorderLayout.EAST);
 
         add(panelInferior, BorderLayout.SOUTH);
@@ -1288,20 +1367,30 @@ public class LibroGuardiaUI extends JFrame {
             guardarListaOperadores(lista);
         }
 
-        // Después del operador: ¿pertenece a un radioclub? (con la clave de invitación ya se sabe)
-        int resp = invitacionInicial != null ? JOptionPane.OK_OPTION : JOptionPane.showConfirmDialog(this,
-                (cuentaB26.hayCuenta() ? "Tu cuenta todavía no lleva ningún radioclub.\n"
-                        + "(Si ya estás en un radioclub con otro ordenador, en cuanto ese ordenador sincronice con el radioclub\n"
-                        + "tu cuenta lo llevará, y este ordenador se unirá solo al abrir Bitácora 26.)\n\n" : "") +
-                "¿Perteneces a un radioclub y quieres rellenar sus datos ahora?\n\n" +
-                        "• Aceptar: se abre la configuración del radioclub.\n" +
-                        "• Cancelar: la aplicación se abre sin radioclub\n" +
-                        "  (podrás configurarlo más tarde en Mi Estación → Radioclub).",
-                "Radioclub", JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE);
-        if (resp == JOptionPane.OK_OPTION) {
+        // Después del operador: si ya trae la clave de invitación, se une a su radioclub.
+        // Si no, se le ofrece crear su radioclub o unirse con una clave (un operador nuevo NO queda como socio solo).
+        if (invitacionInicial != null) {
             radioclub.abrirDialogoConfigRadioclub();
-            // Ha dicho que pertenece al radioclub: el operador queda como socio
             if (radioclub.radioclubConfigurado()) radioclub.marcarOperadorSocio(operadorActual, leerDatosOperador(operadorActual), true);
+        } else if (!radioclub.radioclubConfigurado()) {
+            Object[] ops = {"Crear mi radioclub", "Unirme con una clave", "Ahora no"};
+            int r = JOptionPane.showOptionDialog(this,
+                    "¿Tienes radioclub?\n\n"
+                            + "• Crear mi radioclub: si eres el responsable y quieres darlo de alta en Bitácora 26.\n"
+                            + "• Unirme con una clave: si eres socio, pega la clave de invitación que te ha pasado tu radioclub.\n"
+                            + "• Ahora no: podrás hacerlo cuando quieras en Mi Estación → Radioclub.",
+                    "Radioclub", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, ops, ops[2]);
+            if (r == 0) {
+                radioclub.abrirDialogoConfigRadioclub();
+                if (radioclub.radioclubConfigurado()) radioclub.marcarOperadorSocio(operadorActual, leerDatosOperador(operadorActual), true);
+            } else if (r == 1) {
+                java.util.SortedMap<String, String> inv = radioclub.pedirClaveInvitacion(this, operadorActual);
+                if (inv != null) {
+                    invitacionInicial = inv;
+                    radioclub.abrirDialogoConfigRadioclub();
+                    if (radioclub.radioclubConfigurado()) radioclub.marcarOperadorSocio(operadorActual, leerDatosOperador(operadorActual), true);
+                }
+            }
         }
     }
 
@@ -2394,7 +2483,36 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.41";
+    static final String VERSION_APP = "1.49";
+
+    /**
+     * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
+     * y el radioclub a la derecha, debajo del mapa. Se activa sola si la pantalla mide menos de 1600×900.
+     * Para probarlo en un monitor grande: -Db26.pantallaPequena=true (probar_pantalla_pequena.bat).
+     */
+    static final boolean PANTALLA_PEQUENA = calcularPantallaPequena();
+    private JPanel filaRadioclubDerecha;
+
+    private static boolean calcularPantallaPequena() {
+        String forzar = System.getProperty("b26.pantallaPequena");
+        if (forzar != null) return Boolean.parseBoolean(forzar);
+        try {   // el sitio que de verdad tiene la ventana (ya con la escala de Windows: 1920×1080 al 125 % cuenta como 1536×864)
+            Rectangle r = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+            return r.width < 1600 || r.height < 860;
+        } catch (Exception e) { return false; }
+    }
+
+    /** Tamaño de ventana de prueba (-Db26.ventana=1366x768): simula la pantalla de un portátil. */
+    static Dimension ventanaDePrueba() {
+        String v = System.getProperty("b26.ventana");
+        if (v == null) return null;
+        try {   // en puntos reales: se pasa a la escala con la que se dibuja
+            String[] p = v.toLowerCase().split("x");
+            double esc = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice().getDefaultConfiguration().getDefaultTransform().getScaleX();
+            return new Dimension((int) Math.round(Integer.parseInt(p[0].trim()) / esc), (int) Math.round(Integer.parseInt(p[1].trim()) / esc));
+        }
+        catch (Exception e) { return null; }
+    }
 
     /** Versión del programa instalado (la pone empaquetar.bat; desde IntelliJ, la de VERSION_APP). */
     static String versionInstalada() {
@@ -2483,6 +2601,14 @@ public class LibroGuardiaUI extends JFrame {
             String etiqueta = campoTextoJson(json, "tag_name", 0);
             if (etiqueta == null) return null;
             String version = etiqueta.replaceAll("^[^0-9]+", "");
+            // Etiqueta mal escrita (p. ej. «v.147» en vez de «v1.47»): se toma la versión del título
+            // («Bitácora 26 v1.47»). Si tampoco está clara, no se ofrece actualizar (así no pide actualizar sin parar).
+            if (!version.matches("\\d{1,2}\\.\\d+([.]\\d+)*")) {
+                String titulo = campoTextoJson(json, "name", 0);
+                java.util.regex.Matcher mv = java.util.regex.Pattern.compile("(\\d{1,2}\\.\\d+)").matcher(titulo == null ? "" : titulo);
+                if (!mv.find()) return null;
+                version = mv.group(1);
+            }
             String notas = campoTextoJson(json, "body", 0);
             notas = notas == null ? "" : notas.trim();
             int posArchivo = json.indexOf("\"name\":\"" + ARCHIVO_ACTUALIZACION + "\"");
@@ -3387,6 +3513,8 @@ public class LibroGuardiaUI extends JFrame {
         itemDiplomasRecibidos.addActionListener(e -> cuentaB26.abrirDiplomasRecibidos());
         menuActividades.add(itemDiplomasRecibidos);
         barraMenu.add(menuActividades);
+        cuentaB26.menuActividades = menuActividades;
+        cuentaB26.itemDiplomasRecibidos = itemDiplomasRecibidos;
 
         barraMenu.add(cuentaB26.crearMenuQsl());   // cuenta Bitácora 26, confirmaciones y QSL
 
@@ -3531,11 +3659,21 @@ public class LibroGuardiaUI extends JFrame {
                 ConfigApp.putInt("RIG_SELECCIONADO", rigSeleccionado);
             }
             final int miSesion = ++cat.sesionCat;   // los hilos de una conexión anterior se paran solos
+            // Emisora con conexión directa: Bitácora 26 habla con ella por su puerto, sin OmniRig
+            ControlEmisora.EmisoraConfig emDirecta = cat.emisoraActiva();
+            if (emDirecta != null && emDirecta.directa()) {
+                hiloCat = new Thread(() -> conectarCatDirecto(emDirecta, automatica, miSesion), "CatDirecto");
+                hiloCat.start();
+                return;
+            }
             hiloCat = new Thread(() -> {
                 ComThread.InitSTA();
                 ActiveXComponent[] omniSoltar = new ActiveXComponent[1];
                 try {
+                    long t0 = System.currentTimeMillis();   // para el registro: cuánto tarda cada paso al conectar
+                    cat.registroCat("Conectando el CAT (pulsado el botón) · abriendo OmniRig…");
                     ActiveXComponent omnirig = new ActiveXComponent(cat.idOmniRig());
+                    cat.registroCat("OmniRig abierto en " + (System.currentTimeMillis() - t0) + " ms");
                     omniSoltar[0] = omnirig;
                     String nombreRig = "Rig" + rigSeleccionado;
 
@@ -3601,45 +3739,7 @@ public class LibroGuardiaUI extends JFrame {
 
                     while (catConectado && miSesion == cat.sesionCat) {
                         try {
-                            Dispatch rigVivo = omnirig.getProperty(nombreRig).toDispatch();
-                            // CONTROL: primero se envían las órdenes pendientes (botones de "Control emisora")
-                            cat.procesarOrdenesCat(rigVivo);
-
-                            Variant vFreq = Dispatch.get(rigVivo, "Freq");
-                            double freqHz = vFreq.changeType(Variant.VariantDouble).getDouble();
-                            cat.ultimaFreqCatHz = Math.round(freqHz);
-
-                            Variant vMode = Dispatch.get(rigVivo, "Mode");
-                            int modeInt = vMode.getInt();
-
-                            if (freqHz > 0) {
-                                final double fFinal = freqHz;
-                                String freqFormateada = String.format(java.util.Locale.GERMANY, "%,.0f", fFinal);
-                                String modoStr = convertirModoOmniRig(modeInt);
-
-                                SwingUtilities.invokeLater(() -> {
-                                    // Mientras se escribe la frecuencia a mano, no se pisa con lo que dice la emisora
-                                    boolean escribiendo = System.currentTimeMillis() - cat.ultimaCifraEscritaMs < 2000
-                                            || (cat.envioFrecuenciaEscrita != null && cat.envioFrecuenciaEscrita.isRunning());
-                                    if (escribiendo) return;
-                                    txtFreqTx.setText(freqFormateada);
-                                    txtFreqRx.setText(freqFormateada);
-                                    if (!modoStr.isEmpty()) {
-                                        cbModo.setSelectedItem(modoStr);
-                                    }
-                                    detectarBandaPorFrecuencia(fFinal);
-                                    comprobarCatContraActividad(bandaPorFrecuencia(fFinal), modoStr);
-                                });
-                            }
-                            // CONTROL: estado para la ventana "Control emisora" (si la emisora lo permite)
-                            if (cat.panelControlEmisora != null && cat.panelControlEmisora.isShowing()) {
-                                cat.leerEstadoParaControl(rigVivo, freqHz, modeInt);
-                            }
-                            // Espera de medio segundo, atendiendo las órdenes que lleguen mientras tanto
-                            for (int paso = 0; paso < 5 && catConectado; paso++) {
-                                Thread.sleep(100);
-                                if (!cat.ordenesCat.isEmpty()) cat.procesarOrdenesCat(rigVivo);
-                            }
+                            leerEmisoraUnaVez(new RigCat.RigOmni(omnirig.getProperty(nombreRig).toDispatch()));
                         } catch (InterruptedException e) {
                             break;
                         } catch (Exception ex) {
@@ -3693,6 +3793,133 @@ public class LibroGuardiaUI extends JFrame {
             btnCatToggle.setText("Conectar CAT");
             btnCatToggle.setBackground(new Color(0, 150, 0));
             actualizarEstado();
+        }
+    }
+
+
+    /** CAT directo (sin OmniRig): abre el puerto de la emisora, espera a que conteste y la va leyendo. */
+    private void conectarCatDirecto(ControlEmisora.EmisoraConfig em, boolean automatica, int miSesion) {
+        RigDirecto rig = null;
+        String donde = em.puerto + " a " + em.baudios + " baudios";
+        try {
+            long t0 = System.currentTimeMillis();
+            cat.registroCat("Conectando el CAT directo (sin OmniRig): " + em.modelo + " por " + donde + "…");
+            rig = RigDirecto.abrir(em.modelo, em.puerto, em.baudios);
+            catConectado = true;
+            boolean contesta = false;
+            for (int i = 0; i < (automatica ? 20 : 10) && miSesion == cat.sesionCat && catConectado; i++) {
+                if (rig.contesta()) { contesta = true; break; }
+                Thread.sleep(500);
+            }
+            if (miSesion != cat.sesionCat || !catConectado) return;   // el usuario pulsó el botón mientras tanto
+            if (!contesta) {
+                catConectado = false;
+                cat.sesionCat++;
+                cat.registroCat("CAT directo: la emisora no contesta por " + donde);
+                String det = "la emisora no contesta por " + donde;
+                SwingUtilities.invokeLater(() -> {
+                    if (automatica) { avisarFalloCatAutomatico(det); return; }
+                    Object[] op = {"Aceptar", "Enviar informe del fallo"};
+                    int r = JOptionPane.showOptionDialog(this,
+                            "La emisora no contesta por " + donde + ".\n\n"
+                                    + "Revisa que esté encendida y con el cable puesto, y que la velocidad sea la de su menú.\n"
+                                    + "En Mi Estación → Mis emisoras → Editar, el botón «Buscar velocidad y probar» lo comprueba.\n\n"
+                                    + "Si sigue sin funcionar, pulsa «Enviar informe del fallo» y lo revisamos.",
+                            "CAT sin conectar", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, op, op[0]);
+                    if (r == 1) cat.enviarInformeCat(this);
+                    btnCatToggle.setText("Conectar CAT");
+                    btnCatToggle.setBackground(new Color(0, 150, 0));
+                    actualizarEstado();
+                });
+                return;
+            }
+            RigDirecto.actual = rig;
+            cat.registroCat("CAT directo conectado (conexión " + miSesion + ") en " + (System.currentTimeMillis() - t0) + " ms · " + em.modelo + " por " + donde);
+            SwingUtilities.invokeLater(() -> { if (cat.esFt891EnUso()) cat.marcarVfo(false); });
+            cat.iniciarLecturaEmisora(rigSeleccionado, miSesion);
+            SwingUtilities.invokeLater(() -> {
+                btnCatToggle.setText("Desconectar CAT");
+                btnCatToggle.setBackground(new Color(200, 0, 0));
+                lblEstado.setText("CAT Conectado directo a la emisora (" + em.puerto + ")");
+            });
+            while (catConectado && miSesion == cat.sesionCat) {
+                try {
+                    leerEmisoraUnaVez(rig);
+                } catch (InterruptedException e) {
+                    break;
+                } catch (Exception ex) {
+                    ex.printStackTrace();
+                    Thread.sleep(500);
+                }
+            }
+            // Seguridad: si se había pulsado SEND, al desconectar la emisora vuelve a recepción
+            if (cat.txPedidoSend || cat.txDigitales) {
+                cat.txPedidoSend = false;
+                cat.txDigitales = false;
+                try { rig.put("Tx", ControlEmisora.PM_RX); } catch (Throwable ignored) { }
+            }
+        } catch (InterruptedException ignored) {
+        } catch (Throwable e) {
+            cat.registroCat("CAT directo: no se pudo conectar por " + donde + ": " + e.getMessage());
+            catConectado = false;
+            String msg = e.getMessage();
+            SwingUtilities.invokeLater(() -> {
+                if (automatica) { avisarFalloCatAutomatico(msg); return; }
+                Object[] op = {"Aceptar", "Enviar informe del fallo"};
+                int r = JOptionPane.showOptionDialog(this,
+                        "No se pudo conectar con la emisora por " + em.puerto + ".\n\n" + msg
+                                + "\n\nSi no sabes por qué, pulsa «Enviar informe del fallo» y lo revisamos.",
+                        "Error CAT", JOptionPane.DEFAULT_OPTION, JOptionPane.ERROR_MESSAGE, null, op, op[0]);
+                if (r == 1) cat.enviarInformeCat(this);
+                btnCatToggle.setText("Conectar CAT");
+                btnCatToggle.setBackground(new Color(0, 150, 0));
+                actualizarEstado();
+            });
+        } finally {
+            if (rig != null) {
+                try { Thread.sleep(150); } catch (InterruptedException ignored) { }   // que salga la última orden (RX)
+                rig.cerrar();
+            }
+        }
+    }
+
+    /** Una vuelta de la lectura del CAT: órdenes pendientes, frecuencia y modo, y medio segundo de espera. */
+    private void leerEmisoraUnaVez(RigCat rigVivo) throws InterruptedException {
+        // CONTROL: primero se envían las órdenes pendientes (botones de "Control emisora")
+        cat.procesarOrdenesCat(rigVivo);
+
+        double freqHz = rigVivo.getDouble("Freq");
+        cat.ultimaFreqCatHz = Math.round(freqHz);
+
+        int modeInt = rigVivo.getInt("Mode");
+
+        if (freqHz > 0) {
+            final double fFinal = freqHz;
+            String freqFormateada = String.format(java.util.Locale.GERMANY, "%,.0f", fFinal);
+            String modoStr = convertirModoOmniRig(modeInt);
+
+            SwingUtilities.invokeLater(() -> {
+                // Mientras se escribe la frecuencia a mano, no se pisa con lo que dice la emisora
+                boolean escribiendo = System.currentTimeMillis() - cat.ultimaCifraEscritaMs < 2000
+                        || (cat.envioFrecuenciaEscrita != null && cat.envioFrecuenciaEscrita.isRunning());
+                if (escribiendo) return;
+                txtFreqTx.setText(freqFormateada);
+                txtFreqRx.setText(freqFormateada);
+                if (!modoStr.isEmpty()) {
+                    cbModo.setSelectedItem(modoStr);
+                }
+                detectarBandaPorFrecuencia(fFinal);
+                comprobarCatContraActividad(bandaPorFrecuencia(fFinal), modoStr);
+            });
+        }
+        // CONTROL: estado para la ventana "Control emisora" (si la emisora lo permite)
+        if (cat.panelControlEmisora != null && cat.panelControlEmisora.isShowing()) {
+            cat.leerEstadoParaControl(rigVivo, freqHz, modeInt);
+        }
+        // Espera de medio segundo, atendiendo las órdenes que lleguen mientras tanto
+        for (int paso = 0; paso < 5 && catConectado; paso++) {
+            Thread.sleep(100);
+            if (!cat.ordenesCat.isEmpty()) cat.procesarOrdenesCat(rigVivo);
         }
     }
 
@@ -4756,7 +4983,11 @@ public class LibroGuardiaUI extends JFrame {
         mostrar.accept("");
         dialogo.add(centro, BorderLayout.CENTER);
         dialogo.add(abajo, BorderLayout.SOUTH);
-        dialogo.setSize(640, 480);
+        // Tamaño según su contenido, para que no se corte nada (sin pasar del tamaño de la pantalla)
+        dialogo.pack();
+        java.awt.Rectangle pantallaSO = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        dialogo.setSize(Math.min(Math.max(640, dialogo.getWidth() + 20), pantallaSO.width - 40),
+                Math.min(Math.max(480, dialogo.getHeight() + 20), pantallaSO.height - 40));
         dialogo.setLocationRelativeTo(this);
         dialogo.setVisible(true);
     }
@@ -4961,7 +5192,7 @@ public class LibroGuardiaUI extends JFrame {
                 try (ResultSet rs = pstmt.executeQuery();
                      FileWriter writer = new FileWriter(archivoTemp)) {
 
-                    writer.write("ADIF Export for Activity " + actividad + " generated by Bitacora 26 EA4IXR\n");
+                    writer.write("ADIF Export for Activity " + actividad + " generated by Bitacora 26\n");
                     writer.write("<ADIF_VER:5>3.1.4\n");
                     writer.write("<EOH>\n\n");
 
@@ -5359,6 +5590,23 @@ public class LibroGuardiaUI extends JFrame {
 
     // ===================== ACTUALIZAR CONTACTOS: rellenar los datos que faltan =====================
     private JButton btnActualizarContactos;
+    private JButton btnSyncRC;
+
+    /** El botón «Sincronizar con el radioclub» solo se ve en el LOG del radioclub y en las actividades del radioclub. */
+    private void actualizarBotonSyncRC() {
+        if (btnSyncRC == null) return;
+        boolean ver = false;
+        try {
+            if (radioclub.syncActivo() && !esVistaBandaCiudadanaSeleccionada()) {
+                int num = obtenerNumeralDeActividadDesdeSeleccion();
+                ver = num > 0 ? radioclub.esActividadDelRadioclub(num) : radioclub.esVistaRadioclubSeleccionada();
+            }
+        } catch (Exception ignored) { }
+        if (btnSyncRC.isVisible() != ver) {
+            btnSyncRC.setVisible(ver);
+            btnSyncRC.getParent().revalidate();
+        }
+    }
 
     /**
      * Botón "Actualizar contactos": en el log o actividad que se está viendo, busca los datos que faltan
@@ -6089,7 +6337,8 @@ public class LibroGuardiaUI extends JFrame {
         JFileChooser fileChooser = new JFileChooser();
         fileChooser.setDialogTitle("Exportar " + NOMBRE_VISIBLE + " a ADIF");
         fileChooser.setFileFilter(new FileNameExtensionFilter("Ficheros ADIF (*.adi)", "adi"));
-        fileChooser.setSelectedFile(new File("libro_guardia_ea4ixr.adi"));
+        String indExp = (operadorActual == null ? "" : operadorActual).toLowerCase().replaceAll("[^a-z0-9]+", "_").replaceAll("^_+|_+$", "");
+        fileChooser.setSelectedFile(new File(indExp.isEmpty() ? "libro_guardia.adi" : "libro_guardia_" + indExp + ".adi"));
 
         int seleccion = fileChooser.showSaveDialog(this);
         if (seleccion == JFileChooser.APPROVE_OPTION) {
@@ -6145,7 +6394,7 @@ public class LibroGuardiaUI extends JFrame {
                 try (ResultSet rs = pstmt.executeQuery();
                      FileWriter writer = new FileWriter(archivoDestino)) {
 
-                    writer.write("ADIF Export generated by Bitacora 26 EA4IXR\n");
+                    writer.write("ADIF Export generated by Bitacora 26\n");
                     writer.write("<ADIF_VER:5>3.1.4\n");
                     writer.write("<EOH>\n\n");
 
@@ -6921,7 +7170,7 @@ public class LibroGuardiaUI extends JFrame {
                 cat.ultimaCifraEscritaMs = System.currentTimeMillis();   // que la lectura del CAT no lo pise antes de cambiar
                 cat.enviarOrden("actividad: " + modo, rig -> {
                     cat.ponerFrecuenciaEmisora(rig, (int) hz);
-                    if (codigo != 0) Dispatch.put(rig, "Mode", new Variant(codigo));
+                    if (codigo != 0) rig.put("Mode", codigo);
                 });
             }
         }
@@ -7508,6 +7757,7 @@ public class LibroGuardiaUI extends JFrame {
         lblInfo.setBorder(BorderFactory.createEmptyBorder(10, 10, 0, 10));
 
         JTabbedPane pestanas = new JTabbedPane();
+        estiloPestanas(pestanas);
 
         Map<String, Integer> puntosBandas = cargarPuntosPorTipo(actividad, "BANDA");
         Map<String, Integer> puntosModos = cargarPuntosPorTipo(actividad, "MODO");
@@ -7523,7 +7773,10 @@ public class LibroGuardiaUI extends JFrame {
         Map<String, JComboBox<Integer>> combosModos = new LinkedHashMap<>();
         JPanel panelModos = crearPanelPuntosConChecks(
                 MODOS_PUNTOS, puntosModos, checksModos, combosModos);
-        pestanas.addTab("Modos", new JScrollPane(panelModos));
+        JPanel modosArriba = new JPanel(new BorderLayout());   // pegado arriba, sin hueco encima
+        modosArriba.add(panelModos, BorderLayout.NORTH);
+        modosArriba.setBackground(panelModos.getBackground());
+        pestanas.addTab("Modos", new JScrollPane(modosArriba));
 
         List<FilaEspecial> filasEspeciales = new ArrayList<>();
 
@@ -8662,8 +8915,8 @@ public class LibroGuardiaUI extends JFrame {
         // ---- Contacto ----
         txtIndicativo.setFont(new Font("Arial", Font.BOLD, 16));
         txtIndicativo.setColumns(10);
-        panelNombreContenedor.setPreferredSize(new Dimension(190, txtNombre.getPreferredSize().height));
-        txtQth.setPreferredSize(new Dimension(200, txtQth.getPreferredSize().height));
+        panelNombreContenedor.setPreferredSize(new Dimension(PANTALLA_PEQUENA ? 165 : 190, txtNombre.getPreferredSize().height));
+        txtQth.setPreferredSize(new Dimension(PANTALLA_PEQUENA ? 160 : 200, txtQth.getPreferredSize().height));
         txtGrid.setColumns(6);
         JPanel contacto = new JPanel(new GridBagLayout());
         contacto.setOpaque(false);
@@ -8684,7 +8937,7 @@ public class LibroGuardiaUI extends JFrame {
                 crearElementoFormulario("RST S", txtRstSent),
                 crearElementoFormulario("RST R", txtRstRcvd));
         // Debajo de QTH, Grid y RST: el comentario del contacto (en la misma celda, para no mover lo demás)
-        txtComentario.setPreferredSize(new Dimension(340, txtComentario.getPreferredSize().height));
+        txtComentario.setPreferredSize(new Dimension(PANTALLA_PEQUENA ? 300 : 340, txtComentario.getPreferredSize().height));
         JPanel filaC3 = grupoFormulario(crearElementoFormulario("Comentario", txtComentario));
         JPanel filasC23 = new JPanel();
         filasC23.setOpaque(false);
@@ -8722,6 +8975,7 @@ public class LibroGuardiaUI extends JFrame {
         bloqueDial.add(huecoSend, BorderLayout.CENTER);
         // SEND a la misma altura (y con el mismo alto) que la fila de VFO A, VFO B...
         Runnable alinearSend = () -> {
+            if (PANTALLA_PEQUENA) return;   // en pantalla pequeña SEND va justo debajo del mando
             if (cat.btnVfoA == null || !cat.btnVfoA.isShowing() || !bloqueDial.isShowing()) return;
             Point pv = SwingUtilities.convertPoint(cat.btnVfoA.getParent(), cat.btnVfoA.getLocation(), bloqueDial);
             int hueco = Math.max(6, pv.y - filaFino.getHeight());
@@ -8739,12 +8993,43 @@ public class LibroGuardiaUI extends JFrame {
         };
         bloqueDial.addComponentListener(vigilarSend);
         SwingUtilities.invokeLater(() -> { if (cat.btnVfoA != null) cat.btnVfoA.addComponentListener(vigilarSend); alinearSend.run(); });
+        if (PANTALLA_PEQUENA) {
+            // Pantalla pequeña: DOWN y UP encima del mando y SEND debajo, todo en la misma columna
+            contacto.remove(cat.dialSintonia);
+            bloqueDial.removeComponentListener(vigilarSend);
+            bloqueDial.removeAll();
+            huecoSend.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
+            cat.btnSend.setPreferredSize(new Dimension(58, 28));
+            JPanel filaFinoArriba = new JPanel(new BorderLayout());
+            filaFinoArriba.setOpaque(false);
+            filaFinoArriba.setBorder(BorderFactory.createEmptyBorder(0, 0, 6, 0));
+            filaFinoArriba.add(filaFino, BorderLayout.CENTER);
+            cat.dialSintonia.setPreferredSize(new Dimension(88, 88));
+            cat.dialSintonia.setMinimumSize(new Dimension(88, 88));
+            huecoSend.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 0));
+            filaFinoArriba.setBorder(BorderFactory.createEmptyBorder(0, 0, 4, 0));
+            JPanel dialCentro = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
+            dialCentro.setOpaque(false);
+            dialCentro.add(cat.dialSintonia);
+            bloqueDial.setLayout(new BoxLayout(bloqueDial, BoxLayout.Y_AXIS));
+            for (JComponent c : new JComponent[]{filaFinoArriba, dialCentro, huecoSend}) {
+                c.setAlignmentX(Component.CENTER_ALIGNMENT);
+                c.setMaximumSize(new Dimension(Integer.MAX_VALUE, c.getPreferredSize().height));
+                bloqueDial.add(c);
+            }
+            GridBagConstraints gp = new GridBagConstraints();
+            gp.gridx = 1; gp.gridy = 0; gp.gridheight = 4;
+            gp.insets = new Insets(0, 14, 0, 0);
+            gp.anchor = GridBagConstraints.NORTH;
+            contacto.add(bloqueDial, gp);
+        } else {
         GridBagConstraints gf = new GridBagConstraints();
         gf.gridx = 1; gf.gridy = 3;
         gf.insets = new Insets(4, 14, 0, 0);
         gf.anchor = GridBagConstraints.NORTH;
         gf.fill = GridBagConstraints.HORIZONTAL;
         contacto.add(bloqueDial, gf);
+        }
 
         // ---- Radioclub (logo, casilla e indicativo) y diploma ----
         lblLogoRC = new JLabel();
@@ -8867,6 +9152,14 @@ public class LibroGuardiaUI extends JFrame {
         filaRC.add(colQrzBandera, gr);
         gk.gridy = 3;
         gk.fill = GridBagConstraints.HORIZONTAL;
+        if (PANTALLA_PEQUENA) {
+            // Pantalla pequeña: el radioclub va a la derecha, debajo del mapa; aquí solo QRZ y la bandera
+            // (el logo de QRZ y la bandera se quedan junto al radioclub, debajo del mapa)
+            filaRC.remove(colQrzBandera);
+            gr.gridx = 2; gr.gridy = 0; gr.weightx = 0; gr.insets = new Insets(0, 10, 0, 0);
+            filaRC.add(colQrzBandera, gr);
+            filaRadioclubDerecha = filaRC;
+        } else
         contacto.add(filaRC, gk);
         gk.fill = GridBagConstraints.NONE;
         gk.gridy = 4;
@@ -8956,28 +9249,42 @@ public class LibroGuardiaUI extends JFrame {
         panelPrincipal.add(envolturaFrontal, BorderLayout.CENTER);
         // La zona de la derecha (MAPA, emisoras, CANALES CB) no cambia de tamaño al abrir la cascada:
         // mide lo mismo que sin ella y se queda arriba (el hueco que sobra queda debajo)
-        JPanel zonaDerecha = cat.crearZonaDerecha(marcoMapa);
+        JPanel zonaDerecha0 = cat.crearZonaDerecha(marcoMapa);
+        JPanel zonaDerecha = zonaDerecha0;
+        if (false && PANTALLA_PEQUENA && filaRadioclubDerecha != null) {
+            zonaDerecha = new JPanel(new BorderLayout(0, 6));
+            zonaDerecha.setOpaque(false);
+            zonaDerecha.add(zonaDerecha0, BorderLayout.CENTER);
+            filaRadioclubDerecha.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(TEMA_LINEA, 1, true), BorderFactory.createEmptyBorder(6, 8, 6, 8)));
+            filaRadioclubDerecha.setOpaque(true);
+            filaRadioclubDerecha.setBackground(TEMA_FONDO);
+            zonaDerecha.add(filaRadioclubDerecha, BorderLayout.SOUTH);
+            filaRadioclubDerecha.setVisible(!ConfigApp.get("RADIOCLUB_NOMBRE", "").trim().isEmpty());
+        }
+        final JPanel zonaDerechaF = zonaDerecha;
         JPanel envolturaDerecha = new JPanel(null) {
             @Override public Dimension getPreferredSize() {
                 // La misma altura en todas las actividades: la que tiene en el LOG (BANDA CIUDADANA es más baja a la izquierda)
-                Dimension d = zonaDerecha.getPreferredSize();
+                Dimension d = zonaDerechaF.getPreferredSize();
                 int alto = Math.max(d.height, cat.alturaZonaDerecha);
+                if (PANTALLA_PEQUENA) alto = envolturaFrontal.getPreferredSize().height;   // pantalla pequeña: no estira la parte de la izquierda
                 // Cluster desplegado sin cascada: se hace sitio debajo del mapa
                 if (cluster.clusterDesplegado && !cluster.cascadaAbierta()) alto += cluster.ALTO_CLUSTER_MAPA + 6;
                 return new Dimension(d.width, alto);
             }
-            @Override public Dimension getMinimumSize() { return zonaDerecha.getMinimumSize(); }
+            @Override public Dimension getMinimumSize() { return zonaDerechaF.getMinimumSize(); }
             @Override public void doLayout() {
                 int h = getHeight();
                 if (cat.panelCascada != null && cat.panelCascada.isVisible()) h -= cat.panelCascada.getHeight() + 6;
                 else if (cluster.clusterDesplegado) h -= cluster.ALTO_CLUSTER_MAPA + 6;   // el hueco del cluster no cuenta como altura del mapa
-                if (!esVistaBandaCiudadanaSeleccionada() && h > cat.alturaZonaDerecha && h > 150 && h < 600) {
+                if (!PANTALLA_PEQUENA && !esVistaBandaCiudadanaSeleccionada() && h > cat.alturaZonaDerecha && h > 150 && h < 600) {
                     cat.alturaZonaDerecha = h;   // se recuerda la altura del LOG
                     ConfigApp.put("ALTURA_ZONA_DERECHA", String.valueOf(h));
                     SwingUtilities.invokeLater(() -> { revalidate(); repaint(); });
                 }
-                h = Math.min(getHeight(), Math.max(h, Math.max(zonaDerecha.getPreferredSize().height, cat.alturaZonaDerecha)));
-                zonaDerecha.setBounds(0, 0, getWidth(), Math.max(60, h));
+                h = Math.min(getHeight(), Math.max(h, Math.max(zonaDerechaF.getPreferredSize().height, PANTALLA_PEQUENA ? 0 : cat.alturaZonaDerecha)));
+                zonaDerechaF.setBounds(0, 0, getWidth(), Math.max(60, h));
                 // Cluster debajo del mapa: con la cascada abierta (en el hueco que queda) o si se ha desplegado
                 if (cluster.panelClusterMapa != null) {
                     int y = Math.max(60, h) + 6, alto = getHeight() - y;
@@ -8997,6 +9304,82 @@ public class LibroGuardiaUI extends JFrame {
         // Al arrancar ya se ven los indicativos del radioclub (sin tener que cambiar de LOG)
         SwingUtilities.invokeLater(radioclub::actualizarControlesRadioclub);
         return panelPrincipal;
+    }
+
+    /**
+     * Pantalla pequeña: la parte de abajo (buscador, cuadro PH/CW/DIG y tabla) con una barra a la derecha.
+     * La tabla nunca baja de un alto mínimo; si no cabe, se mueve todo con la barra.
+     */
+    static class ParteDeAbajoDesplazable extends JScrollPane {
+        static final int ALTO_MINIMO = 300;
+        ParteDeAbajoDesplazable(JComponent contenido) {
+            super(VERTICAL_SCROLLBAR_AS_NEEDED, HORIZONTAL_SCROLLBAR_NEVER);
+            JPanel vista = new Vista();
+            vista.setOpaque(false);
+            vista.add(contenido, BorderLayout.CENTER);
+            setViewportView(vista);
+            setBorder(null);
+            setOpaque(false);
+            getViewport().setOpaque(false);
+            getVerticalScrollBar().setUnitIncrement(24);
+        }
+        private static class Vista extends JPanel implements Scrollable {
+            Vista() { super(new BorderLayout()); }
+            @Override public Dimension getPreferredSize() { Dimension d = super.getPreferredSize(); return new Dimension(d.width, Math.max(ALTO_MINIMO, d.height)); }
+            @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
+            @Override public int getScrollableUnitIncrement(Rectangle r, int o, int d) { return 24; }
+            @Override public int getScrollableBlockIncrement(Rectangle r, int o, int d) { return r.height; }
+            @Override public boolean getScrollableTracksViewportWidth() { return true; }
+            @Override public boolean getScrollableTracksViewportHeight() { return getParent() != null && getParent().getHeight() >= ALTO_MINIMO; }
+        }
+    }
+
+    /** FlowLayout que, si no cabe todo en una línea, baja a la siguiente y deja sitio para ella (no recorta). */
+    static class FilaQueSeParte extends FlowLayout {
+        FilaQueSeParte(int align, int hgap, int vgap) { super(align, hgap, vgap); }
+        private int altoAnterior = -1, anchoAnterior = -1;
+        @Override public void layoutContainer(Container c) {
+            super.layoutContainer(c);
+            // Solo cuando cambia el ANCHO de la fila (la ventana se estrecha o se ensancha) se mira si hacen falta
+            // una o dos líneas. Así no se queda recolocando la ventana sin parar (eso frenaba la cascada).
+            int ancho = c.getWidth();
+            if (ancho == anchoAnterior) return;
+            anchoAnterior = ancho;
+            int alto = preferredLayoutSize(c).height;
+            if (alto != altoAnterior) {
+                altoAnterior = alto;
+                SwingUtilities.invokeLater(() -> { Container p = c.getParent(); if (p != null) { p.revalidate(); p.repaint(); } });
+            }
+        }
+        @Override public Dimension preferredLayoutSize(Container c) { return medir(c, true); }
+        @Override public Dimension minimumLayoutSize(Container c) { Dimension d = medir(c, false); d.width -= getHgap() + 1; return d; }
+        private Dimension medir(Container c, boolean pref) {
+            synchronized (c.getTreeLock()) {
+                int ancho = c.getWidth();
+                Container p = c;
+                while (p.getParent() != null && (ancho == 0 || p.getParent().getLayout() instanceof BorderLayout)) {
+                    // dentro de un BorderLayout (centro con algo al lado) se mide con el sitio que de verdad queda
+                    Container padre = p.getParent();
+                    if (ancho == 0) { ancho = padre.getWidth(); p = padre; continue; }
+                    break;
+                }
+                if (ancho == 0) ancho = Integer.MAX_VALUE;
+                Insets in = c.getInsets();
+                int max = ancho - in.left - in.right - getHgap() * 2;
+                int w = 0, h = 0, filaW = 0, filaH = 0;
+                for (Component k : c.getComponents()) {
+                    if (!k.isVisible()) continue;
+                    Dimension d = pref ? k.getPreferredSize() : k.getMinimumSize();
+                    if (filaW + d.width > max && filaW > 0) { w = Math.max(w, filaW); h += filaH + getVgap(); filaW = 0; filaH = 0; }
+                    if (filaW > 0) filaW += getHgap();
+                    filaW += d.width;
+                    filaH = Math.max(filaH, d.height);
+                }
+                w = Math.max(w, filaW);
+                h += filaH + getVgap() * 2 + in.top + in.bottom;
+                return new Dimension(w + in.left + in.right + getHgap() * 2, h);
+            }
+        }
     }
 
     /** Varios campos juntos en una misma celda del formulario. */
@@ -9594,6 +9977,7 @@ public class LibroGuardiaUI extends JFrame {
                             ps.executeUpdate();
                         }
                     }
+                    if (modoRadioclub || (actividadNumeral > 0 && radioclub.esActividadDelRadioclub(actividadNumeral))) radioclub.sincronizarPronto();
                     return;
                 }
             }
@@ -9633,6 +10017,8 @@ public class LibroGuardiaUI extends JFrame {
             }
             subirQsoAutomatico(uuid);   // a los servicios online que tengan marcada la casilla
             cuentaB26.contactoGuardado();   // Bitácora 26: se sube enseguida y, si está marcado, se manda mi QSL
+            // Contacto del radioclub (LOG Radioclub o actividad del radioclub): se envía al radioclub en ese momento
+            if (delRadioclub || (actividadNumeral > 0 && radioclub.esActividadDelRadioclub(actividadNumeral))) radioclub.sincronizarPronto();
             // Diploma automático: si el diploma de la actividad está configurado así, se crea al añadir el contacto
             if (actividadNumeral > 0 && "AUTO".equals(ConfigApp.get("DIPLOMA_MODO_" + actividadNumeral, ""))) {
                 Map<String, String> qsoDip = new HashMap<>();
@@ -9824,6 +10210,7 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     void cargarQSOsDesdeBaseDatos() {
+        actualizarBotonSyncRC();
         if (esVistaBandaCiudadanaSeleccionada()) {
             cargarVistaBandaCiudadana();
             return;
@@ -9997,6 +10384,64 @@ public class LibroGuardiaUI extends JFrame {
             conn.setAutoCommit(autoCommit);
         }
         return anadidos;
+    }
+
+
+    /** Pestañas con el mismo dibujo que las del Cluster (Todos, Bitácora 26…): redondeadas, la elegida en ámbar. */
+    static void estiloPestanas(JTabbedPane tp) {
+        final Color fondoSel = new Color(13, 20, 31), fondo = new Color(22, 31, 46), borde = new Color(38, 51, 72),
+                bordeSel = new Color(62, 80, 108), texto = new Color(222, 229, 238);
+        tp.setFont(new Font("Dialog", Font.BOLD, 12));
+        tp.setUI(new javax.swing.plaf.basic.BasicTabbedPaneUI() {
+            @Override protected void installDefaults() {
+                super.installDefaults();
+                tabInsets = new Insets(7, 16, 7, 16);
+                selectedTabPadInsets = new Insets(0, 0, 0, 0);
+                tabAreaInsets = new Insets(6, 8, 0, 8);
+                contentBorderInsets = new Insets(1, 0, 0, 0);
+            }
+            @Override protected int calculateTabHeight(int pl, int i, int fh) { return Math.max(30, super.calculateTabHeight(pl, i, fh)); }
+            @Override protected void paintTabBackground(Graphics g0, int pl, int i, int x, int y, int w, int h, boolean sel) {
+                Graphics2D g = (Graphics2D) g0.create();
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setColor(sel ? fondoSel : fondo);
+                g.fillRoundRect(x + 1, y, w - 3, h + 8, 10, 10);
+                g.dispose();
+            }
+            @Override protected void paintTabBorder(Graphics g0, int pl, int i, int x, int y, int w, int h, boolean sel) {
+                Graphics2D g = (Graphics2D) g0.create();
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setClip(x, y, w, h);
+                g.setColor(sel ? bordeSel : borde);
+                g.drawRoundRect(x + 1, y, w - 3, h + 8, 10, 10);
+                g.dispose();
+            }
+            @Override protected void paintText(Graphics g0, int pl, Font f, FontMetrics fm, int i, String t, Rectangle r, boolean sel) {
+                Graphics2D g = (Graphics2D) g0.create();
+                g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                g.setFont(f);
+                g.setColor(!tp.isEnabledAt(i) ? borde : sel ? TEMA_AMBAR : texto);
+                g.drawString(t, r.x, r.y + fm.getAscent());
+                g.dispose();
+            }
+            @Override protected void paintFocusIndicator(Graphics g, int pl, Rectangle[] r, int i, Rectangle ir, Rectangle tr, boolean sel) { }
+            @Override protected void paintContentBorder(Graphics g, int pl, int sel) {
+                g.setColor(borde);
+                int y = calculateTabAreaHeight(pl, runCount, maxTabHeight);
+                g.fillRect(0, y, tp.getWidth(), 1);
+            }
+        });
+    }
+
+    /** Numeral de la actividad a la que pertenece un contacto (0 si no es de ninguna). */
+    private static int actividadDeQso(int id) {
+        try (Connection conn = DatabaseManager.conectar();
+             PreparedStatement ps = conn.prepareStatement("SELECT COALESCE(actividad_numeral, 0) FROM qsos WHERE id = ?")) {
+            ps.setInt(1, id);
+            try (ResultSet rs = ps.executeQuery()) { return rs.next() ? rs.getInt(1) : 0; }
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     private static String indicativoDeQso(int id) {
@@ -10772,7 +11217,10 @@ public class LibroGuardiaUI extends JFrame {
     void actualizarEstado() {
         int total = modeloTabla.getRowCount();
         String estadoCat;
-        if (catConectado) {
+        ControlEmisora.EmisoraConfig emCat = ControlEmisora.emisoraActiva();
+        if (emCat != null && emCat.directa()) {
+            estadoCat = "CAT directo: " + (catConectado ? "Conectado" : "Desconectado") + " (" + emCat.puerto + ")";
+        } else if (catConectado) {
             estadoCat = "CAT OmniRig: Conectado (Rig " + rigSeleccionado + ")";
         } else {
             estadoCat = "CAT OmniRig: Desconectado (Rig " + rigSeleccionado + " seleccionado)";
@@ -11104,9 +11552,12 @@ public class LibroGuardiaUI extends JFrame {
     static class PanelCascada extends JPanel {
         static final int ALTO_ESCALA = 14, ALTO_PIE = 14;
         /** Alto del espectro: más grande si la cascada es alta. */
-        private int altoEsp() { return getHeight() >= 230 ? 74 : 46; }
+        private int altoEsp() { return getHeight() >= 230 ? 74 : getHeight() >= 160 ? 46 : 34; }
         /** Alto total de la cascada (se cambia arrastrando su borde de abajo). */
-        private int altoTotal = Math.max(130, Math.min(700, ConfigApp.getInt("CASCADA_ALTO", 280)));
+        // En pantallas pequeñas la cascada es la mitad de alta (y se guarda aparte), para que se vea el log
+        private static final String CLAVE_ALTO = PANTALLA_PEQUENA ? "CASCADA_ALTO_PEQ" : "CASCADA_ALTO";
+        private static final int ALTO_MIN = PANTALLA_PEQUENA ? 90 : 130, ALTO_MAX = PANTALLA_PEQUENA ? 400 : 700;
+        private int altoTotal = Math.max(ALTO_MIN, Math.min(ALTO_MAX, ConfigApp.getInt(CLAVE_ALTO, PANTALLA_PEQUENA ? 130 : 280)));
         private boolean arrastrandoBorde = false;
         private int yInicioArrastre, altoInicioArrastre;
         // Vista desplazada: arrastrando con el botón izquierdo se ve otra zona SIN cambiar la frecuencia de la emisora
@@ -11115,17 +11566,27 @@ public class LibroGuardiaUI extends JFrame {
         private int xInicioVista;
         private double vistaInicio;
         /** Lo más que se puede desplazar la vista (el RTL-SDR recoge ±100 kHz alrededor de la FI). */
-        double vistaMaxima() { return Math.max(0, 95_000 - anchoHz / 2); }
+        double vistaMaxima() { return modoAudio ? 0 : Math.max(0, 95_000 - anchoHz / 2); }
         private BufferedImage cascada;           // historia (una fila por línea)
         private float[] espectro;                 // última línea suavizada (dB)
         private volatile long centroHz = 0;       // frecuencia de la emisora (0 = desconocida)
         private long centroDibujado = Long.MIN_VALUE;
         private volatile double anchoHz = 60_000; // ancho visible total
         private volatile String modo = "";
+        /** Cascada de audio (emisora sin FI): la escala va de 0 a 3.000 Hz de sonido y no sigue al dial. */
+        private volatile boolean modoAudio = false;
+        void setModoAudio(boolean a) { if (a != modoAudio) { modoAudio = a; vistaHz = 0; reiniciar(); } }
+        boolean modoAudio() { return modoAudio; }
+        /** En LSB (y SSB por debajo de 10 MHz) el sonido va al revés que la frecuencia. */
+        private boolean audioInvertido() {
+            String m = modo == null ? "" : modo.toUpperCase();
+            return m.equals("LSB") || (m.equals("SSB") && centroHz > 0 && centroHz < 10_000_000);
+        }
         private volatile String aviso = "Pulsa el botón Cascada para empezar";
         private volatile String pie = "";
         private Point raton;
         java.util.function.LongConsumer alPinchar;
+        java.util.function.LongConsumer alPincharAudio;   // pinchar en la cascada de audio (Hz de sonido)
         java.util.function.IntConsumer alRueda;     // rueda: mover la frecuencia (como el dial)
         java.util.function.IntConsumer alZoom;      // Ctrl + rueda: acercar / alejar
 
@@ -11134,7 +11595,7 @@ public class LibroGuardiaUI extends JFrame {
             setBackground(new Color(8, 14, 26));
             setBorder(BorderFactory.createLineBorder(new Color(58, 74, 100)));
             setPreferredSize(new Dimension(400, altoTotal));   // el alto se cambia arrastrando el borde de abajo
-            setMinimumSize(new Dimension(200, 172));
+            setMinimumSize(new Dimension(200, PANTALLA_PEQUENA ? ALTO_MIN : 172));
             setCursor(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR));
             MouseAdapter m = new MouseAdapter() {
                 @Override public void mouseMoved(MouseEvent e) {
@@ -11169,9 +11630,9 @@ public class LibroGuardiaUI extends JFrame {
                         return;
                     }
                     if (!arrastrandoBorde) return;
-                    altoTotal = Math.max(130, Math.min(700, altoInicioArrastre + e.getYOnScreen() - yInicioArrastre));
+                    altoTotal = Math.max(ALTO_MIN, Math.min(ALTO_MAX, altoInicioArrastre + e.getYOnScreen() - yInicioArrastre));
                     setPreferredSize(new Dimension(getPreferredSize().width, altoTotal));
-                    setMinimumSize(new Dimension(200, Math.min(altoTotal, 172)));
+                    setMinimumSize(new Dimension(200, Math.min(altoTotal, PANTALLA_PEQUENA ? ALTO_MIN : 172)));
                     revalidate();
                     Container top = getTopLevelAncestor();
                     if (top != null) top.validate();
@@ -11184,10 +11645,14 @@ public class LibroGuardiaUI extends JFrame {
                     }
                     if (!arrastrandoBorde) return;
                     arrastrandoBorde = false;
-                    ConfigApp.putInt("CASCADA_ALTO", altoTotal);
+                    ConfigApp.putInt(CLAVE_ALTO, altoTotal);
                 }
                 @Override public void mouseExited(MouseEvent e) { raton = null; repaint(); }
                 @Override public void mouseClicked(MouseEvent e) {
+                    if (modoAudio) {   // cascada de audio: pinchar en una señal la sintoniza (lo calcula quien escucha)
+                        if (SwingUtilities.isLeftMouseButton(e) && alPincharAudio != null) alPincharAudio.accept(hzEnX(e.getX()));
+                        return;
+                    }
                     if (SwingUtilities.isRightMouseButton(e) && centroHz > 0 && alDerecho != null) { alDerecho.accept(e, hzEnX(e.getX())); return; }
                     if (!SwingUtilities.isLeftMouseButton(e) || centroHz <= 0 || alPinchar == null) return;
                     if (seMovioVista) { seMovioVista = false; return; }   // ha sido un arrastre, no un clic
@@ -11201,7 +11666,7 @@ public class LibroGuardiaUI extends JFrame {
             addMouseWheelListener(e -> {
                 int giro = -e.getWheelRotation();   // hacia arriba = subir
                 if (giro == 0) return;
-                if (e.isControlDown()) { if (alZoom != null) alZoom.accept(giro); }
+                if (e.isControlDown()) { if (alZoom != null && !modoAudio) alZoom.accept(giro); }
                 else if (alRueda != null) alRueda.accept(giro);
             });
             // La ayuda va escrita en el pie de la cascada (un recuadro emergente tapaba la cascada)
@@ -11212,7 +11677,9 @@ public class LibroGuardiaUI extends JFrame {
         /** Momento del último cambio de frecuencia: las líneas que aún llegan con la frecuencia anterior no se pintan. */
         private volatile long cambioCentroNs = 0;
         void setCentro(long hz) {
-            if (hz > 0 && centroHz > 0 && hz != centroHz) cambioCentroNs = System.nanoTime();
+            // Solo en un salto grande (cambio de banda, pinchar lejos) se saltan las líneas viejas. Al mover el dial
+            // poco a poco se sigue pintando: si no, la cascada se quedaba parada mientras se giraba (iba a saltos).
+            if (hz > 0 && centroHz > 0 && Math.abs(hz - centroHz) > anchoHz * 0.10) cambioCentroNs = System.nanoTime();
             centroHz = hz;
             repaint();
         }
@@ -11222,7 +11689,7 @@ public class LibroGuardiaUI extends JFrame {
             vistaHz = Math.max(-lim, Math.min(lim, vistaHz));   // al acercar/alejar, la vista no se sale de lo que se recibe
         }
         /** Al cambiar el ancho, lo pintado antes ya no vale: se empieza de nuevo. */
-        void reiniciar() { cascada = null; espectro = null; repaint(); }
+        void reiniciar() { cascada = null; espectro = null; sueloSuave = Float.NaN; repaint(); }   // el nivel del ruido se vuelve a medir
         void setModo(String m) { modo = m == null ? "" : m; }
         void setAviso(String t) { aviso = t; repaint(); }
         void setPie(String t) { pie = t == null ? "" : t; }
@@ -11231,6 +11698,7 @@ public class LibroGuardiaUI extends JFrame {
 
         private long hzEnX(int x) {
             int w = anchoUtil();
+            if (modoAudio) return Math.round(Math.max(0, Math.min(w, x - 1)) * CascadaAudio.MAX_HZ / w);
             return centroHz + Math.round(vistaHz) + Math.round((x - 1 - w / 2.0) * anchoHz / w);
         }
 
@@ -11251,9 +11719,11 @@ public class LibroGuardiaUI extends JFrame {
                 centroDibujado = centroHz + Math.round(vistaHz);
             }
             // Si la emisora ha cambiado de frecuencia (o se ha movido la vista), lo anterior se desplaza (como en HDSDR)
-            long c = centroHz > 0 ? centroHz + Math.round(vistaHz) : 0;
-            if (centroDibujado != Long.MIN_VALUE && c != centroDibujado && c > 0 && centroDibujado > 0) {
-                int dx = (int) Math.round((c - centroDibujado) * w / anchoHz);
+            // Audio: al mover el dial lo pintado se desplaza (en USB las señales bajan de tono al subir el dial; en LSB, al revés)
+            long c = modoAudio ? (centroHz <= 0 ? 0 : audioInvertido() ? -centroHz : centroHz)
+                    : centroHz > 0 ? centroHz + Math.round(vistaHz) : 0;
+            if (centroDibujado != Long.MIN_VALUE && c != centroDibujado && c != 0 && centroDibujado != 0) {
+                int dx = (int) Math.round((c - centroDibujado) * w / (modoAudio ? CascadaAudio.MAX_HZ : anchoHz));
                 if (Math.abs(dx) >= w) {
                     Graphics2D g = cascada.createGraphics();
                     g.setColor(new Color(5, 10, 40));
@@ -11345,16 +11815,29 @@ public class LibroGuardiaUI extends JFrame {
             g.setFont(new Font("Arial", Font.PLAIN, 9));
             FontMetrics fm = g.getFontMetrics();
             double pxPorHz = w / anchoHz;
-            double paso = anchoHz > 80_000 ? 10_000 : anchoHz > 30_000 ? 5_000 : 2_000;
-            double vista = vistaHz;
+            if (modoAudio) {   // escala de audio: 0 … 3.000 Hz
+                for (int f = 0; f <= CascadaAudio.MAX_HZ; f += 250) {
+                    int x = (int) Math.round(x0 + f * w / CascadaAudio.MAX_HZ);
+                    g.setColor(new Color(143, 166, 200));
+                    g.drawLine(x, yEsc, x, yEsc + (f % 500 == 0 ? 3 : 2));
+                    if (f % 500 != 0) continue;
+                    String t = String.format(java.util.Locale.GERMANY, "%,d", f);
+                    int tw = fm.stringWidth(t);
+                    int tx = Math.max(x0 + 2, Math.min(x0 + w - tw - 2, x - tw / 2));
+                    g.setColor(new Color(200, 215, 235));
+                    g.drawString(t, tx, yEsc + ALTO_ESCALA - 3);
+                }
+            }
+            double paso = anchoHz > 80_000 ? 10_000 : anchoHz > 30_000 ? 5_000 : anchoHz > 12_000 ? 2_000 : anchoHz > 7_000 ? 1_000 : 500;
+            double vista = modoAudio ? 0 : vistaHz;
             long c = centroHz > 0 ? centroHz + Math.round(vista) : 0;
             double ini = c > 0 ? Math.ceil((c - anchoHz / 2) / paso) * paso : Math.ceil(-anchoHz / 2 / paso) * paso;
             double fin = c > 0 ? c + anchoHz / 2 : anchoHz / 2;
-            for (double f = ini; f <= fin; f += paso) {
+            for (double f = ini; f <= fin && !modoAudio; f += paso) {
                 int x = (int) Math.round(x0 + w / 2.0 + (f - (c > 0 ? c : 0)) * pxPorHz);
                 g.setColor(new Color(143, 166, 200));
                 g.drawLine(x, yEsc, x, yEsc + 3);
-                String t = c > 0 ? String.format(java.util.Locale.GERMANY, "%,.0f", f / 1000.0)
+                String t = c > 0 ? String.format(java.util.Locale.GERMANY, paso < 1000 ? "%,.1f" : "%,.0f", f / 1000.0)
                         : String.format("%+.0f kHz", f / 1000.0);
                 int tw = fm.stringWidth(t);
                 if (x - tw / 2 > x0 + 2 && x + tw / 2 < x0 + w - 2) {
@@ -11376,15 +11859,17 @@ public class LibroGuardiaUI extends JFrame {
             int[] pb = bandaPasante(modo);
             int xc = (int) Math.round(x0 + w / 2.0 - vista * pxPorHz);   // la frecuencia de la emisora (puede quedar fuera)
             Shape recorteAntes = g.getClip();
-            g.clipRect(x0, ySp, w, yCas + altoCas - ySp);
-            g.setColor(new Color(80, 140, 255, 50));
-            int xa = (int) Math.round(xc + pb[0] * pxPorHz), xb = (int) Math.round(xc + pb[1] * pxPorHz);
-            g.fillRect(Math.min(xa, xb), ySp, Math.max(2, Math.abs(xb - xa)), altoEsp());
-            g.fillRect(Math.min(xa, xb), yCas, Math.max(2, Math.abs(xb - xa)), altoCas);
-            g.setColor(new Color(230, 40, 40));
-            g.drawLine(xc, ySp, xc, ySp + altoEsp());
-            g.drawLine(xc, yCas, xc, yCas + altoCas);
-            g.setClip(recorteAntes);
+            if (!modoAudio) {   // en la cascada de audio no hay filtro ni línea de la emisora que marcar
+                g.clipRect(x0, ySp, w, yCas + altoCas - ySp);
+                g.setColor(new Color(80, 140, 255, 50));
+                int xa = (int) Math.round(xc + pb[0] * pxPorHz), xb = (int) Math.round(xc + pb[1] * pxPorHz);
+                g.fillRect(Math.min(xa, xb), ySp, Math.max(2, Math.abs(xb - xa)), altoEsp());
+                g.fillRect(Math.min(xa, xb), yCas, Math.max(2, Math.abs(xb - xa)), altoCas);
+                g.setColor(new Color(230, 40, 40));
+                g.drawLine(xc, ySp, xc, ySp + altoEsp());
+                g.drawLine(xc, yCas, xc, yCas + altoCas);
+                g.setClip(recorteAntes);
+            }
             // Si la frecuencia de la emisora queda fuera de la vista, una flecha indica hacia dónde está
             if (Math.abs(vista) >= 1 && (xc < x0 || xc > x0 + w)) {
                 boolean izq = xc < x0;
@@ -11398,10 +11883,11 @@ public class LibroGuardiaUI extends JFrame {
                 g.drawString(t, tx, yCas + 16);
             }
             // Ratón: frecuencia bajo el puntero
-            if (raton != null && c > 0) {
+            if (raton != null && (c > 0 || modoAudio)) {
                 g.setColor(new Color(255, 255, 255, 120));
                 g.drawLine(raton.x, ySp, raton.x, yCas + altoCas);
-                String t = String.format(java.util.Locale.GERMANY, "%,.2f kHz", hzEnX(raton.x) / 1000.0);
+                String t = modoAudio ? String.format(java.util.Locale.GERMANY, "%,d Hz", hzEnX(raton.x))
+                        : String.format(java.util.Locale.GERMANY, "%,.2f kHz", hzEnX(raton.x) / 1000.0);
                 g.setFont(new Font("Arial", Font.BOLD, 11));
                 int tw = g.getFontMetrics().stringWidth(t);
                 int tx = Math.min(raton.x + 8, x0 + w - tw - 8);
@@ -11416,10 +11902,11 @@ public class LibroGuardiaUI extends JFrame {
             g.setFont(new Font("Arial", Font.PLAIN, 9));
             g.setColor(new Color(170, 185, 210));
             g.drawString(pie, x0 + 5, yPie + ALTO_PIE - 3);
-            String der = "Pincha en una señal para ir a ella · Arrastra: mover la vista · Rueda: mover · Ctrl + rueda: acercar/alejar"
+            String der = modoAudio ? "Pincha en una señal para sintonizarla · Rueda: mover el dial · Borde de abajo: más alta"
+                    : "Pincha en una señal para ir a ella · Arrastra: mover la vista · Rueda: mover · Ctrl + rueda: acercar/alejar"
                     + " · Botón derecho: calibrar o centrar · Arrastra el borde de abajo: más alta";
             int libre = w - g.getFontMetrics().stringWidth(pie) - 30;
-            if (g.getFontMetrics().stringWidth(der) > libre)
+            if (!modoAudio && g.getFontMetrics().stringWidth(der) > libre)
                 der = "Pincha: ir a la señal · Arrastra: mover · Rueda: mover · Ctrl+rueda: zoom · Botón dcho.: calibrar · Borde de abajo: más alta";
             g.drawString(der, x0 + w - g.getFontMetrics().stringWidth(der) - 6, yPie + ALTO_PIE - 3);
             // Aviso (sin datos)
@@ -11808,8 +12295,11 @@ public class LibroGuardiaUI extends JFrame {
         private java.awt.Point arrastreDesde;
 
         MapaQso() {
-            setPreferredSize(new Dimension(435, 285));
+            setPreferredSize(PANTALLA_PEQUENA ? new Dimension(330, 200) : new Dimension(435, 285));
             setBorder(BorderFactory.createLineBorder(new Color(120, 120, 120)));
+            // La sombra de la noche se mueve: se vuelve a dibujar cada minuto
+            javax.swing.Timer relojNoche = new javax.swing.Timer(60_000, e -> repaint());
+            relojNoche.start();
             setToolTipText("<html>Rueda del ratón: acercar / alejar<br>Arrastrar: mover el mapa<br>Doble clic: volver a ver la ruta</html>");
             cargarMapaSiHaceFalta();
 
@@ -11869,6 +12359,60 @@ public class LibroGuardiaUI extends JFrame {
         private static double tam(int z) { return 256.0 * (1 << z); }
 
         /** Píxel del mundo (a un zoom) de una posición. La longitud no se "da la vuelta" (sirve para rutas seguidas). */
+        /** Capa de noche ya calculada (se rehace si cambia el tamaño, la vista o pasa un minuto). */
+        private BufferedImage capaNoche;
+        private String claveNoche = "";
+
+        /** Latitud y longitud del punto donde el sol está justo encima ahora (subsolar), en grados. */
+        static double[] puntoSubsolar(long ms) {
+            double d = ms / 86_400_000.0 + 2440587.5 - 2451545.0;            // días desde el 1-1-2000 12:00 UTC
+            double g = Math.toRadians((357.529 + 0.98560028 * d) % 360);    // anomalía media del sol
+            double q = (280.459 + 0.98564736 * d) % 360;                      // longitud media
+            double l = Math.toRadians(q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g));
+            double e = Math.toRadians(23.439 - 0.00000036 * d);              // inclinación del eje de la Tierra
+            double dec = Math.asin(Math.sin(e) * Math.sin(l));
+            double ar = Math.toDegrees(Math.atan2(Math.cos(e) * Math.sin(l), Math.cos(l)));
+            double eqMin = 4 * (((q - ar + 540) % 360) - 180);               // ecuación del tiempo, en minutos
+            double horaUtc = (ms % 86_400_000L) / 3_600_000.0;
+            double lon = -15 * (horaUtc - 12 + eqMin / 60.0);
+            lon = ((lon + 540) % 360) - 180;
+            return new double[]{Math.toDegrees(dec), lon};
+        }
+
+        /** Oscurece la parte del mapa donde es de noche, con el paso del día a la noche suave (crepúsculo). */
+        private void dibujarNoche(Graphics2D g, int w, int h, double ox, double oy, double s) {
+            if (w <= 0 || h <= 0) return;
+            long ahora = System.currentTimeMillis();
+            String clave = w + "x" + h + "|" + Math.round(ox) + "|" + Math.round(oy) + "|" + zoom + "|" + (ahora / 60_000);
+            if (capaNoche == null || !clave.equals(claveNoche)) {
+                final int paso = 4;                                   // se calcula cada 4 píxeles y se suaviza al dibujar
+                int cw = w / paso + 2, ch = h / paso + 2;
+                BufferedImage img = new BufferedImage(cw, ch, BufferedImage.TYPE_INT_ARGB);
+                double[] sol = puntoSubsolar(ahora);
+                double sd = Math.sin(Math.toRadians(sol[0])), cd = Math.cos(Math.toRadians(sol[0]));
+                for (int j = 0; j < ch; j++) {
+                    double wy = j * paso - oy;
+                    if (wy < 0 || wy > s) continue;
+                    double lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * wy / s)));
+                    double sl = Math.sin(lat), cl = Math.cos(lat);
+                    for (int i = 0; i < cw; i++) {
+                        double lon = ((i * paso - ox) / s) * 360 - 180;
+                        double altura = sl * sd + cl * cd * Math.cos(Math.toRadians(lon - sol[1]));   // seno de la altura del sol
+                        // De día nada; con el sol por debajo de -6° (fin del crepúsculo) toda la sombra
+                        double f = altura >= 0.0 ? 0 : altura <= -0.105 ? 1 : -altura / 0.105;
+                        int a = (int) Math.round(140 * f);
+                        if (a > 0) img.setRGB(i, j, (a << 24) | (3 << 16) | (20 << 8) | 55);
+                    }
+                }
+                capaNoche = img;
+                claveNoche = clave;
+            }
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g2.drawImage(capaNoche, 0, 0, capaNoche.getWidth() * 4, capaNoche.getHeight() * 4, null);
+            g2.dispose();
+        }
+
         private static double[] pixelMundo(double lat, double lon, int z) {
             double s = tam(z);
             double la = Math.toRadians(Math.max(-85, Math.min(85, lat)));
@@ -12042,6 +12586,9 @@ public class LibroGuardiaUI extends JFrame {
                     if (im != null) g.drawImage(im, (int) Math.round(ox + tx * 256.0), (int) Math.round(oy + ty * 256.0), 256, 256, null);
                 }
             }
+
+            // --- Día y noche: la zona donde es de noche se oscurece (calculado con la posición del sol, sin internet) ---
+            dibujarNoche(g, w, h, ox, oy, s);
 
             // --- Posición en pantalla (se elige la copia del mundo más cercana al centro) ---
             java.util.function.BiFunction<Double, Double, java.awt.geom.Point2D> proy = (lat, lon) -> {

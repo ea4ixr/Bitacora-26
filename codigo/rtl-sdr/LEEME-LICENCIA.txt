@@ -1,0 +1,33 @@
+CARPETA rtl-sdr - PROGRAMAS DE TERCEROS INCLUIDOS EN BITACORA 26
+=================================================================
+
+Bitacora 26 usa estos programas para la cascada (receptor RTL-SDR).
+No son parte de Bitacora 26: se incluyen tal cual, sin cambios, para
+que no tengas que descargarlos aparte.
+
+1) rtl_tcp.exe, rtl_test.exe y rtlsdr.dll
+   Proyecto: rtl-sdr (Osmocom)
+   Autores: Steve Markgraf, Dimitri Stolnikov, Hoernchen,
+            Kyle Keen y otros colaboradores.
+   Licencia: GNU General Public License, version 2 o posterior
+             (texto completo en COPYING-GPL-2.txt).
+   Codigo fuente: https://gitea.osmocom.org/sdr/rtl-sdr
+                  https://osmocom.org/projects/rtl-sdr/wiki
+
+2) pthreadVC2.dll
+   Proyecto: POSIX Threads for Windows (pthreads-win32)
+   Licencia: GNU Lesser General Public License, version 2.1 o
+             posterior (texto completo en COPYING-LGPL-2.1.txt).
+   Codigo fuente: https://sourceware.org/pthreads-win32/
+
+3) vcruntime140.dll, vcruntime140_1.dll y msvcr100.dll
+   Librerias de Microsoft Visual C++ que Microsoft permite
+   redistribuir junto con los programas que las necesitan.
+   (c) Microsoft Corporation.
+
+Estos programas se ofrecen SIN NINGUNA GARANTIA, segun sus licencias.
+Si quieres el codigo fuente exacto y no puedes descargarlo de las
+direcciones de arriba, pidelo a info@bitacora26.es y te lo enviaremos.
+
+Bitacora 26 es software libre (GPL v3). Mas informacion:
+https://bitacora26.es
