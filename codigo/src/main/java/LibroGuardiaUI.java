@@ -2701,7 +2701,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.57";
+    static final String VERSION_APP = "1.58";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -10307,8 +10307,11 @@ public class LibroGuardiaUI extends JFrame {
                 pstmt.setString(22, comentario);
                 pstmt.executeUpdate();
             }
-            // Banda ciudadana: el indicativo nuevo entra en la lista BANDA CIUDADANA, para tenerlo la próxima vez
-            apuntarEnDirectorioCB(conn, indicativo, nombre, qth);
+            // Banda ciudadana: el indicativo entra en la lista BANDA CIUDADANA, que es la del RADIOCLUB.
+            // Solo los contactos del LOG Radioclub o de una actividad del radioclub, para no mezclarla
+            // con los contactos del log personal de cada socio.
+            if (delRadioclub || (actividadNumeral > 0 && radioclub.esActividadDelRadioclub(actividadNumeral)))
+                apuntarEnDirectorioCB(conn, indicativo, nombre, qth);
             subirQsoAutomatico(uuid);   // a los servicios online que tengan marcada la casilla
             cuentaB26.contactoGuardado();   // Bitácora 26: se sube enseguida y, si está marcado, se manda mi QSL
             // Contacto del radioclub (LOG Radioclub o actividad del radioclub): se envía al radioclub en ese momento
@@ -11028,6 +11031,8 @@ public class LibroGuardiaUI extends JFrame {
 
     /**
      * Apunta en la lista BANDA CIUDADANA un indicativo con el que se acaba de hacer un contacto en CB.
+     * La lista es del RADIOCLUB: aquí solo llegan los contactos del LOG Radioclub y de las actividades
+     * del radioclub (lo comprueba quien llama), nunca los del log personal de un socio.
      * Si ya está, NO se le cambia lo que haya escrito a mano: solo se rellenan el nombre o el QTH si estaban vacíos.
      */
     private void apuntarEnDirectorioCB(Connection conn, String ind, String nombre, String qth) {
