@@ -1490,29 +1490,51 @@ class Radioclub {
      */
     private void completarListaCBUnaVez() {
         if (!LibroGuardiaUI.ConfigApp.get("CB_DIRECTORIO_COMPLETADO", "").isEmpty()) return;
-        int puestos = 0;
-        try {
-            for (String id : app.obtenerListaOperadores()) {
-                String[] d = app.leerDatosOperador(id);
-                if (d != null && d.length >= 4 && !d[1].isBlank()) { app.anadirOperadorCBAlDirectorio(d); puestos++; }
-            }
-            try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar();
-                 Statement st = conn.createStatement();
-                 ResultSet rs = st.executeQuery("SELECT ind_hf, ind_cb, nombre, qth FROM socios WHERE ind_cb IS NOT NULL AND TRIM(ind_cb) <> ''")) {
-                while (rs.next()) {
-                    app.anadirOperadorCBAlDirectorio(new String[]{
+        // Va en segundo plano y de una sola vez: si se hace aquí mismo, con muchos socios la ventana se queda pillada
+        Thread t = new Thread(() -> {
+            int puestos = 0;
+            try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar()) {
+                java.util.List<String[]> pendientes = new ArrayList<>();
+                for (String id : app.obtenerListaOperadores()) {
+                    String[] d = app.leerDatosOperador(id);
+                    if (d != null && d.length >= 4 && !d[1].isBlank()) pendientes.add(d);
+                }
+                try (Statement st = conn.createStatement();
+                     ResultSet rs = st.executeQuery("SELECT ind_hf, ind_cb, nombre, qth FROM socios WHERE ind_cb IS NOT NULL AND TRIM(ind_cb) <> ''")) {
+                    while (rs.next()) pendientes.add(new String[]{
                             rs.getString(1) == null ? "" : rs.getString(1), rs.getString(2),
                             rs.getString(3) == null ? "" : rs.getString(3), rs.getString(4) == null ? "" : rs.getString(4)});
-                    puestos++;
+                } catch (Exception sinSocios) {
+                    // en un ordenador sin radioclub no hay tabla de socios: no pasa nada
                 }
-            } catch (Exception sinSocios) {
-                // en un ordenador sin radioclub no hay tabla de socios: no pasa nada
+                boolean antes = conn.getAutoCommit();
+                conn.setAutoCommit(false);
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO cb_directorio (indicativo, nombre, qth, eliminado, corte) VALUES (?, ?, ?, 0, 0) "
+                                + "ON CONFLICT(indicativo) DO UPDATE SET "
+                                + "nombre = CASE WHEN excluded.nombre <> '' THEN excluded.nombre ELSE nombre END, "
+                                + "qth = CASE WHEN excluded.qth <> '' THEN excluded.qth ELSE qth END, eliminado = 0")) {
+                    for (String[] d : pendientes) {
+                        String cb = d[1] == null ? "" : d[1].trim().toUpperCase();
+                        if (cb.isEmpty()) continue;
+                        ps.setString(1, cb);
+                        ps.setString(2, d[2] == null ? "" : d[2].trim().toUpperCase());
+                        ps.setString(3, d[3] == null ? "" : d[3].trim().toUpperCase());
+                        ps.addBatch();
+                        puestos++;
+                    }
+                    ps.executeBatch();
+                }
+                conn.commit();
+                conn.setAutoCommit(antes);
+                LibroGuardiaUI.ConfigApp.put("CB_DIRECTORIO_COMPLETADO", "1");
+                if (puestos > 0) System.out.println("[BANDA CIUDADANA] indicativos repasados: " + puestos);
+            } catch (Exception e) {
+                System.err.println("No se pudo completar la lista BANDA CIUDADANA: " + e.getMessage());
             }
-            LibroGuardiaUI.ConfigApp.put("CB_DIRECTORIO_COMPLETADO", "1");
-            if (puestos > 0) System.out.println("[BANDA CIUDADANA] indicativos repasados: " + puestos);
-        } catch (Exception e) {
-            System.err.println("No se pudo completar la lista BANDA CIUDADANA: " + e.getMessage());
-        }
+        }, "CompletarListaCB");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** Al arrancar: primero el radioclub y luego mis ordenadores (una detrás de otra), con una ventanita y una barra ámbar. */
