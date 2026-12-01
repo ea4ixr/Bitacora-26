@@ -2710,7 +2710,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.65";
+    static final String VERSION_APP = "1.66";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -11466,9 +11466,10 @@ public class LibroGuardiaUI extends JFrame {
             anadirFilasDeGolpe(modeloTabla, filasLeidas);
             mostrarColumnaOperador(vistaRC);
             mostrarColumnaModificado(vistaRC || (filtrarPorActividad && numeralActividad > 0));
-            boolean actividadCB = filtrarPorActividad && numeralActividad > 0
+            boolean enActividad = filtrarPorActividad && numeralActividad > 0;
+            boolean actividadCB = enActividad
                     && "CB".equalsIgnoreCase(String.valueOf(obtenerBandaSimpleDeActividad(numeralActividad)));
-            ordenarColumnasCB(actividadCB);
+            ordenarColumnasCB(enActividad, actividadCB);
             aplicarAnchosColumnas();
 
             if (!filtrarPorActividad) {
@@ -11565,14 +11566,16 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     /**
-     * En las actividades de CB la tabla va: Numeral, Indicativo, QRA, QTH y luego el resto como siempre.
-     * En las demás vistas, el orden de siempre.
+     * En las actividades (de cualquier banda) la tabla va: Numeral, Indicativo, Nombre/QRA, QTH, Fecha, Hora, Banda, Modo,
+     * Freq TX, Freq RX, RST Sent, RST Rcvd, Grid, Actividad, Comentario, Confirmación y Modificado al final.
+     * (ID y Operador, que están ocultas, siguen en los huecos 14 y 15 porque otras partes las buscan ahí.)
+     * En las demás vistas, el orden de siempre. El nombre "QRA" solo se pone en las actividades de CB.
      */
-    private void ordenarColumnasCB(boolean cb) {
+    private void ordenarColumnasCB(boolean actividad, boolean cb) {
         if (tablaQSOs == null || tablaQSOs.getModel() != modeloTabla) return;
         javax.swing.table.TableColumnModel tcm = tablaQSOs.getColumnModel();
         if (tcm.getColumnCount() != COLUMNAS_ESTANDAR.length) return;
-        int[] orden = cb ? new int[]{0, 1, 10, 11, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 17, 18}
+        int[] orden = actividad ? new int[]{0, 1, 10, 11, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 17, 18, 16}
                 : new int[]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18};
         for (int destino = 0; destino < orden.length; destino++) {
             int actual = -1;
