@@ -678,8 +678,9 @@ class Radioclub {
                 st.execute("UPDATE rc_cargos SET uuid = lower(hex(randomblob(16))) WHERE uuid IS NULL OR uuid = ''");
                 st.execute("UPDATE qsos SET uuid = lower(hex(randomblob(16))) WHERE uuid IS NULL OR uuid = ''");
             }
-            // La lista BANDA CIUDADANA se completa con los contactos de CB de este ordenador (de cualquier LOG o actividad)
-            try { app.sincronizarDirectorioCB(conn); } catch (Exception ex) { System.err.println("Lista CB: " + ex.getMessage()); }
+            // La lista BANDA CIUDADANA ya NO se rellena sola aquí: si se hiciera, en cada sincronización
+            // volverían a salir las fichas que se acaban de quitar a mano. Las fichas entran al guardar un
+            // contacto nuevo de CB, al añadirlas o importarlas, y con el botón «Actualizar base de datos».
             boolean soyRadioclub = miPub.equals(LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", ""));
             String miRolAhora = rolDeOrdenador(conn, miPub, System.currentTimeMillis());
             boolean hayAdmin = !LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", "").isEmpty();

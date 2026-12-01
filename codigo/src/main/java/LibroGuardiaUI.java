@@ -2710,7 +2710,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.63";
+    static final String VERSION_APP = "1.64";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -10620,7 +10620,6 @@ public class LibroGuardiaUI extends JFrame {
             cargarVistaBandaCiudadana();
             return;
         }
-        sincronizarDirectorioCBEnSegundoPlano();
         int numeral = obtenerNumeralDeActividadDesdeSeleccion();
 
         if (numeral <= 0) {
@@ -10984,9 +10983,11 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     void cargarVistaBandaCiudadana() {
+        // Aquí NO se rellena la lista con los contactos: solo se enseña lo que hay. Si se rellenara al abrirla,
+        // lo que acabas de borrar volvería a salir enseguida. Para repasar el log está el botón
+        // «Actualizar base de datos».
         List<String[]> filas = new ArrayList<>();
         try (Connection conn = DatabaseManager.conectar()) {
-            sincronizarDirectorioCB(conn);
             try (Statement st = conn.createStatement();
                  ResultSet rs = st.executeQuery(
                          "SELECT indicativo, nombre, qth, id FROM cb_directorio WHERE eliminado = 0 "
