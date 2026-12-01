@@ -2710,7 +2710,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.64";
+    static final String VERSION_APP = "1.65";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -8967,6 +8967,7 @@ public class LibroGuardiaUI extends JFrame {
         btnAgregarCB.addActionListener(e -> agregarIndicativoCB());
         btnActualizarCB = new JButton("Actualizar base de datos");
         btnActualizarCB.setFocusable(false);
+        btnActualizarCB.setToolTipText("Vuelve a leer la lista. Para añadir indicativos usa «Agregar contacto» o «Importar base de datos»");
         btnActualizarCB.setVisible(false);
         btnActualizarCB.addActionListener(e -> actualizarListaBandaCiudadana());
         panelDerecho.add(btnActualizarCB);
@@ -10358,11 +10359,8 @@ public class LibroGuardiaUI extends JFrame {
                 pstmt.setString(22, comentario);
                 pstmt.executeUpdate();
             }
-            // Banda ciudadana: el indicativo entra en la lista BANDA CIUDADANA, que es la del RADIOCLUB.
-            // Solo los contactos del LOG Radioclub o de una actividad del radioclub, para no mezclarla
-            // con los contactos del log personal de cada socio.
-            if (delRadioclub || (actividadNumeral > 0 && radioclub.esActividadDelRadioclub(actividadNumeral)))
-                apuntarEnDirectorioCB(conn, indicativo, nombre, qth);
+            // La lista BANDA CIUDADANA ya NO se llena sola al guardar un contacto. Se llena a mano, con
+            // "Agregar contacto" o importando un .adi, para que no se vuelva a llenar de duplicados.
             subirQsoAutomatico(uuid);   // a los servicios online que tengan marcada la casilla
             cuentaB26.contactoGuardado();   // Bitácora 26: se sube enseguida y, si está marcado, se manda mi QSL
             // Contacto del radioclub (LOG Radioclub o actividad del radioclub): se envía al radioclub en ese momento
@@ -10744,6 +10742,9 @@ public class LibroGuardiaUI extends JFrame {
      * Con reactivarBorrados=true también vuelven los que se quitaron a mano de la lista.
      */
     int sincronizarDirectorioCB(Connection conn, boolean reactivarBorrados) throws Exception {
+        // La lista BANDA CIUDADANA ya no se llena con los contactos del log: se llena a mano, con
+        // «Agregar contacto» o importando un .adi. Así no se vuelve a llenar de duplicados.
+        if (true) return 0;
         // La lista BANDA CIUDADANA es la del radioclub: solo la alimentan con sus contactos el ordenador
         // del radioclub y los superadministradores.
         // En los demás ordenadores la lista llega entera al sincronizar, así que aquí no se añade nada
@@ -10957,23 +10958,12 @@ public class LibroGuardiaUI extends JFrame {
         actualizarListaBandaCiudadanaLocal();
     }
 
+    /**
+     * Vuelve a leer la lista de la base de datos. YA NO repasa el log para añadir indicativos:
+     * la lista se llena solo con «Agregar contacto» o importando un .adi.
+     */
     private void actualizarListaBandaCiudadanaLocal() {
-        int anadidos;
-        try (Connection conn = DatabaseManager.conectar()) {
-            // Lo que se quitó o se cambió a mano no vuelve (solo si hay contactos nuevos con ese indicativo)
-            anadidos = sincronizarDirectorioCB(conn, false);
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "Error al actualizar la lista: " + ex.getMessage(),
-                    "Error", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
         cargarVistaBandaCiudadana();
-        JOptionPane.showMessageDialog(this,
-                anadidos > 0
-                        ? "Se han añadido " + anadidos + (anadidos == 1 ? " indicativo" : " indicativos")
-                        + " de tus contactos en CB que faltaban en la lista."
-                        : "La lista ya contiene todos los indicativos de tus contactos en CB.",
-                "Actualizar lista", JOptionPane.INFORMATION_MESSAGE);
     }
 
     /** Lista de indicativos de banda ciudadana: QRZ, QRA (nombre) y QTH, sin repetir y editable. */
@@ -13659,6 +13649,23 @@ public class LibroGuardiaUI extends JFrame {
                     }
                 }
                 try { stmt.execute("CREATE INDEX IF NOT EXISTS idx_cb_dir_ind ON cb_directorio(indicativo)"); } catch (Exception ignored) { }
+
+                // LIMPIEZA GENERAL (una sola vez, al actualizar a la 1.65): la lista BANDA CIUDADANA se había
+                // llenado de duplicados y de fichas repetidas con acentos y con "(M)", "(T)", "(I)". Se vacía en
+                // todos los ordenadores para empezar de cero. A partir de aquí solo se llena a mano:
+                // "Agregar contacto" o "Importar base de datos".
+                if (ConfigApp.get("CB_LIMPIEZA_165", "").isEmpty()) {
+                    try (Statement st4 = conn.createStatement()) {
+                        st4.execute("DELETE FROM cb_directorio");
+                        ConfigApp.put("CB_LIMPIEZA_165", "1");
+                        try (ResultSet rsq = st4.executeQuery("SELECT COALESCE(MAX(id), 0) FROM qsos")) {
+                            if (rsq.next()) ConfigApp.put("CB_DESDE_QSO", String.valueOf(rsq.getLong(1)));
+                        }
+                        System.out.println("[BANDA CIUDADANA] lista vaciada para empezar de cero");
+                    } catch (Exception fallo) {
+                        System.err.println("[BANDA CIUDADANA] no se pudo vaciar la lista: " + fallo);
+                    }
+                }
 
                 try { stmt.execute("CREATE INDEX IF NOT EXISTS idx_qsos_operador_act ON qsos(operador, actividad)"); } catch (Exception ignored) {}
 
