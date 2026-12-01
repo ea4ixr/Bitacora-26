@@ -329,7 +329,7 @@ class Radioclub {
     /** Lo que hay ahora en este ordenador de cada tipo que se comparte: tipo -> (clave -> datos en texto). */
     private Map<String, Map<String, String>> estadoCompartido(Connection conn) throws Exception {
         Map<String, Map<String, String>> r = new LinkedHashMap<>();
-        for (String t : new String[]{"ADMIN", "RCCLAVE", "PERM", "ROL", "CARGO", "VINC", "CLAVETEMP", "EXPUL", "RC", "LOGO", "SOCIO", "CUOTA", "ACT", "QSO", "OPER", "HOLA", "CB"}) r.put(t, new LinkedHashMap<>());
+        for (String t : new String[]{"ADMIN", "RCCLAVE", "PERM", "ROL", "CARGO", "VINC", "CLAVETEMP", "EXPUL", "RC", "LOGO", "SOCIO", "CUOTA", "ACT", "QSO", "OPER", "HOLA", "CB", "LISTACB"}) r.put(t, new LinkedHashMap<>());
         try (Statement st0 = conn.createStatement(); ResultSet rs0 = st0.executeQuery("SELECT op, sal, hash, f FROM rc_claves_temp")) {
             while (rs0.next()) {
                 java.util.SortedMap<String, String> m = new java.util.TreeMap<>();
@@ -494,6 +494,19 @@ class Radioclub {
                         .add(new String[]{app.txtCB(rs.getString(2)), app.txtCB(rs.getString(3))});
             }
         }
+        // La lista ENTERA del radioclub, en un solo registro: es la que manda. Cuando cambia algo en el
+        // ordenador del radioclub, este registro cambia y a todos los socios se les deja la lista igual que ésta.
+        if (mandaEnLaListaCB()) {
+            StringBuilder todo = new StringBuilder();
+            for (Map.Entry<String, java.util.List<String[]>> e : porIndicativo.entrySet())
+                for (String[] g : e.getValue())
+                    todo.append(e.getKey()).append('\u0001').append(g[0]).append('\u0001').append(g[1]).append('\n');
+            java.util.SortedMap<String, String> m = new java.util.TreeMap<>();
+            m.put("n", String.valueOf(porIndicativo.size()));
+            m.put("lista", todo.toString());
+            r.get("LISTACB").put("LISTACB", codificar(m));
+        }
+
         for (Map.Entry<String, java.util.List<String[]>> e : porIndicativo.entrySet()) {
             java.util.List<String[]> gente = e.getValue();
             java.util.SortedMap<String, String> m = new java.util.TreeMap<>();
@@ -2509,6 +2522,7 @@ class Radioclub {
                     try (ResultSet rs = ps.executeQuery()) { return rs.next() ? "LISTACB" : null; }
                 }
             }
+            case "LISTACB": return "LISTACB";
             case "OPER", "HOLA", "VINC": return null;
             default: return "?";
         }
@@ -2837,6 +2851,40 @@ class Radioclub {
                         String[] d = {x.getOrDefault("shf", ""), x.getOrDefault("scb", ""), x.getOrDefault("snom", ""), x.getOrDefault("sqth", ""), x.getOrDefault("sgrid", "")};
                         if (!app.idOperador(d).isEmpty()) apuntarOperadorDelRadioclub(conn, d);
                     }
+                }
+                case "LISTACB" -> {
+                    // La lista ENTERA del radioclub: aquí se deja igual que allí (se quita lo que allí ya no está)
+                    if (borrar) return 2;
+                    java.util.List<String[]> fichas = new ArrayList<>();
+                    for (String linea : x.getOrDefault("lista", "").split("\n")) {
+                        if (linea.isBlank()) continue;
+                        String[] p = linea.split("\u0001", -1);
+                        if (p.length < 3) continue;
+                        String ind = app.txtCB(p[0]);
+                        if (!ind.isEmpty()) fichas.add(new String[]{ind, app.txtCB(p[1]), app.txtCB(p[2])});
+                    }
+                    if (fichas.isEmpty()) return 2;   // por si llega vacía por un fallo: no se borra la lista
+                    boolean antesAuto = conn.getAutoCommit();
+                    conn.setAutoCommit(false);
+                    try {
+                        try (Statement st = conn.createStatement()) { st.execute("DELETE FROM cb_directorio"); }
+                        try (PreparedStatement ps = conn.prepareStatement(
+                                "INSERT OR IGNORE INTO cb_directorio (indicativo, nombre, qth, eliminado, corte) VALUES (?, ?, ?, 0, 0)")) {
+                            for (String[] fch : fichas) {
+                                ps.setString(1, fch[0]); ps.setString(2, fch[1]); ps.setString(3, fch[2]);
+                                ps.addBatch();
+                            }
+                            ps.executeBatch();
+                        }
+                        conn.commit();
+                    } catch (Exception ex) {
+                        conn.rollback();
+                        throw ex;
+                    } finally {
+                        conn.setAutoCommit(antesAuto);
+                    }
+                    System.out.println("[BANDA CIUDADANA] lista del radioclub recibida: " + fichas.size() + " fichas");
+                    SwingUtilities.invokeLater(() -> { if (app.estaEnVistaBandaCiudadana()) app.cargarVistaBandaCiudadana(); });
                 }
                 case "CB" -> {
                     // Lista BANDA CIUDADANA de otro socio: se añade o se completa aquí (no se borra nada)
@@ -3944,6 +3992,19 @@ class Radioclub {
             socioNuevoPorSync = false;
         }
         sincronizarPronto();   // en los demás ordenadores, se envía al del radioclub
+    }
+
+    /** ¿Este ordenador es el del radioclub? */
+    boolean esteEsElOrdenadorDelRadioclub() {
+        return esOrdenadorRadioclub();
+    }
+
+    /**
+     * ¿Manda este ordenador sobre la lista BANDA CIUDADANA? Mandan el ordenador del radioclub y los
+     * superadministradores: son los que publican la lista entera y los que la alimentan con los contactos.
+     */
+    boolean mandaEnLaListaCB() {
+        return esOrdenadorRadioclub() || "SUPER".equals(miRol());
     }
 
     private boolean esOrdenadorRadioclub() {

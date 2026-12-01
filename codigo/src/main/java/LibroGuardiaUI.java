@@ -2710,7 +2710,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.61";
+    static final String VERSION_APP = "1.62";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -6487,11 +6487,31 @@ public class LibroGuardiaUI extends JFrame {
 
     /** Importa a la lista BANDA CIUDADANA un fichero ADI (solo registros de CB / 11m, o sin banda). */
     private void importarListaBandaCiudadanaAdi() {
+        // Importar la lista solo lo pueden el ordenador del radioclub, los administradores y los superadministradores.
+        // Agregar un contacto suelto lo sigue pudiendo cualquiera.
+        if (!radioclub.pedirPermisoRC(this, "LISTACB", "importar la lista BANDA CIUDADANA desde un archivo")) return;
         JFileChooser fc = new JFileChooser();
         fc.setDialogTitle("Importar a la lista BANDA CIUDADANA desde ADIF");
         fc.setFileFilter(new FileNameExtensionFilter("Ficheros ADIF (*.adi, *.adif)", "adi", "adif"));
         if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
         File f = fc.getSelectedFile();
+
+        // Añadir a lo que hay, o dejar la lista exactamente igual que el archivo
+        Object[] opciones = {"Añadir a la lista", "Sustituir la lista entera", "Cancelar"};
+        int queHacer = JOptionPane.showOptionDialog(this,
+                "¿Qué quieres hacer con el archivo?\n\n"
+              + "• Añadir a la lista: deja lo que ya hay y añade lo que falte.\n"
+              + "• Sustituir la lista entera: borra TODA la lista actual y deja solo lo del archivo.\n"
+              + (radioclub.radioclubConfigurado() && radioclub.mandaEnLaListaCB()
+                 ? "\nDesde este ordenador mandas sobre la lista, así que al sustituirla, esta lista pasará a ser\nla de todos los socios en cuanto sincronicen.\n" : ""),
+                "Importar lista BANDA CIUDADANA", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE,
+                null, opciones, opciones[0]);
+        if (queHacer != 0 && queHacer != 1) return;
+        boolean sustituir = queHacer == 1;
+        if (sustituir && JOptionPane.showConfirmDialog(this,
+                "Se va a BORRAR toda la lista BANDA CIUDADANA de este ordenador\ny dejar solo lo que trae el archivo.\n\n¿Seguro?",
+                "Sustituir la lista entera", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
+
         int nuevos = 0, cambiados = 0, ignorados = 0;
         try {
             String texto = Files.readString(f.toPath(), StandardCharsets.UTF_8);
@@ -6499,6 +6519,9 @@ public class LibroGuardiaUI extends JFrame {
             if (eoh >= 0) texto = texto.substring(eoh + 5);
             java.util.regex.Pattern campo = java.util.regex.Pattern.compile("<([A-Za-z0-9_]+):(\\d+)(?::[A-Za-z])?>");
             try (Connection conn = DatabaseManager.conectar()) {
+                if (sustituir) {
+                    try (Statement st = conn.createStatement()) { st.execute("DELETE FROM cb_directorio"); }
+                }
                 for (String registro : texto.split("(?i)<EOR>")) {
                     Map<String, String> c = new HashMap<>();
                     java.util.regex.Matcher m = campo.matcher(registro);
@@ -8455,16 +8478,29 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     void aplicarFiltroMayusculas(JTextField campo) {
+        aplicarFiltroMayusculas(campo, false);
+    }
+
+    /**
+     * Pone en mayúsculas lo que se escribe. Con quitarAcentos = true (campos de la lista BANDA CIUDADANA)
+     * además no deja escribir acentos: según se teclea, la Ó sale como O.
+     */
+    void aplicarFiltroMayusculas(JTextField campo, boolean quitarAcentos) {
         if (campo == null) return;
         ((AbstractDocument) campo.getDocument()).setDocumentFilter(new DocumentFilter() {
+            private String arreglar(String t) {
+                String r = t.toUpperCase();
+                return quitarAcentos ? sinAcentos(r) : r;
+            }
+
             @Override
             public void insertString(FilterBypass fb, int offset, String string, AttributeSet attr) throws BadLocationException {
-                if (string != null) super.insertString(fb, offset, string.toUpperCase(), attr);
+                if (string != null) super.insertString(fb, offset, arreglar(string), attr);
             }
 
             @Override
             public void replace(FilterBypass fb, int offset, int length, String text, AttributeSet attrs) throws BadLocationException {
-                if (text != null) super.replace(fb, offset, length, text.toUpperCase(), attrs);
+                if (text != null) super.replace(fb, offset, length, arreglar(text), attrs);
             }
         });
     }
@@ -9512,7 +9548,8 @@ public class LibroGuardiaUI extends JFrame {
         btnImportarCB = new JButton("Importar base de datos");
         btnImportarCB.setFocusable(false);
         btnImportarCB.setVisible(esVistaBandaCiudadanaSeleccionada());
-        btnImportarCB.setToolTipText("Añade a la lista BANDA CIUDADANA los indicativos de un fichero .adi");
+        btnImportarCB.setToolTipText("Añade a la lista BANDA CIUDADANA los indicativos de un fichero .adi "
+                + "(solo el ordenador del radioclub, administradores y superadministradores)");
         btnImportarCB.addActionListener(e -> importarListaBandaCiudadanaAdi());
         filaCB.add(btnImportarCB);
 
@@ -10661,7 +10698,38 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     static String txtCB(Object valor) {
-        return valor == null ? "" : valor.toString().trim().toUpperCase();
+        return valor == null ? "" : sinAcentos(valor.toString().trim().toUpperCase());
+    }
+
+    /**
+     * Quita los acentos y la diéresis de un texto: Ó pasa a O, Ñ se queda como está.
+     * En la lista BANDA CIUDADANA no se guardan acentos, para que MOSTOLES y MÓSTOLES
+     * no se conviertan en dos personas distintas.
+     */
+    static String sinAcentos(String t) {
+        if (t == null || t.isEmpty()) return "";
+        StringBuilder b = new StringBuilder(t.length());
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            switch (c) {
+                case 'Á', 'À', 'Â', 'Ä', 'Ã', 'Å' -> b.append('A');
+                case 'É', 'È', 'Ê', 'Ë' -> b.append('E');
+                case 'Í', 'Ì', 'Î', 'Ï' -> b.append('I');
+                case 'Ó', 'Ò', 'Ô', 'Ö', 'Õ' -> b.append('O');
+                case 'Ú', 'Ù', 'Û', 'Ü' -> b.append('U');
+                case 'á', 'à', 'â', 'ä', 'ã', 'å' -> b.append('a');
+                case 'é', 'è', 'ê', 'ë' -> b.append('e');
+                case 'í', 'ì', 'î', 'ï' -> b.append('i');
+                case 'ó', 'ò', 'ô', 'ö', 'õ' -> b.append('o');
+                case 'ú', 'ù', 'û', 'ü' -> b.append('u');
+                case 'Ý' -> b.append('Y');
+                case 'ý', 'ÿ' -> b.append('y');
+                case 'Ç' -> b.append('C');
+                case 'ç' -> b.append('c');
+                default -> b.append(c);        // la Ñ y la ñ se respetan
+            }
+        }
+        return b.toString();
     }
 
     /** Añade a la lista de CB los indicativos de los contactos en banda CB que aún no estén (sin pisar lo editado). */
@@ -10674,6 +10742,11 @@ public class LibroGuardiaUI extends JFrame {
      * Con reactivarBorrados=true también vuelven los que se quitaron a mano de la lista.
      */
     int sincronizarDirectorioCB(Connection conn, boolean reactivarBorrados) throws Exception {
+        // La lista BANDA CIUDADANA es la del radioclub: solo la alimentan con sus contactos el ordenador
+        // del radioclub y los superadministradores.
+        // En los demás ordenadores la lista llega entera al sincronizar, así que aquí no se añade nada
+        // (si no, volverían a salir las fichas que el radioclub ha quitado).
+        if (radioclub != null && radioclub.radioclubConfigurado() && !radioclub.mandaEnLaListaCB()) return 0;
         int anadidos = 0;
         // Cada persona es indicativo + QRA + QTH: el mismo indicativo puede ser de varias.
         // Se guarda también el id del último contacto, para saber si es posterior a un borrado a mano.
@@ -10898,7 +10971,12 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     /** Lista de indicativos de banda ciudadana: QRZ, QRA (nombre) y QTH, sin repetir y editable. */
-    private void cargarVistaBandaCiudadana() {
+    /** ¿Se está viendo ahora mismo la lista BANDA CIUDADANA? */
+    boolean estaEnVistaBandaCiudadana() {
+        return modeloCB != null && tablaQSOs != null && tablaQSOs.getModel() == modeloCB;
+    }
+
+    void cargarVistaBandaCiudadana() {
         List<String[]> filas = new ArrayList<>();
         try (Connection conn = DatabaseManager.conectar()) {
             sincronizarDirectorioCB(conn);
@@ -11021,7 +11099,8 @@ public class LibroGuardiaUI extends JFrame {
         JTextField tInd = new JTextField(txtCB(modeloCB.getValueAt(m, 0)), 20);
         JTextField tNom = new JTextField(txtCB(modeloCB.getValueAt(m, 1)), 20);
         JTextField tQth = new JTextField(txtCB(modeloCB.getValueAt(m, 2)), 20);
-        for (JTextField t : new JTextField[]{tInd, tNom, tQth}) aplicarFiltroMayusculas(t);
+        // En la lista BANDA CIUDADANA no se escriben acentos
+        for (JTextField t : new JTextField[]{tInd, tNom, tQth}) aplicarFiltroMayusculas(t, true);
         JPanel p = new JPanel(new GridLayout(3, 2, 6, 6));
         p.add(new JLabel("QRZ (indicativo):")); p.add(tInd);
         p.add(new JLabel("QRA (nombre):")); p.add(tNom);
@@ -11033,7 +11112,7 @@ public class LibroGuardiaUI extends JFrame {
             JOptionPane.showMessageDialog(this, "El indicativo no puede quedar vacío.", "Editar contacto", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        guardarEdicionCB(clave, ind, tNom.getText().trim().toUpperCase(), tQth.getText().trim().toUpperCase(), ind.equals(clave) ? 1 : 0);
+        guardarEdicionCB(clave, ind, txtCB(tNom.getText()), txtCB(tQth.getText()), ind.equals(clave) ? 1 : 0);
         cargarVistaBandaCiudadana();
         aplicarFiltroCB();
         // Volver a seleccionar el contacto editado
@@ -11076,6 +11155,7 @@ public class LibroGuardiaUI extends JFrame {
                     }
                 }
             }
+            quitarFichaFantasmaCB(conn, ind, nombre, qth, id);
             try (PreparedStatement ps = conn.prepareStatement(
                     "UPDATE cb_directorio SET indicativo = ?, nombre = ?, qth = ? WHERE id = ?")) {
                 ps.setString(1, ind);
@@ -11100,6 +11180,8 @@ public class LibroGuardiaUI extends JFrame {
      */
     private void apuntarEnDirectorioCB(Connection conn, String ind, String nombre, String qth) {
         if (!"CB".equalsIgnoreCase(String.valueOf(cbBanda.getSelectedItem()))) return;
+        // Solo quien manda en la lista escribe en ella: en los demás llega del radioclub al sincronizar
+        if (radioclub != null && radioclub.radioclubConfigurado() && !radioclub.mandaEnLaListaCB()) return;
         String i = ind == null ? "" : ind.trim().toUpperCase();
         String n = nombre == null ? "" : nombre.trim().toUpperCase();
         String q = qth == null ? "" : qth.trim().toUpperCase();
@@ -11120,7 +11202,25 @@ public class LibroGuardiaUI extends JFrame {
      * Mete una ficha en la lista. La ficha es el trío indicativo + QRA + QTH: si ya existe esa misma, no se repite;
      * si cambia el QRA o el QTH, es otra persona y se añade aparte.
      */
+    /**
+     * Quita del medio una ficha "fantasma": una que se quitó de la lista en su día (eliminado = 1) y que
+     * ocupa el mismo indicativo + QRA + QTH que la que se está guardando ahora. Sin esto, al editar una
+     * ficha para dejarla igual que una que se borró, SQLite da error de ficha repetida aunque no se vea.
+     */
+    private void quitarFichaFantasmaCB(Connection conn, String ind, String nombre, String qth, long idQueSeQueda) {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "DELETE FROM cb_directorio WHERE indicativo = ? AND nombre = ? AND qth = ? AND eliminado = 1 AND id <> ?")) {
+            ps.setString(1, ind);
+            ps.setString(2, nombre);
+            ps.setString(3, qth);
+            ps.setLong(4, idQueSeQueda);
+            ps.executeUpdate();
+        } catch (Exception ignorado) {
+        }
+    }
+
     private void upsertIndicativoCB(Connection conn, String ind, String nombre, String qth) throws Exception {
+        quitarFichaFantasmaCB(conn, ind, nombre, qth, -1);
         try (PreparedStatement ps = conn.prepareStatement(
                 "INSERT INTO cb_directorio (indicativo, nombre, qth, eliminado, corte) VALUES (?, ?, ?, 0, 0) " +
                         "ON CONFLICT(indicativo, nombre, qth) DO UPDATE SET eliminado = 0, corte = 0")) {
@@ -11166,9 +11266,10 @@ public class LibroGuardiaUI extends JFrame {
         JTextField txtInd = new JTextField(20);
         JTextField txtNom = new JTextField(20);
         JTextField txtQ = new JTextField(20);
-        aplicarFiltroMayusculas(txtInd);
-        aplicarFiltroMayusculas(txtNom);
-        aplicarFiltroMayusculas(txtQ);
+        // En la lista BANDA CIUDADANA no se escriben acentos
+        aplicarFiltroMayusculas(txtInd, true);
+        aplicarFiltroMayusculas(txtNom, true);
+        aplicarFiltroMayusculas(txtQ, true);
 
         Object[] contenido = {"Indicativo (QRZ):", txtInd, "Nombre (QRA):", txtNom, "QTH:", txtQ};
         while (true) {
