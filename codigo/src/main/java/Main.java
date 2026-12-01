@@ -8,10 +8,104 @@ public class Main {
     private static final String DLL_X64 = "jacob-1.21-x64.dll";
     private static final String DLL_X86 = "jacob-1.21-x86.dll";
 
+    // ---- Solo una copia abierta a la vez ----
+    private static java.nio.channels.FileChannel canalCandado;
+    private static java.nio.channels.FileLock candado;
+    private static volatile JFrame ventanaPrincipal;
+
+    /** Carpeta de Bitácora 26 (Documentos\Libro de Guardia). */
+    private static File carpetaDatos() {
+        return new File(LibroGuardiaUI.DatabaseManager.obtenerRutaActiva()).getParentFile();
+    }
+
+    /**
+     * Echa el candado: devuelve false si ya hay otra copia de Bitácora 26 abierta en este ordenador.
+     * Windows quita el candado solo al cerrarse el programa (también si se cuelga o se cierra a la fuerza).
+     * Se espera unos segundos por si la otra copia se está cerrando (al actualizar). Si algo raro falla, se abre como siempre.
+     */
+    private static boolean cogerCandado() {
+        try {
+            File f = new File(carpetaDatos(), "abierto.lock");
+            canalCandado = java.nio.channels.FileChannel.open(f.toPath(),
+                    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE);
+            for (int i = 0; i < 12; i++) {
+                try { candado = canalCandado.tryLock(); } catch (java.nio.channels.OverlappingFileLockException e) { candado = null; }
+                if (candado != null) { escucharOtrasCopias(); return true; }
+                Thread.sleep(500);
+            }
+            return false;
+        } catch (Throwable t) {
+            System.err.println("=== [INIT] Candado de una sola copia: " + t.getMessage());
+            return true;
+        }
+    }
+
+    /** La copia abierta escucha (solo en este ordenador) por si otra copia le pide que se ponga delante. */
+    private static void escucharOtrasCopias() {
+        try {
+            java.net.ServerSocket ss = new java.net.ServerSocket(0, 5, java.net.InetAddress.getLoopbackAddress());
+            java.nio.file.Files.writeString(new File(carpetaDatos(), "abierto.puerto").toPath(), String.valueOf(ss.getLocalPort()));
+            Thread t = new Thread(() -> {
+                while (true) {
+                    try (java.net.Socket s = ss.accept()) {
+                        s.setSoTimeout(3000);
+                        String orden = new java.io.BufferedReader(new java.io.InputStreamReader(s.getInputStream(),
+                                java.nio.charset.StandardCharsets.UTF_8)).readLine();
+                        if ("MOSTRAR".equals(orden)) SwingUtilities.invokeLater(Main::ponerDelante);
+                    } catch (Exception ignored) { }
+                }
+            }, "UnaSolaCopia");
+            t.setDaemon(true);
+            t.start();
+        } catch (Exception e) {
+            System.err.println("=== [INIT] No se puede escuchar a otras copias: " + e.getMessage());
+        }
+    }
+
+    /** Pone delante la ventana de Bitácora 26 (y la saca de la barra de tareas si estaba minimizada). */
+    private static void ponerDelante() {
+        JFrame v = ventanaPrincipal;
+        if (v == null) return;
+        if ((v.getExtendedState() & java.awt.Frame.ICONIFIED) != 0) v.setExtendedState(v.getExtendedState() & ~java.awt.Frame.ICONIFIED);
+        v.setVisible(true);
+        v.setAlwaysOnTop(true);   // en Windows, así se pone delante de verdad
+        v.toFront();
+        v.requestFocus();
+        v.setAlwaysOnTop(false);
+    }
+
+    /** Pide a la copia que ya está abierta que se ponga delante. Devuelve true si ha contestado. */
+    private static boolean avisarALaQueEstaAbierta() {
+        try {
+            int puerto = Integer.parseInt(java.nio.file.Files.readString(new File(carpetaDatos(), "abierto.puerto").toPath()).trim());
+            try (java.net.Socket s = new java.net.Socket()) {
+                s.connect(new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), puerto), 2000);
+                s.getOutputStream().write("MOSTRAR\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                s.getOutputStream().flush();
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     @SuppressWarnings("unused")
     public static void main(String[] args) {
         // === PANTALLAS BAJAS (portátiles): toda la ventana al 70 % para que se vea entera ===
         if (ajustarTamanoPantalla(args)) return;
+
+        // Bitácora 26 solo se abre una vez en cada ordenador: con dos copias abiertas, las dos escriben en la misma
+        // base de datos y las dos sincronizan con el radioclub (entraban dos veces al FTP en cada vuelta).
+        if (!cogerCandado()) {
+            boolean traida = avisarALaQueEstaAbierta();
+            JOptionPane.showMessageDialog(null,
+                    "Bitácora 26 ya está abierto en este ordenador.\n\n"
+                            + (traida ? "Te he traído delante la ventana que ya estaba abierta."
+                                      : "Búscalo en la barra de tareas de Windows (abajo)."),
+                    "Bitácora 26", JOptionPane.INFORMATION_MESSAGE);
+            System.exit(0);
+            return;
+        }
 
         // === CARGA DE JACOB (busca la DLL junto a la aplicacion y en el directorio de trabajo) ===
         try {
@@ -53,6 +147,7 @@ public class Main {
         if (Boolean.getBoolean("b26.diagnostico")) vigilarLentitud();
         javax.swing.SwingUtilities.invokeLater(() -> {
             LibroGuardiaUI ventana = new LibroGuardiaUI();
+            ventanaPrincipal = ventana;
             ventana.setVisible(true);
         });
     }
