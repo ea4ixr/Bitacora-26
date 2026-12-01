@@ -5637,7 +5637,8 @@ class Radioclub {
         boolean crear = hayQueCrearRadioclub();
         configurarRadioclubInterno();
         // Recién creado: se vuelve a abrir, ya con la pestaña «Gestión de …» para configurar el resto
-        if (crear && !LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", "").isEmpty()) SwingUtilities.invokeLater(this::abrirDialogoConfigRadioclub);
+        // (solo en el PC que ha creado el radioclub; un socio que se acaba de unir no tiene nada más que configurar)
+        if (crear && !LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", "").isEmpty() && esOrdenadorRadioclub()) SwingUtilities.invokeLater(this::abrirDialogoConfigRadioclub);
     }
 
     private void configurarRadioclubInterno() {
@@ -6733,6 +6734,19 @@ class Radioclub {
             if (!"200".equals(r[0])) return;
             boolean quitado = java.util.regex.Pattern.compile("\"quitado\"\\s*:\\s*true").matcher(r[1]).find();
             String miClub = LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", "");
+            // El radioclub ha cambiado dónde se comparte (por ejemplo, de su FTP al servidor de Bitácora 26): este ordenador se cambia solo
+            if (!quitado && java.util.regex.Pattern.compile("\"por_radioclub\"\\s*:\\s*true").matcher(r[1]).find()) {
+                java.util.SortedMap<String, String> inv = invitacionValida(LibroGuardiaUI.campoJson(r[1], "inv"));
+                if (inv != null && miClub.equals(inv.getOrDefault("pub", "")) && "FTP".equals(inv.get("tipo")) && cambiaDondeSeComparte(inv)) {
+                    System.out.println("[Radioclub] el radioclub ha cambiado dónde se comparte: este ordenador se cambia solo");
+                    SwingUtilities.invokeLater(() -> {
+                        if (app.invitacionInicial != null) return;
+                        app.invitacionInicial = inv;
+                        abrirDialogoConfigRadioclub();
+                    });
+                }
+                return;
+            }
             if (!quitado || miClub.isEmpty() || !miClub.equals(LibroGuardiaUI.campoJson(r[1], "pub"))) return;
             LibroGuardiaUI.ConfigApp.put("RC_SYNC_ACTIVO", "0");
             String nombre = nombreRadioclub();
@@ -6742,6 +6756,17 @@ class Radioclub {
                             + "Este ordenador deja de sincronizar con el radioclub.\nTus contactos y tu LOG siguen aquí, sin cambios.",
                     "Radioclub", JOptionPane.INFORMATION_MESSAGE));
         } catch (Exception ignored) { }
+    }
+
+    /** ¿La invitación dice otro sitio para compartir que el que usa este ordenador? (solo FTP / servidor de Bitácora 26) */
+    private static boolean cambiaDondeSeComparte(java.util.SortedMap<String, String> inv) {
+        String[][] pares = {{"h", "RC_FTP_SERVIDOR"}, {"u", "RC_FTP_USUARIO"}, {"d", "RC_FTP_CARPETA"}, {"p", "RC_FTP_PUERTO"}};
+        if (!syncPorFtp()) return true;
+        for (String[] k : pares) {
+            String a = inv.getOrDefault(k[0], "").trim(), b = LibroGuardiaUI.ConfigApp.get(k[1], "").trim();
+            if (!a.equalsIgnoreCase(b)) return true;
+        }
+        return false;
     }
 
     /** Cada 10 minutos: si el radioclub le ha añadido, se une solo; si le ha quitado, deja de sincronizar. */
