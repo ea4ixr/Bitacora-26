@@ -2710,7 +2710,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.66";
+    static final String VERSION_APP = "1.67";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -11469,7 +11469,7 @@ public class LibroGuardiaUI extends JFrame {
             boolean enActividad = filtrarPorActividad && numeralActividad > 0;
             boolean actividadCB = enActividad
                     && "CB".equalsIgnoreCase(String.valueOf(obtenerBandaSimpleDeActividad(numeralActividad)));
-            ordenarColumnasCB(enActividad, actividadCB);
+            ordenarColumnasCB(true, actividadCB);   // el orden nuevo en todas las vistas: LOG principal, LOG Radioclub y actividades
             aplicarAnchosColumnas();
 
             if (!filtrarPorActividad) {
@@ -11566,7 +11566,7 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     /**
-     * En las actividades (de cualquier banda) la tabla va: Numeral, Indicativo, Nombre/QRA, QTH, Fecha, Hora, Banda, Modo,
+     * En todas las vistas (LOG principal, LOG Radioclub y actividades de cualquier banda) la tabla va: Numeral, Indicativo, Nombre/QRA, QTH, Fecha, Hora, Banda, Modo,
      * Freq TX, Freq RX, RST Sent, RST Rcvd, Grid, Actividad, Comentario, Confirmación y Modificado al final.
      * (ID y Operador, que están ocultas, siguen en los huecos 14 y 15 porque otras partes las buscan ahí.)
      * En las demás vistas, el orden de siempre. El nombre "QRA" solo se pone en las actividades de CB.
