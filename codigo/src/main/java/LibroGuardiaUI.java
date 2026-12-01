@@ -2710,7 +2710,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.62";
+    static final String VERSION_APP = "1.63";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -6521,6 +6521,9 @@ public class LibroGuardiaUI extends JFrame {
             try (Connection conn = DatabaseManager.conectar()) {
                 if (sustituir) {
                     try (Statement st = conn.createStatement()) { st.execute("DELETE FROM cb_directorio"); }
+                    // Desde aquí, solo los contactos NUEVOS añaden fichas: los antiguos ya no vuelven a meter
+                    // lo que se acaba de limpiar
+                    ConfigApp.put("CB_DESDE_QSO", String.valueOf(maxIdQsos(conn)));
                 }
                 for (String registro : texto.split("(?i)<EOR>")) {
                     Map<String, String> c = new HashMap<>();
@@ -10747,6 +10750,9 @@ public class LibroGuardiaUI extends JFrame {
         // En los demás ordenadores la lista llega entera al sincronizar, así que aquí no se añade nada
         // (si no, volverían a salir las fichas que el radioclub ha quitado).
         if (radioclub != null && radioclub.radioclubConfigurado() && !radioclub.mandaEnLaListaCB()) return 0;
+        // Si la lista se ha sustituido entera, solo cuentan los contactos posteriores a ese momento
+        long desdeQso = 0;
+        try { desdeQso = Long.parseLong(ConfigApp.get("CB_DESDE_QSO", "0")); } catch (Exception ignorado) { }
         int anadidos = 0;
         // Cada persona es indicativo + QRA + QTH: el mismo indicativo puede ser de varias.
         // Se guarda también el id del último contacto, para saber si es posterior a un borrado a mano.
@@ -10754,7 +10760,8 @@ public class LibroGuardiaUI extends JFrame {
         try (Statement st = conn.createStatement();
              ResultSet rs = st.executeQuery(
                      // Solo los contactos de CB del LOG Radioclub y de las actividades del radioclub
-                     "SELECT id, indicativo, nombre, qth FROM qsos WHERE UPPER(banda) = 'CB' AND (COALESCE(radioclub, 0) = 1 "
+                     "SELECT id, indicativo, nombre, qth FROM qsos WHERE UPPER(banda) = 'CB' AND id > " + desdeQso
+                             + " AND (COALESCE(radioclub, 0) = 1 "
                              + "OR actividad_numeral IN (SELECT numeral FROM actividades WHERE COALESCE(radioclub, 0) = 1 AND numeral > 0)) ORDER BY id ASC")) {
             while (rs.next()) {
                 String ind = txtCB(rs.getString(2));

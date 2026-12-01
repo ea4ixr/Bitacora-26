@@ -2883,12 +2883,19 @@ class Radioclub {
                     } finally {
                         conn.setAutoCommit(antesAuto);
                     }
+                    // A partir de aquí solo los contactos NUEVOS pueden añadir fichas: si no, los contactos
+                    // antiguos volverían a meter lo que el radioclub acaba de quitar.
+                    LibroGuardiaUI.ConfigApp.put("CB_DESDE_QSO", String.valueOf(app.maxIdQsos(conn)));
                     System.out.println("[BANDA CIUDADANA] lista del radioclub recibida: " + fichas.size() + " fichas");
                     SwingUtilities.invokeLater(() -> { if (app.estaEnVistaBandaCiudadana()) app.cargarVistaBandaCiudadana(); });
                 }
                 case "CB" -> {
-                    // Lista BANDA CIUDADANA de otro socio: se añade o se completa aquí (no se borra nada)
+                    // Fichas sueltas que publican otros ordenadores. YA NO SE APLICAN: la lista que vale es la
+                    // entera (LISTACB) que publica el ordenador del radioclub o un superadministrador. Si se
+                    // aplicaran, un ordenador con la lista vieja volvería a meter aquí lo que ya se limpió.
+                    // Se siguen publicando para que las versiones antiguas sigan recibiendo algo.
                     String ind = app.txtCB(clave);
+                    if (true) return 2;
                     if (ind.isEmpty()) return 2;
                     if (borrar) {   // lo ha quitado de la lista el ordenador del radioclub o un superadministrador
                         // Si el operador de este ordenador tiene contactos con ese indicativo en su log, aquí se queda
