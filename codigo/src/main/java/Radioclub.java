@@ -430,7 +430,7 @@ class Radioclub {
                 lg.put("png", java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(java.nio.file.Files.readAllBytes(logo.toPath())));
                 r.get("LOGO").put("LOGO", codificar(lg));
             }
-            try (ResultSet rs = st.executeQuery("SELECT uuid, num, ind_hf, ind_cb, nombre, qth FROM socios WHERE COALESCE(uuid,'') <> ''")) {
+            try (ResultSet rs = st.executeQuery("SELECT uuid, num, ind_hf, ind_cb, nombre, qth, COALESCE(cuenta,'') FROM socios WHERE COALESCE(uuid,'') <> ''")) {
                 while (rs.next()) {
                     java.util.SortedMap<String, String> m = new java.util.TreeMap<>();
                     m.put("num", String.valueOf(rs.getInt(2)));
@@ -438,6 +438,7 @@ class Radioclub {
                     m.put("cb", rs.getString(4) == null ? "" : rs.getString(4));
                     m.put("nom", rs.getString(5) == null ? "" : rs.getString(5));
                     m.put("qth", rs.getString(6) == null ? "" : rs.getString(6));
+                    if (!rs.getString(7).isBlank()) m.put("cta", rs.getString(7));   // solo si la tiene: así no cambia nada para los demás
                     r.get("SOCIO").put(rs.getString(1), codificar(m));
                 }
             }
@@ -576,6 +577,7 @@ class Radioclub {
         } catch (Exception ex) {
             fallosSeguidosFtp++;
             String motivo = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+            if (motivo.contains("no eres socio")) comprobarSiSigoSiendoSocio(true);
             if (fallosSeguidosFtp < FALLOS_ANTES_DE_AVISAR) {
                 // Puede ser un corte de un momento: se vuelve a intentar en dos minutos y no se asusta a nadie
                 System.out.println("[Radioclub FTP] intento fallido " + fallosSeguidosFtp + ": " + motivo);
@@ -610,10 +612,24 @@ class Radioclub {
         return "ftp://" + usuario.trim() + "@" + host.trim().toLowerCase() + ":" + (puerto.isBlank() ? "21" : puerto.trim()) + "/" + carpeta.trim();
     }
 
+    /**
+     * El «FTP» del radioclub: un FTP de verdad o, si el servidor es «https://bitacora26.es», el servidor de Bitácora 26
+     * por https (con la cuenta de este ordenador, sin usuario ni contraseña del FTP). El resto funciona igual.
+     */
+    static LibroGuardiaUI.FtpSimple nuevoAlmacenRC(String host, int puerto, boolean seguro) {
+        if (AlmacenB26.es(host)) return new AlmacenB26(cuentaParaRC(), LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", ""));
+        return new LibroGuardiaUI.FtpSimple(host, puerto, seguro);
+    }
+
+    /** ¿El radioclub se comparte por el servidor de Bitácora 26 (https)? */
+    static boolean syncPorServidorB26() {
+        return syncPorFtp() && AlmacenB26.es(LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", ""));
+    }
+
     private LibroGuardiaUI.FtpSimple abrirFtpRadioclub() throws Exception {
         int puerto = 21;
         try { puerto = Integer.parseInt(LibroGuardiaUI.ConfigApp.get("RC_FTP_PUERTO", "21").trim()); } catch (Exception ignored) { }
-        LibroGuardiaUI.FtpSimple f = new LibroGuardiaUI.FtpSimple(LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", ""), puerto, "1".equals(LibroGuardiaUI.ConfigApp.get("RC_FTP_SEGURO", "0")));
+        LibroGuardiaUI.FtpSimple f = nuevoAlmacenRC(LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", ""), puerto, "1".equals(LibroGuardiaUI.ConfigApp.get("RC_FTP_SEGURO", "0")));
         try {
             f.entrar(LibroGuardiaUI.ConfigApp.get("RC_FTP_USUARIO", ""), LibroGuardiaUI.ConfigApp.get("RC_FTP_CLAVE", ""));
             f.irACarpeta(LibroGuardiaUI.ConfigApp.get("RC_FTP_CARPETA", ""));
@@ -900,6 +916,8 @@ class Radioclub {
         if (hayCambiosRecibidos) SwingUtilities.invokeLater(this::refrescarTrasSincronizar);
         SwingUtilities.invokeLater(this::ofrecerActivarCargo);
         subirClaveRCALaCuenta();   // la cuenta lleva el radioclub (para los demás ordenadores de la persona)
+        repartirAccesosSocios();   // PC Radioclub: cada socio con cuenta recibe su acceso en el servidor (sin clave de invitación)
+        comprobarSiSigoSiendoSocio(false);   // socio: si el radioclub le ha quitado, deja de sincronizar
         if (socioNuevoPorSync) {   // un operador se ha apuntado como socio desde su ordenador: se comparte ya el socio nuevo
             socioNuevoPorSync = false;
             Thread t = new Thread(() -> { try { Thread.sleep(1500); } catch (InterruptedException ignored) { } sincronizarPronto(); }, "SyncSocioNuevo");
@@ -2819,6 +2837,12 @@ class Radioclub {
                             ps.setString(5, x.getOrDefault("qth", "")); ps.setString(6, clave);
                             ps.executeUpdate();
                         }
+                        // La cuenta de Bitácora 26 del socio (las versiones antiguas no la mandan: entonces no se toca)
+                        if (x.containsKey("cta")) {
+                            try (PreparedStatement ps = conn.prepareStatement("UPDATE socios SET cuenta = ? WHERE uuid = ?")) {
+                                ps.setString(1, x.get("cta").trim().toUpperCase()); ps.setString(2, clave); ps.executeUpdate();
+                            }
+                        }
                     }
                 }
                 case "CUOTA" -> {
@@ -4494,6 +4518,11 @@ class Radioclub {
     private boolean editarSocio(Component padre, int id, int anio) {
         JTextField tNum = new JTextField(6), tHf = new JTextField(14), tCb = new JTextField(14), tNom = new JTextField(26), tQth = new JTextField(20);
         soloCifras(tNum);
+        // Cuenta de Bitácora 26 del socio: con su indicativo y su número de usuario, el socio entra solo en el radioclub
+        JTextField tUsuarioB26 = new JTextField(7);
+        soloCifras(tUsuarioB26);
+        JLabel lblCuentaB26 = new JLabel(" ");
+        String[] cuentaSocio = {""};
         for (JTextField t : new JTextField[]{tHf, tCb, tNom, tQth}) app.aplicarFiltroMayusculas(t);
         JCheckBox chkPagada = new JCheckBox("Cuota " + anio + " pagada");
         JTextField tFecha = new JTextField(10);
@@ -4504,13 +4533,14 @@ class Radioclub {
                     tNum.setText(rs.next() ? String.valueOf(rs.getInt(1)) : "1");
                 }
             } else {
-                try (PreparedStatement ps = conn.prepareStatement("SELECT num, ind_hf, ind_cb, nombre, qth FROM socios WHERE id = ?")) {
+                try (PreparedStatement ps = conn.prepareStatement("SELECT num, ind_hf, ind_cb, nombre, qth, COALESCE(cuenta,'') FROM socios WHERE id = ?")) {
                     ps.setInt(1, id);
                     try (ResultSet rs = ps.executeQuery()) {
                         if (rs.next()) {
                             tNum.setText(String.valueOf(rs.getInt(1)));
                             tHf.setText(rs.getString(2)); tCb.setText(rs.getString(3));
                             tNom.setText(rs.getString(4)); tQth.setText(rs.getString(5));
+                            cuentaSocio[0] = cuentaValida(rs.getString(6));
                         }
                     }
                 }
@@ -4538,8 +4568,28 @@ class Radioclub {
         g.insets = new Insets(4, 4, 4, 4);
         g.anchor = GridBagConstraints.WEST;
         g.fill = GridBagConstraints.HORIZONTAL;
-        String[] et = {"Nº socio:", "Indicativo Amateur:", "Indicativo CB:", "Nombre y apellidos:", "QTH:", "Cuota:"};
-        JComponent[] cs = {tNum, tHf, tCb, tNom, tQth, filaCuota};
+        if (!cuentaSocio[0].isEmpty()) {
+            String n = cuentaSocio[0].replaceFirst("^.*-(\\d+)$", "$1");
+            if (!n.equals(cuentaSocio[0])) tUsuarioB26.setText(n);
+        }
+        lblCuentaB26.setText(cuentaSocio[0].isEmpty() ? "<html><font color='#9aa5b5'>sin cuenta enlazada</font></html>"
+                : "<html><font color='#7CFC9A'>✓ cuenta " + cuentaSocio[0] + "</font></html>");
+        JButton bComprobar = new JButton("Comprobar");
+        bComprobar.addActionListener(ev -> {
+            String[] r = buscarCuentaSocio(tHf.getText(), tCb.getText(), tUsuarioB26.getText());
+            if (r[0] != null) {
+                cuentaSocio[0] = r[0];
+                lblCuentaB26.setText("<html><font color='#7CFC9A'>✓ " + r[0] + " · " + r[1] + "</font></html>");
+            } else {
+                lblCuentaB26.setText("<html><font color='#ff7a6b'>" + r[1] + "</font></html>");
+            }
+        });
+        JPanel filaB26 = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        filaB26.add(tUsuarioB26);
+        filaB26.add(bComprobar);
+        filaB26.add(lblCuentaB26);
+        String[] et = {"Nº socio:", "Indicativo Amateur:", "Indicativo CB:", "Nombre y apellidos:", "QTH:", "Nº usuario Bitácora 26:", "Cuota:"};
+        JComponent[] cs = {tNum, tHf, tCb, tNom, tQth, filaB26, filaCuota};
         for (int i = 0; i < et.length; i++) {
             g.gridy = i; g.gridx = 0; panel.add(new JLabel(et[i]), g);
             g.gridx = 1; panel.add(cs[i], g);
@@ -4560,6 +4610,18 @@ class Radioclub {
                 continue;
             }
             int num = tNum.getText().trim().isEmpty() ? 0 : Integer.parseInt(tNum.getText().trim());
+            // La cuenta de Bitácora 26: se busca con su indicativo y su número de usuario (en CB el número es imprescindible,
+            // porque varias personas pueden tener el mismo indicativo). Sin internet se deja la que tenía.
+            String cuentaAntes = cuentaSocio[0];
+            String[] rc = buscarCuentaSocio(hf, cb, tUsuarioB26.getText());
+            String cuentaNueva = rc[0] != null ? rc[0] : (rc[2] != null ? cuentaAntes : "");
+            if (rc[0] == null && rc[2] == null && !tUsuarioB26.getText().isBlank()) {
+                Object[] op = {"Corregir", "Guardar sin cuenta"};
+                int q = JOptionPane.showOptionDialog(padre, rc[1] + "\n\nSin cuenta enlazada, el socio no entra solo en el radioclub.",
+                        "Cuenta de Bitácora 26", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, op, op[0]);
+                if (q != 1) continue;
+            }
+            String cuentaGuardar = cuentaNueva.isEmpty() ? (cuentaAntes.isEmpty() ? "" : "-") : cuentaNueva;   // «-» = se le ha quitado
             try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar()) {
                 int idSocio = id;
                 String copiaAntes = id < 0 ? null : copiaSocio(conn, id);   // para poder deshacerlo
@@ -4585,6 +4647,11 @@ class Radioclub {
                         ps.setInt(1, idSocio); ps.setInt(2, anio); ps.setString(3, fecha); ps.executeUpdate();
                     }
                 }
+                if (!cuentaGuardar.equals(cuentaAntes)) {
+                    try (PreparedStatement ps = conn.prepareStatement("UPDATE socios SET cuenta = ? WHERE id = ?")) {
+                        ps.setString(1, cuentaGuardar); ps.setInt(2, idSocio); ps.executeUpdate();
+                    }
+                }
                 if (id < 0) registrarCambio("Añadió al socio " + descripcionSocio(copiaSocio(conn, idSocio)), "SOCIO_ALTA", String.valueOf(idSocio));
                 else registrarCambio("Editó al socio " + descripcionSocio(copiaAntes), "SOCIO_EDIT", copiaAntes);
             } catch (Exception ex) {
@@ -4595,6 +4662,44 @@ class Radioclub {
             if (!cb.isEmpty()) app.anadirOperadorCBAlDirectorio(new String[]{hf, cb, nom, qth});
             return true;
         }
+    }
+
+    /** Cuenta de Bitácora 26 guardada de un socio («-» o nada = ninguna). */
+    static String cuentaValida(String c) {
+        String t = c == null ? "" : c.trim().toUpperCase();
+        return t.equals("-") ? "" : t;
+    }
+
+    /**
+     * Busca en el servidor la cuenta de Bitácora 26 de un socio por su indicativo (HF o CB) y su número de usuario.
+     * Devuelve {cuenta, texto} si la encuentra, {null, motivo, null} si no existe y {null, motivo, "sin conexión"} si no se puede saber.
+     * Sin número: solo vale el indicativo amateur (es único); en CB hace falta el número.
+     */
+    String[] buscarCuentaSocio(String hf, String cb, String numero) {
+        String h = hf == null ? "" : hf.trim().toUpperCase(), c = cb == null ? "" : cb.trim().toUpperCase();
+        String n = numero == null ? "" : numero.trim();
+        if (h.isEmpty() && (c.isEmpty() || n.isEmpty())) {
+            return new String[]{null, c.isEmpty() ? "Sin indicativo amateur no se puede buscar la cuenta." : "En CB hace falta su número de usuario de Bitácora 26.", null};
+        }
+        String yo = cuentaParaRC();
+        if (yo.isEmpty() || !app.cuentaB26.hayCuenta()) return new String[]{null, "Este ordenador no tiene cuenta de Bitácora 26 conectada.", "sin conexión"};
+        for (String ind : h.isEmpty() ? new String[]{c} : n.isEmpty() ? new String[]{h} : new String[]{h, c}) {
+            if (ind.isEmpty()) continue;
+            String[] r = app.cuentaB26.firmadoB26(yo, "rc_buscar_cuenta", "{\"ind\":\"" + app.jsonTexto(ind) + "\",\"num\":\"" + app.jsonTexto(n) + "\"}");
+            if ("0".equals(r[0])) return new String[]{null, "No hay conexión con bitacora26.es.", "sin conexión"};
+            if (!"200".equals(r[0])) return new String[]{null, CuentaBitacora.errorJson(r), "sin conexión"};
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\{[^{}]*\"cuenta\"[^{}]*\\}").matcher(r[1]);
+            List<String[]> hay = new ArrayList<>();
+            while (m.find()) {
+                String o = m.group();
+                String tipo = LibroGuardiaUI.campoJson(o, "tipo");
+                if (n.isEmpty() && !"HAM".equals(tipo)) continue;   // sin número, solo la cuenta de radioaficionado
+                hay.add(new String[]{LibroGuardiaUI.campoJson(o, "cuenta"), LibroGuardiaUI.campoJson(o, "nombre") + " · " + LibroGuardiaUI.campoJson(o, "qth")});
+            }
+            if (hay.size() == 1) return new String[]{hay.get(0)[0], hay.get(0)[1], null};
+            if (hay.size() > 1) return new String[]{null, "Hay varias cuentas con " + ind + ": escribe su número de usuario.", null};
+        }
+        return new String[]{null, "No hay ninguna cuenta de Bitácora 26 con " + (h.isEmpty() ? c : h) + (n.isEmpty() ? "" : " y el número " + n) + ".", null};
     }
 
     /** Guarda la lista que se ve en la tabla en un archivo CSV (se abre con Excel). */
@@ -4891,7 +4996,7 @@ class Radioclub {
     private static LibroGuardiaUI.FtpSimple abrirFtpDiplomas(String sub) throws Exception {
         int puerto = 21;
         try { puerto = Integer.parseInt(LibroGuardiaUI.ConfigApp.get("RC_FTP_PUERTO", "21").trim()); } catch (Exception ignored) { }
-        LibroGuardiaUI.FtpSimple f = new LibroGuardiaUI.FtpSimple(LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", ""), puerto, "1".equals(LibroGuardiaUI.ConfigApp.get("RC_FTP_SEGURO", "0")));
+        LibroGuardiaUI.FtpSimple f = nuevoAlmacenRC(LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", ""), puerto, "1".equals(LibroGuardiaUI.ConfigApp.get("RC_FTP_SEGURO", "0")));
         try {
             f.entrar(LibroGuardiaUI.ConfigApp.get("RC_FTP_USUARIO", ""), LibroGuardiaUI.ConfigApp.get("RC_FTP_CLAVE", ""));
             f.irACarpeta(LibroGuardiaUI.ConfigApp.get("RC_FTP_CARPETA", ""));
@@ -4938,7 +5043,7 @@ class Radioclub {
     private static LibroGuardiaUI.FtpSimple abrirFtpCopias() throws Exception {
         int puerto = 21;
         try { puerto = Integer.parseInt(LibroGuardiaUI.ConfigApp.get("RC_FTP_PUERTO", "21").trim()); } catch (Exception ignored) { }
-        LibroGuardiaUI.FtpSimple f = new LibroGuardiaUI.FtpSimple(LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", ""), puerto, "1".equals(LibroGuardiaUI.ConfigApp.get("RC_FTP_SEGURO", "0")));
+        LibroGuardiaUI.FtpSimple f = nuevoAlmacenRC(LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", ""), puerto, "1".equals(LibroGuardiaUI.ConfigApp.get("RC_FTP_SEGURO", "0")));
         try {
             f.entrar(LibroGuardiaUI.ConfigApp.get("RC_FTP_USUARIO", ""), LibroGuardiaUI.ConfigApp.get("RC_FTP_CLAVE", ""));
             f.irACarpeta(LibroGuardiaUI.ConfigApp.get("RC_FTP_CARPETA", ""));
@@ -6245,7 +6350,12 @@ class Radioclub {
             LibroGuardiaUI.ConfigApp.put("RC_SYNC_POR_CLAVE", activar && porClave[0] && !esOrdenadorRadioclub() ? "1" : "0");
             if (activar) LibroGuardiaUI.ConfigApp.put("RC_SYNC_ORIGEN", origenNuevo);
             LibroGuardiaUI.ConfigApp.put("RC_SYNC_ACTIVO", activar ? "1" : "0");
-            if (!activar && dejarPulsado[0]) borrarClaveRCDeCuenta();   // deja el radioclub: la cuenta ya no lo lleva
+            if (!activar && dejarPulsado[0]) {
+                borrarClaveRCDeCuenta();   // deja el radioclub: la cuenta ya no lo lleva
+                // y no se vuelve a unir solo aunque el radioclub le tenga en su lista (se puede volver a unir a mano)
+                LibroGuardiaUI.ConfigApp.put("RC_DEJADO_PUB", LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", ""));
+            }
+            if (activar) LibroGuardiaUI.ConfigApp.put("RC_DEJADO_PUB", "");
             actualizarEstadoSync(activar ? "Compartiendo con el radioclub…" : null, null);
             if (activar) sincronizarPronto();
         };
@@ -6544,16 +6654,111 @@ class Radioclub {
      * (por FTP sin ventanas; por Google Drive se abre la ventana para elegir la carpeta compartida).
      */
     void unirseSiLaCuentaLoLleva() {
+        arrancarRevisionDeSocio();
         if (syncActivo() || esOrdenadorRadioclub() || !app.cuentaB26.hayCuenta()) return;
         new Thread(() -> {
             java.util.SortedMap<String, String> inv = leerClaveRCDeCuenta(cuentaParaRC());
             if (inv == null) return;
+            // Si dejó ese radioclub a propósito, no se le vuelve a meter solo
+            String dejado = LibroGuardiaUI.ConfigApp.get("RC_DEJADO_PUB", "");
+            if (!dejado.isEmpty() && dejado.equals(inv.getOrDefault("pub", ""))) return;
             SwingUtilities.invokeLater(() -> {
                 if (syncActivo() || app.invitacionInicial != null) return;
                 app.invitacionInicial = inv;
                 abrirDialogoConfigRadioclub();
             });
         }, "ClaveRC").start();
+    }
+
+    // ===================== RADIOCLUB POR CUENTA (sin clave de invitación) =====================
+    private volatile long ultimoRepartoMs;
+    private volatile long ultimaRevisionSocioMs;
+    private volatile boolean revisionDeSocioArrancada;
+
+    /**
+     * PC Radioclub: manda al servidor la lista de socios con su cuenta de Bitácora 26. Cada uno recibe ahí su acceso
+     * (la misma invitación personal de siempre), y su ordenador se une solo al abrir el programa. Al quitar a un socio
+     * de la lista (o su cuenta), deja de tener acceso. Solo se manda si ha cambiado algo (o cada 6 horas).
+     */
+    void repartirAccesosSocios() {
+        try {
+            if (!esOrdenadorRadioclub() || !syncActivo() || !app.cuentaB26.hayCuenta()) return;
+            String yo = cuentaParaRC();
+            if (yo.isEmpty()) return;
+            StringBuilder lista = new StringBuilder();
+            int n = 0;
+            try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = conn.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT COALESCE(ind_hf,''), COALESCE(ind_cb,''), COALESCE(cuenta,'') FROM socios ORDER BY id")) {
+                while (rs.next()) {
+                    String cta = cuentaValida(rs.getString(3));
+                    if (cta.isEmpty()) continue;
+                    String hf = rs.getString(1).trim().toUpperCase(), cb = rs.getString(2).trim().toUpperCase();
+                    String ind = hf.isEmpty() ? cb : hf;
+                    if (ind.isEmpty() || esIndicativoDelRadioclub(ind)) continue;
+                    if (n++ > 0) lista.append(',');
+                    lista.append("{\"cuenta\":\"").append(app.jsonTexto(cta)).append("\",\"inv\":\"")
+                            .append(generarClaveInvitacion(ind, hf.isEmpty())).append("\"}");
+                }
+            }
+            String json = "{\"nombre\":\"" + app.jsonTexto(nombreRadioclub()) + "\",\"socios\":[" + lista + "]}";
+            String h = huella(json);
+            long ahora = System.currentTimeMillis();
+            if (h.equals(LibroGuardiaUI.ConfigApp.get("RC_REPARTO_HUELLA", "")) && ahora - ultimoRepartoMs < 6 * 3600_000L) return;
+            String[] r = app.cuentaB26.firmadoB26(yo, "rc_asignar", json);
+            if ("200".equals(r[0])) {
+                LibroGuardiaUI.ConfigApp.put("RC_REPARTO_HUELLA", h);
+                ultimoRepartoMs = ahora;
+                System.out.println("[Radioclub] accesos de los socios con cuenta: " + n + " (" + r[1] + ")");
+            } else {
+                System.out.println("[Radioclub] no se han podido repartir los accesos: " + CuentaBitacora.errorJson(r));
+            }
+        } catch (Exception ex) {
+            System.out.println("[Radioclub] reparto de accesos: " + ex.getMessage());
+        }
+    }
+
+    /**
+     * Socio: ¿le han quitado del radioclub? Si es así, este ordenador deja de sincronizar con él (sus contactos y su LOG
+     * se quedan). Se mira cada 10 minutos (o enseguida si el servidor le ha cerrado la puerta).
+     */
+    void comprobarSiSigoSiendoSocio(boolean yaMismo) {
+        try {
+            if (esOrdenadorRadioclub() || !syncActivo() || !app.cuentaB26.hayCuenta()) return;
+            long ahora = System.currentTimeMillis();
+            if (!yaMismo && ahora - ultimaRevisionSocioMs < 10 * 60_000L) return;
+            ultimaRevisionSocioMs = ahora;
+            String cuenta = cuentaParaRC();
+            if (cuenta.isEmpty()) return;
+            String[] r = app.cuentaB26.firmadoB26(cuenta, "rc_leer", "{}");
+            if (!"200".equals(r[0])) return;
+            boolean quitado = java.util.regex.Pattern.compile("\"quitado\"\\s*:\\s*true").matcher(r[1]).find();
+            String miClub = LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", "");
+            if (!quitado || miClub.isEmpty() || !miClub.equals(LibroGuardiaUI.campoJson(r[1], "pub"))) return;
+            LibroGuardiaUI.ConfigApp.put("RC_SYNC_ACTIVO", "0");
+            String nombre = nombreRadioclub();
+            actualizarEstadoSync("Radioclub: " + nombre + " te ha quitado de socio; este ordenador ya no se sincroniza con él", new Color(255, 110, 90));
+            SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(app,
+                    "El radioclub " + nombre + " te ha quitado de su lista de socios.\n\n"
+                            + "Este ordenador deja de sincronizar con el radioclub.\nTus contactos y tu LOG siguen aquí, sin cambios.",
+                    "Radioclub", JOptionPane.INFORMATION_MESSAGE));
+        } catch (Exception ignored) { }
+    }
+
+    /** Cada 10 minutos: si el radioclub le ha añadido, se une solo; si le ha quitado, deja de sincronizar. */
+    private synchronized void arrancarRevisionDeSocio() {
+        if (revisionDeSocioArrancada) return;
+        revisionDeSocioArrancada = true;
+        Thread t = new Thread(() -> {
+            while (true) {
+                try { Thread.sleep(10 * 60_000L); } catch (InterruptedException e) { return; }
+                try {
+                    if (syncActivo()) comprobarSiSigoSiendoSocio(false);
+                    else SwingUtilities.invokeLater(this::unirseSiLaCuentaLoLleva);
+                } catch (Exception ignored) { }
+            }
+        }, "RevisionSocioRC");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** Datos conocidos de un socio por su indicativo (HF o CB): {HF, CB, Nombre, QTH, Grid}, o null. */
@@ -7356,8 +7561,26 @@ class Radioclub {
         JPanel filaProbar = new JPanel(new BorderLayout(8, 0));
         filaProbar.add(btnProbar, BorderLayout.WEST);
         filaProbar.add(lblPrueba, BorderLayout.CENTER);
-        g.gridy = y;
+        g.gridy = y++;
         p.add(filaProbar, g);
+        // Radioclubes autorizados: en vez de un FTP, el servidor de Bitácora 26 por https (con la cuenta de cada uno)
+        if (CARPETA_SYNC.equals(subcarpeta)) {
+            JButton btnB26 = new JButton("Usar el servidor de Bitácora 26 (https)");
+            btnB26.setToolTipText("<html>Solo para radioclubes autorizados por Bitácora 26.<br>Va cifrado, sin usuario ni contraseña del FTP:"
+                    + "<br>cada socio entra con su cuenta de Bitácora 26.</html>");
+            btnB26.addActionListener(ev -> {
+                txtServidor.setText(AlmacenB26.SERVIDOR);
+                txtPuerto.setText("443");
+                txtUsuario.setText(AlmacenB26.USUARIO);
+                txtClave.setText("");
+                if (txtCarpetaFtp.getText().isBlank()) txtCarpetaFtp.setText("radioclub");
+                chkSeguro.setSelected(true);
+                lblPrueba.setForeground(app.TEMA_TEXTO);
+                lblPrueba.setText("Pulsa «Probar conexión».");
+            });
+            g.gridy = y;
+            p.add(btnB26, g);
+        }
 
         java.util.function.Supplier<String[]> leer = () -> new String[]{
                 txtServidor.getText().trim().replaceFirst("(?i)^ftps?://", "").replaceAll("/+$", ""),
@@ -7371,7 +7594,8 @@ class Radioclub {
             lblPrueba.setText("Conectando…");
             new Thread(() -> {
                 String res;
-                try (LibroGuardiaUI.FtpSimple f = new LibroGuardiaUI.FtpSimple(d[0], Integer.parseInt(d[1]), "1".equals(d[5]))) {
+                try (LibroGuardiaUI.FtpSimple f = CARPETA_SYNC.equals(subcarpeta) ? nuevoAlmacenRC(d[0], Integer.parseInt(d[1]), "1".equals(d[5]))
+                        : new LibroGuardiaUI.FtpSimple(d[0], Integer.parseInt(d[1]), "1".equals(d[5]))) {
                     f.entrar(d[2], d[3]);
                     f.irACarpeta(d[4]);
                     f.irACarpeta(subcarpeta);

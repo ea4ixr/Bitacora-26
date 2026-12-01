@@ -13723,6 +13723,8 @@ public class LibroGuardiaUI extends JFrame {
                 try { stmt.execute("ALTER TABLE rc_cargos ADD COLUMN priv TEXT DEFAULT ''"); } catch (Exception ignored) {}
                 try { stmt.execute("ALTER TABLE rc_cargos ADD COLUMN sal2 TEXT DEFAULT ''"); } catch (Exception ignored) {}
                 try { stmt.execute("ALTER TABLE socios ADD COLUMN uuid TEXT DEFAULT ''"); } catch (Exception ignored) {}
+                // Cuenta de Bitácora 26 del socio (EA4HKK, o en CB PICUA-37): con ella el socio entra solo, sin clave de invitación
+                try { stmt.execute("ALTER TABLE socios ADD COLUMN cuenta TEXT DEFAULT ''"); } catch (Exception ignored) {}
                 try { stmt.execute("ALTER TABLE actividades ADD COLUMN uuid TEXT DEFAULT ''"); } catch (Exception ignored) {}
                 try { stmt.execute("ALTER TABLE qsos ADD COLUMN act_uuid TEXT DEFAULT ''"); } catch (Exception ignored) {}
                 // Quién cambió el contacto por última vez (columna "Modificado")

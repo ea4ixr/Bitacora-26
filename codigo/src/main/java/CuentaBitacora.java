@@ -1199,6 +1199,15 @@ class CuentaBitacora {
             }
         }
         poner.accept(inds);
+        // Número de usuario: con él (y el indicativo) el radioclub le añade como socio, sin claves que pegar
+        String[] rn = conexion ? firmadoB26(cuenta, "mi_numero", "{}") : new String[]{"0", ""};
+        String miNumero = "200".equals(rn[0]) ? String.valueOf(LibroGuardiaUI.numeroJson(rn[1], "num")) : "";
+        if (!miNumero.isBlank() && !"0".equals(miNumero)) {
+            JLabel num = new JLabel("<html>Mi número de usuario: <b><font color='#ffcf5a'>" + miNumero + "</font></b>"
+                    + "<br><font color='#9aa5b5'>Dáselo a tu radioclub junto con tu indicativo: con eso te añade como socio y entras solo.</font></html>");
+            num.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
+            poner.accept(num);
+        }
         // Mis ordenadores
         if ("200".equals(ro[0])) {
             poner.accept(titulo.apply("Mis ordenadores"));
