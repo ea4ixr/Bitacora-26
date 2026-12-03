@@ -861,7 +861,7 @@ public class GeneradorDiplomaUI extends JFrame {
             g.setColor(c);
             g.fillRect(0, 0, w, h);
             g.dispose();
-            File carpeta = new File(System.getProperty("user.home"), "Documents" + File.separator + LibroGuardiaUI.NOMBRE_APP + File.separator + "diplomas_fondos");
+            File carpeta = new File(System.getProperty("user.home"), "Documents" + File.separator + CarpetaDatos.NOMBRE + File.separator + "diplomas_fondos");
             carpeta.mkdirs();
             File f = new File(carpeta, "fondo_" + String.format("%06X", c.getRGB() & 0xFFFFFF) + "_" + w + "x" + h + ".png");
             ImageIO.write(im, "png", f);

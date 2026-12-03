@@ -142,7 +142,7 @@ public class LibroGuardiaUI extends JFrame {
     @SuppressWarnings("FieldMayBeFinal")
     static String operadorActual = ConfigApp.get("OPERADOR_ACTUAL", "");
 
-    public static final String NOMBRE_APP = "Libro de Guardia";   // nombre de la carpeta de datos: NO cambiar (ahí está la BD)
+    public static final String NOMBRE_APP = CarpetaDatos.NOMBRE;   // carpeta de datos (ver CarpetaDatos): NO cambiar «Libro de Guardia»
 
     /**
      * Vigilante de cuelgues: comprueba cada segundo que la ventana responde. Si deja de responder
@@ -161,7 +161,7 @@ public class LibroGuardiaUI extends JFrame {
                 if (yaAvisado) continue;
                 yaAvisado = true;
                 try {
-                    File dir = new File(System.getProperty("user.home"), "Documents" + File.separator + NOMBRE_APP);
+                    File dir = new File(System.getProperty("user.home"), "Documents" + File.separator + CarpetaDatos.NOMBRE);
                     dir.mkdirs();
                     StringBuilder b = new StringBuilder();
                     b.append("=== La ventana lleva ").append(parado / 1000).append(" segundos sin responder · ")
@@ -5347,7 +5347,7 @@ public class LibroGuardiaUI extends JFrame {
     private File exportarAdiParaActividad(String actividad) {
         try {
             File base = new File(System.getProperty("user.home"),
-                    "Documents" + File.separator + NOMBRE_APP);
+                    "Documents" + File.separator + CarpetaDatos.NOMBRE);
             if (!base.exists()) base.mkdirs();
 
             String nombreCarpeta = actividad.replaceAll("[\\\\/:*?\"<>|]", "_");
@@ -9004,7 +9004,7 @@ public class LibroGuardiaUI extends JFrame {
 
         cbHoraModo = new JComboBox<>(new String[]{"UTC", "LOCAL"});
         try {
-            String m = java.util.prefs.Preferences.userRoot().node("libroguardia").get("hora_modo", "UTC");
+            String m = java.util.prefs.Preferences.userRoot().node(CarpetaDatos.TUTORIAL ? "libroguardia-tutorial" : "libroguardia").get("hora_modo", "UTC");
             cbHoraModo.setSelectedItem("LOCAL".equals(m) ? "LOCAL" : "UTC");
         } catch (Exception ignored) { }
         horaModoLocalPrevio = horaLocal();
@@ -9019,7 +9019,7 @@ public class LibroGuardiaUI extends JFrame {
             txtHora.setText(c[1]);
             horaModoLocalPrevio = local;
             try {
-                java.util.prefs.Preferences.userRoot().node("libroguardia").put("hora_modo", local ? "LOCAL" : "UTC");
+                java.util.prefs.Preferences.userRoot().node(CarpetaDatos.TUTORIAL ? "libroguardia-tutorial" : "libroguardia").put("hora_modo", local ? "LOCAL" : "UTC");
             } catch (Exception ignored) { }
             cargarQSOsDesdeBaseDatos();
         });
@@ -13437,7 +13437,7 @@ public class LibroGuardiaUI extends JFrame {
 
         private static File obtenerFichero() {
             File docsDir = new File(System.getProperty("user.home"),
-                    "Documents" + File.separator + NOMBRE_APP);
+                    "Documents" + File.separator + CarpetaDatos.NOMBRE);
             if (!docsDir.exists()) docsDir.mkdirs();
             return new File(docsDir, FICHERO);
         }
@@ -13457,7 +13457,7 @@ public class LibroGuardiaUI extends JFrame {
         private static void guardar(java.util.Properties props) {
             File f = obtenerFichero();
             try (java.io.FileOutputStream fos = new java.io.FileOutputStream(f)) {
-                props.store(fos, "Configuracion de " + NOMBRE_APP);
+                props.store(fos, "Configuracion de " + CarpetaDatos.NOMBRE);
             } catch (Exception e) {
                 System.err.println("No se pudo escribir " + FICHERO + ": " + e.getMessage());
             }
@@ -13500,7 +13500,7 @@ public class LibroGuardiaUI extends JFrame {
     public static class DatabaseManager {
         public static String obtenerRutaActiva() {
             File docsDir = new File(System.getProperty("user.home"),
-                    "Documents" + File.separator + NOMBRE_APP);
+                    "Documents" + File.separator + CarpetaDatos.NOMBRE);
             if (!docsDir.exists()) {
                 docsDir.mkdirs();
             }

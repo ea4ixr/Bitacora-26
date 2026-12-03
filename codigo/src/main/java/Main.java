@@ -158,7 +158,7 @@ public class Main {
      */
     private static void vigilarLentitud() {
         Thread t = new Thread(() -> {
-            java.io.File f = new java.io.File(System.getProperty("user.home"), "Documents" + java.io.File.separator + "Libro de Guardia" + java.io.File.separator + "lentitud.txt");
+            java.io.File f = new java.io.File(System.getProperty("user.home"), "Documents" + java.io.File.separator + CarpetaDatos.NOMBRE + java.io.File.separator + "lentitud.txt");
             int apuntes = 0;
             try (java.io.PrintWriter pw = new java.io.PrintWriter(new java.io.FileWriter(f, java.nio.charset.StandardCharsets.UTF_8))) {
                 pw.println("Diagnóstico de lentitud · " + java.time.LocalDateTime.now());

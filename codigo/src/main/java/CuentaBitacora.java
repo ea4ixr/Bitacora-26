@@ -1454,7 +1454,7 @@ class CuentaBitacora {
             {"{CB}", "\"BANDA CIUDADANA\" (solo en CB)"}, {"{CONFIRMADO}", "\"Confirmado en Bitácora 26\" (solo si lo está)"}};
 
     static File carpetaDisenoQsl(String cuenta) {
-        File f = new File(System.getProperty("user.home"), "Documents" + File.separator + LibroGuardiaUI.NOMBRE_APP + File.separator + "QSL_diseno"
+        File f = new File(System.getProperty("user.home"), "Documents" + File.separator + CarpetaDatos.NOMBRE + File.separator + "QSL_diseno"
                 + File.separator + cuenta.replaceAll("[^A-Z0-9]", "_"));
         f.mkdirs();
         return f;
@@ -2320,7 +2320,7 @@ class CuentaBitacora {
 
     /** Carpeta donde se guardan las QSL que llegan: Documentos\Libro de Guardia\QSL */
     static File carpetaQslRecibidas() {
-        File f = new File(System.getProperty("user.home"), "Documents" + File.separator + LibroGuardiaUI.NOMBRE_APP + File.separator + "QSL");
+        File f = new File(System.getProperty("user.home"), "Documents" + File.separator + CarpetaDatos.NOMBRE + File.separator + "QSL");
         f.mkdirs();
         return f;
     }
@@ -2496,7 +2496,7 @@ class CuentaBitacora {
 
     /** Carpeta donde se guardan los diplomas que llegan: Documentos\Libro de Guardia\Diplomas recibidos */
     static File carpetaDiplomasRecibidos() {
-        File f = new File(System.getProperty("user.home"), "Documents" + File.separator + LibroGuardiaUI.NOMBRE_APP + File.separator + "Diplomas recibidos");
+        File f = new File(System.getProperty("user.home"), "Documents" + File.separator + CarpetaDatos.NOMBRE + File.separator + "Diplomas recibidos");
         f.mkdirs();
         return f;
     }
@@ -2946,7 +2946,7 @@ class CuentaBitacora {
             return;
         }
         String nombre = ("QSL " + c[0] + " " + c[1].replace("/", "-")).replaceAll("[\\\\/:*?\"<>|]", "_") + ".jpg";
-        File carpeta = new File(System.getProperty("user.home"), "Documents" + File.separator + LibroGuardiaUI.NOMBRE_APP + File.separator + "QSL");
+        File carpeta = new File(System.getProperty("user.home"), "Documents" + File.separator + CarpetaDatos.NOMBRE + File.separator + "QSL");
         carpeta.mkdirs();
         JFileChooser fc = new JFileChooser(carpeta);
         fc.setDialogTitle("Guardar la QSL de " + c[0]);

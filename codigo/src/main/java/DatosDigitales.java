@@ -40,7 +40,7 @@ final class DatosDigitales {
     private static Map<String, String> call3;
 
     static File carpeta() {
-        File d = new File(System.getProperty("user.home"), "Documents" + File.separator + LibroGuardiaUI.NOMBRE_APP + File.separator + "digitales");
+        File d = new File(System.getProperty("user.home"), "Documents" + File.separator + CarpetaDatos.NOMBRE + File.separator + "digitales");
         if (!d.exists()) d.mkdirs();
         return d;
     }
