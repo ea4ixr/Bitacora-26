@@ -639,7 +639,7 @@ final class VentanaCw extends JPanel {
 
     /** Guarda la grabación como WAV (16 bits, estéreo, 12000 Hz) y apunta en un texto el tono y la velocidad de ese momento. */
     private void guardarGrabacion(short[] gr, short[] tx) {
-        File dir = new File(System.getProperty("user.home"), "Documents" + File.separator + LibroGuardiaUI.NOMBRE_APP);
+        File dir = new File(System.getProperty("user.home"), "Documents" + File.separator + CarpetaDatos.NOMBRE);
         dir.mkdirs();
         File f = new File(dir, nombreGrabacion + ".wav");
         String msg;

@@ -672,7 +672,7 @@ final class VentanaClusters extends JFrame {
             if (ClustersDX.activa(f)) dx.conectar(f, f.cb() ? indicativoCb() : indicativoHf());
             else dx.parar(f.id());
         }
-        ClustersDX.cargarListas(Path.of(System.getProperty("user.home"), "Documents", LibroGuardiaUI.NOMBRE_APP, "listas"), () -> cambios = true);
+        ClustersDX.cargarListas(Path.of(System.getProperty("user.home"), "Documents", CarpetaDatos.NOMBRE, "listas"), () -> cambios = true);
         new Thread(() -> { paisesTrabajados = calcularPaisesTrabajados(); cambios = true; }, "PaisesTrabajados").start();
         refresco.start();
         cambios = true;
