@@ -165,6 +165,9 @@ final class RigDirecto implements RigCat {
             p.baudios = 38400;
             if (m.contains("991")) { p.baudios = 4800; p.splitYaesu = "FT23"; p.tieneVs = false; return p; }
             if (m.contains("FT-710")) { p.bitsParada = 1; p.clarYaesu = "CF710"; return p; }
+            // FTX-1 (según Hamlib, ftx1.c y newcat.c): 8N1, clarificador con CF (como la FT-710), split con FT0/FT1,
+            // VFO con VS. Su respuesta a IF tiene 30 caracteres (memoria de 5 cifras). Necesita el firmware 1.08 o posterior.
+            if (m.contains("FTX-1")) { p.bitsParada = 1; p.clarYaesu = "CF710"; p.splitYaesu = "FT01"; return p; }
             if (m.contains("FTDX10") || m.contains("FTDX101")) return p;   // ST0/ST1
             if (m.contains("FT-450")) { p.splitYaesu = "FT01"; p.clarYaesu = "RT_SIN_XT"; p.cifrasYaesu = 8; return p; }
             if (m.contains("DX9000")) { p.splitYaesu = "FT01"; return p; }
@@ -232,7 +235,7 @@ final class RigDirecto implements RigCat {
 
     /** Yaesu con el CAT de texto (el de la FT-891). */
     static boolean esYaesuTexto(String m) {
-        return m != null && (m.contains("891") || m.contains("991") || m.contains("FT-710") || m.contains("FTDX10") || m.contains("FTDX101")
+        return m != null && (m.contains("891") || m.contains("991") || m.contains("FT-710") || m.contains("FTX-1") || m.contains("FTDX10") || m.contains("FTDX101")
                 || m.contains("DX3000") || m.contains("DX1200") || m.contains("FT-450") || m.contains("FT-950") || m.contains("FT-2000")
                 || m.contains("DX5000") || m.contains("DX9000"));
     }
@@ -700,15 +703,17 @@ final class RigDirecto implements RigCat {
         try {
             if (yaesu) {
                 // Yaesu: IF + memoria(3) + frecuencia(8 o 9) + clarifier(±4) + RX clar + TX clar + modo + …
-                // Las de 8 cifras contestan 27 caracteres y las de 9, 28 (como lo hace Hamlib)
+                // Las de 8 cifras contestan 27 caracteres y las de 9, 28 (como lo hace Hamlib).
+                // La FTX-1 contesta 30: su memoria tiene 5 cifras, así que todo va 2 sitios más a la derecha.
                 int n = r.length() == 27 ? 8 : 9;
-                if (r.length() < 13 + n) return;
+                int ini = r.length() == 30 ? 7 : 5;
+                if (r.length() < ini + 8 + n) return;
                 cifras = n;
-                freq = Long.parseLong(r.substring(5, 5 + n));
-                ritOffset = Integer.parseInt(r.substring(5 + n, 10 + n).replace("+", ""));
-                rit = r.charAt(10 + n) == '1';
-                xit = r.charAt(11 + n) == '1';
-                int m = modoYaesu(r.charAt(12 + n));
+                freq = Long.parseLong(r.substring(ini, ini + n));
+                ritOffset = Integer.parseInt(r.substring(ini + n, ini + 5 + n).replace("+", ""));
+                rit = r.charAt(ini + 5 + n) == '1';
+                xit = r.charAt(ini + 6 + n) == '1';
+                int m = modoYaesu(r.charAt(ini + 7 + n));
                 if (m != 0) modo = m;
             } else {
                 // Kenwood: IF + frecuencia(11) + paso(5) + RIT/XIT(±4) + RIT + XIT + banco + memoria(2) + TX + modo + VFO + scan + split

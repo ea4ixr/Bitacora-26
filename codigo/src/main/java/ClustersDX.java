@@ -61,6 +61,20 @@ final class ClustersDX {
 
     void pararTodo() { for (String id : new ArrayList<>(conexiones.keySet())) parar(id); }
 
+    /** ¿Hay conexión abierta (y ya dentro) con ese clúster? */
+    boolean conectado(String fuenteId) {
+        Conexion c = conexiones.get(fuenteId);
+        return c != null && c.dentro && c.salida != null;
+    }
+
+    /** ¿Se está intentando (o ya hay) conexión con ese clúster? */
+    boolean tiene(String fuenteId) { return conexiones.containsKey(fuenteId); }
+
+    static Fuente fuente(String id) {
+        for (Fuente f : FUENTES) if (f.id().equals(id)) return f;
+        return null;
+    }
+
     /**
      * Anuncia un contacto en un clúster ("DX frecuencia indicativo comentario"), por la conexión que ya está abierta.
      * Espera unos segundos a que el clúster lo devuelva. Devuelve null si lo ha aceptado, o el motivo si no.

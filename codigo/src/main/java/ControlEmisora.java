@@ -80,7 +80,7 @@ public class ControlEmisora {
             "Kenwood TS-850", "Kenwood TS-450S", "Kenwood TS-690S", "Kenwood TS-950S / TS-950SDX", "Kenwood TS-50S", "Kenwood TS-140S",
             "Kenwood TS-680S", "Kenwood TS-940S",
             // Yaesu de CAT nuevo (texto)
-            "Yaesu FT-891", "Yaesu FT-991 / FT-991A", "Yaesu FT-710", "Yaesu FTDX10", "Yaesu FTDX101D", "Yaesu FTDX101MP",
+            "Yaesu FT-891", "Yaesu FT-991 / FT-991A", "Yaesu FT-710", "Yaesu FTX-1", "Yaesu FTDX10", "Yaesu FTDX101D", "Yaesu FTDX101MP",
             "Yaesu FT-DX3000", "Yaesu FT-DX1200", "Yaesu FT-DX5000", "Yaesu FT-DX9000", "Yaesu FT-2000", "Yaesu FT-950", "Yaesu FT-450 / FT-450D",
             // Yaesu «todo modo»
             "Yaesu FT-817 / FT-818", "Yaesu FT-857 / FT-857D", "Yaesu FT-897 / FT-897D", "Yaesu FT-847",
@@ -2459,7 +2459,8 @@ public class ControlEmisora {
         EmisoraConfig activaPanel = emisoraActiva();
         panelEs570 = activaPanel != null && activaPanel.es570();
         panelEs891 = activaPanel != null && activaPanel.es891();
-        panelYaesuGen = activaPanel != null && !panelEs891 && esYaesuNuevo(activaPanel.modelo);
+        // La FTX-1 (EN PRUEBAS) no lleva todavía el panel de mandos: sus órdenes llevan MAIN/SUB y aún no están comprobadas
+        panelYaesuGen = activaPanel != null && !panelEs891 && esYaesuNuevo(activaPanel.modelo) && !activaPanel.modelo.contains("FTX-1");
         panelModelo = activaPanel == null ? "" : activaPanel.modelo;
         panelKenwoodNuevo = esKenwoodNuevo(panelModelo);
         if (activaPanel != null && !activaPanel.conMandos()) {

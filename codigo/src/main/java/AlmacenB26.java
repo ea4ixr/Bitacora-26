@@ -26,9 +26,12 @@ class AlmacenB26 extends LibroGuardiaUI.FtpSimple {
     private final String club;
     private final StringBuilder carpeta = new StringBuilder();
 
-    /** ¿Ese «servidor» es el de Bitácora 26 (https) y no un FTP? */
+    /** ¿Ese «servidor» es el de Bitácora 26 (https://bitacora26.es) y no un FTP? Cualquier otra dirección se trata como FTP. */
     static boolean es(String host) {
-        return host != null && host.trim().toLowerCase().startsWith("https://");
+        if (host == null) return false;
+        String h = host.trim().toLowerCase();
+        while (h.endsWith("/")) h = h.substring(0, h.length() - 1);
+        return h.equals("https://bitacora26.es") || h.equals("https://www.bitacora26.es");
     }
 
     /**

@@ -1369,8 +1369,8 @@ public class LibroGuardiaUI extends JFrame {
                 if ("CLAVE".equals(modo)) {
                     // Primero la cuenta, luego la clave del radioclub
                     int r = CuentaBitacora.opcionesCuenta(this, "<html>Para unirte a tu radioclub hace falta una cuenta de Bitácora 26 (es gratuita).<br>"
-                                    + "Primero entra con tu cuenta o créala; después pegarás la clave del radioclub.</html>",
-                            "Clave del radioclub", JOptionPane.INFORMATION_MESSAGE, "Ya tengo cuenta", "Crear cuenta", "Volver");
+                                    + "Entra con tu cuenta o créala. No hace falta ninguna clave: cuando tu radioclub te añada como socio, te unirás solo.</html>",
+                            "Soy socio de un radioclub", JOptionPane.INFORMATION_MESSAGE, "Ya tengo cuenta", "Crear cuenta", "Volver");
                     if (r != 0 && r != 1) continue;
                     modo = r == 0 ? "TENGO" : "CREAR";
                     pedirClaveRC = true;
@@ -1393,10 +1393,6 @@ public class LibroGuardiaUI extends JFrame {
         String[] datos = pedirDatosOperador(this, "Configurar operador", inicialesFicha);
         modoInicio = null;
         claveInicioCuenta = null;
-        if (datos != null && pedirClaveRC && invitacionInicial == null) {
-            java.util.SortedMap<String, String> inv = radioclub.pedirClaveInvitacion(this, idOperador(datos));
-            if (inv != null) invitacionInicial = inv;
-        }
         String nuevo = (datos == null) ? null : idOperador(datos);
         if (nuevo == null) {
             if (!guardado.isEmpty()) {
@@ -1418,29 +1414,25 @@ public class LibroGuardiaUI extends JFrame {
             guardarListaOperadores(lista);
         }
 
-        // Después del operador: si ya trae la clave de invitación, se une a su radioclub.
-        // Si no, se le ofrece crear su radioclub o unirse con una clave (un operador nuevo NO queda como socio solo).
+        // Después del operador: si su cuenta ya lleva el radioclub (le ha añadido el radioclub), se une.
+        // Si no, se le ofrece crear su radioclub o se le explica cómo unirse (un operador nuevo NO queda como socio solo).
         if (invitacionInicial != null) {
             radioclub.abrirDialogoConfigRadioclub();
             if (radioclub.radioclubConfigurado()) radioclub.marcarOperadorSocio(operadorActual, leerDatosOperador(operadorActual), true);
         } else if (!radioclub.radioclubConfigurado()) {
-            Object[] ops = {"Crear mi radioclub", "Unirme con una clave", "Ahora no"};
+            Object[] ops = {"Crear mi radioclub", "Soy socio de un radioclub", "Ahora no"};
             int r = JOptionPane.showOptionDialog(this,
                     "¿Tienes radioclub?\n\n"
                             + "• Crear mi radioclub: si eres el responsable y quieres darlo de alta en Bitácora 26.\n"
-                            + "• Unirme con una clave: si eres socio, pega la clave de invitación que te ha pasado tu radioclub.\n"
+                            + "• Soy socio de un radioclub: te digo qué darle a tu radioclub para que te añada (sin claves).\n"
                             + "• Ahora no: podrás hacerlo cuando quieras en Mi Estación → Radioclub.",
                     "Radioclub", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, ops, ops[2]);
             if (r == 0) {
                 radioclub.abrirDialogoConfigRadioclub();
                 if (radioclub.radioclubConfigurado()) radioclub.marcarOperadorSocio(operadorActual, leerDatosOperador(operadorActual), true);
             } else if (r == 1) {
-                java.util.SortedMap<String, String> inv = radioclub.pedirClaveInvitacion(this, operadorActual);
-                if (inv != null) {
-                    invitacionInicial = inv;
-                    radioclub.abrirDialogoConfigRadioclub();
-                    if (radioclub.radioclubConfigurado()) radioclub.marcarOperadorSocio(operadorActual, leerDatosOperador(operadorActual), true);
-                }
+                if (radioclub.unirmeComoSocio(this))
+                    radioclub.marcarOperadorSocio(operadorActual, leerDatosOperador(operadorActual), true);
             }
         }
     }
@@ -2183,8 +2175,8 @@ public class LibroGuardiaUI extends JFrame {
         p.add(fila);
         p.add(nota.apply("Gratuita. Con ella sincronizas tus ordenadores y tu móvil, te unes a tu radioclub y recibes QSL y diplomas."));
         p.add(titulo.apply("2. Radioclub"));
-        p.add(boton.apply("Tengo clave del radioclub", "CLAVE"));
-        p.add(nota.apply("Si tu radioclub te ha dado una clave de invitación. Primero entrarás o crearás tu cuenta."));
+        p.add(boton.apply("Soy socio de un radioclub", "CLAVE"));
+        p.add(nota.apply("Entra o crea tu cuenta. Sin claves: cuando tu radioclub te añada como socio, te unirás solo."));
         p.add(titulo.apply("3. Sin cuenta"));
         p.add(boton.apply("Usar sin cuenta", "SIN"));
         p.add(nota.apply("Puedes usar Bitácora 26 sin cuenta, pero <b>no podrás sincronizar tus ordenadores ni con el radioclub</b>: "
@@ -2330,32 +2322,9 @@ public class LibroGuardiaUI extends JFrame {
             gbc.gridwidth = 1;
         }
 
-        // Primer arranque: con la clave de invitación del radioclub se rellena todo y luego se une solo
-        if ("Configurar operador".equals(titulo) && cbSelectorActividad == null && !radioclub.syncActivo() && modoInicio == null) {
-            invitacionInicial = null;
-            JButton btnClaveRC = new JButton("Tengo clave del radioclub…");
-            JLabel lblClaveRC = new JLabel("<html><font size='2'>Si tu radioclub te ha dado una clave de invitación, pégala aquí: se rellenan tus datos<br>"
-                    + "y al terminar te unes al radioclub sin más pasos.</font></html>");
-            btnClaveRC.addActionListener(ev -> {
-                String ya = campos[0].getText().trim().isEmpty() ? campos[1].getText().trim() : campos[0].getText().trim();
-                java.util.SortedMap<String, String> inv = radioclub.pedirClaveInvitacion(panel, ya);
-                if (inv == null) return;
-                String[] d = {inv.getOrDefault("shf", ""), inv.getOrDefault("scb", ""), inv.getOrDefault("snom", ""), inv.getOrDefault("sqth", ""), inv.getOrDefault("sgrid", "")};
-                for (int k = 0; k < 5; k++) if (campos[k].getText().isBlank() && !d[k].isBlank()) campos[k].setText(d[k].trim().toUpperCase());
-                invitacionInicial = inv;
-                btnClaveRC.setText("✓ Clave de " + inv.getOrDefault("n", "radioclub"));
-                lblClaveRC.setText("<html><font size='2'>Pon tu contraseña y pulsa Aceptar: te unirás al radioclub al terminar.</font></html>");
-            });
-            JPanel filaClaveRC = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-            filaClaveRC.setOpaque(false);
-            filaClaveRC.add(btnClaveRC);
-            filaClaveRC.add(lblClaveRC);
-            gbc.gridy = 12; gbc.gridx = 0; gbc.gridwidth = 3;
-            gbc.insets = new Insets(12, 4, 4, 4);
-            panel.add(filaClaveRC, gbc);
-            gbc.insets = new Insets(4, 4, 4, 4);
-            gbc.gridwidth = 1;
-        }
+        // (Antes aquí se pegaba la clave de invitación del radioclub. Ya no hace falta: el radioclub añade al socio
+        //  por su indicativo y su número de usuario, y el programa se une solo.)
+        if ("Configurar operador".equals(titulo) && cbSelectorActividad == null && !radioclub.syncActivo() && modoInicio == null) invitacionInicial = null;
 
         // Cuenta Bitácora 26 (opcional): vincular este ordenador o crear la cuenta en la web
         gbc.gridy = 13; gbc.gridx = 0; gbc.gridwidth = 3;
@@ -8785,7 +8754,7 @@ public class LibroGuardiaUI extends JFrame {
     private void sincronizarDesdeBoton() {
         if (!radioclub.syncActivo()) {
             int r = JOptionPane.showConfirmDialog(this, "Este ordenador todavía no comparte con el radioclub.\n\n"
-                            + "¿Abrir Configurar Radioclub para unirte con la clave de invitación?",
+                            + "¿Abrir Configurar Radioclub para ver cómo unirte?",
                     "Sincronizar", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
             if (r == JOptionPane.YES_OPTION) radioclub.abrirDialogoConfigRadioclub();
             return;
@@ -13725,6 +13694,8 @@ public class LibroGuardiaUI extends JFrame {
                 try { stmt.execute("ALTER TABLE socios ADD COLUMN uuid TEXT DEFAULT ''"); } catch (Exception ignored) {}
                 // Cuenta de Bitácora 26 del socio (EA4HKK, o en CB PICUA-37): con ella el socio entra solo, sin clave de invitación
                 try { stmt.execute("ALTER TABLE socios ADD COLUMN cuenta TEXT DEFAULT ''"); } catch (Exception ignored) {}
+                // Socios repetidos que llegan al sincronizar (el mismo indicativo dado de alta en dos ordenadores): cuál se quedó
+                try { stmt.execute("CREATE TABLE IF NOT EXISTS socios_fusionados (uuid TEXT PRIMARY KEY, queda TEXT NOT NULL)"); } catch (Exception ignored) {}
                 try { stmt.execute("ALTER TABLE actividades ADD COLUMN uuid TEXT DEFAULT ''"); } catch (Exception ignored) {}
                 try { stmt.execute("ALTER TABLE qsos ADD COLUMN act_uuid TEXT DEFAULT ''"); } catch (Exception ignored) {}
                 // Quién cambió el contacto por última vez (columna "Modificado")

@@ -2449,7 +2449,6 @@ class Radioclub {
             {"ACTIVIDADES", "Cambiar y borrar actividades del radioclub creadas por otros"},
             {"CONTACTOS", "Cambiar y borrar contactos de otros socios en el LOG Radioclub"},
             {"LISTACB", "Quitar y modificar indicativos de la lista BANDA CIUDADANA para todos"},
-            {"INVITAR", "Sacar la clave de invitación para nuevos socios"},
             {"ADMINS", "Nombrar y quitar Admins"},
             {"EXPULSAR", "Expulsar y readmitir socios"},
             {"CLAVETEMP", "Poner contraseñas temporales a los operadores"},
@@ -2829,6 +2828,37 @@ class Radioclub {
                             ps.setString(1, clave);
                             try (ResultSet rs = ps.executeQuery()) { existe = rs.next(); }
                         }
+                        // Ya fusionado con otro (el mismo socio dado de alta en dos ordenadores): no se vuelve a meter
+                        if (!existe && socioFusionadoEn(conn, clave) != null) return 2;
+                        // Un solo socio por indicativo de radioaficionado. Si llega otro con el mismo, se quedan en uno:
+                        // todos los ordenadores eligen el mismo (el de «uuid» más bajo) y se pasan a él las cuotas y la cuenta.
+                        // Si no tiene indicativo de radioaficionado, vale el de CB (con los que tampoco lo tienen)
+                        String hfNuevo = x.getOrDefault("hf", "").trim().toUpperCase();
+                        String cbNuevo = x.getOrDefault("cb", "").trim().toUpperCase();
+                        if (!existe && (!hfNuevo.isEmpty() || !cbNuevo.isEmpty())) {
+                            String otro = null;
+                            String q = !hfNuevo.isEmpty()
+                                    ? "SELECT uuid FROM socios WHERE UPPER(TRIM(ind_hf)) = ? AND COALESCE(uuid,'') <> '' AND uuid <> ? LIMIT 1"
+                                    : "SELECT uuid FROM socios WHERE TRIM(COALESCE(ind_hf,'')) = '' AND UPPER(TRIM(ind_cb)) = ? AND COALESCE(uuid,'') <> '' AND uuid <> ? LIMIT 1";
+                            try (PreparedStatement ps = conn.prepareStatement(q)) {
+                                ps.setString(1, hfNuevo.isEmpty() ? cbNuevo : hfNuevo); ps.setString(2, clave);
+                                try (ResultSet rs = ps.executeQuery()) { if (rs.next()) otro = rs.getString(1); }
+                            }
+                            if (otro != null) {
+                                if (otro.compareTo(clave) < 0) {   // se queda el que ya estaba: este no entra
+                                    apuntarSocioFusionado(conn, clave, otro);
+                                    if (x.containsKey("cta")) {
+                                        try (PreparedStatement ps = conn.prepareStatement("UPDATE socios SET cuenta = ? WHERE uuid = ? AND COALESCE(cuenta,'') IN ('', '-')")) {
+                                            ps.setString(1, x.get("cta").trim().toUpperCase()); ps.setString(2, otro); ps.executeUpdate();
+                                        }
+                                    }
+                                    return 2;
+                                }
+                                // Se queda el que llega: el que estaba pasa sus cuotas y su cuenta al nuevo y se quita
+                                fusionarSocioEn(conn, otro, clave, x);
+                                return 1;
+                            }
+                        }
                         String sql = existe ? "UPDATE socios SET num = ?, ind_hf = ?, ind_cb = ?, nombre = ?, qth = ? WHERE uuid = ?"
                                 : "INSERT INTO socios (num, ind_hf, ind_cb, nombre, qth, uuid) VALUES (?, ?, ?, ?, ?, ?)";
                         try (PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -2853,6 +2883,16 @@ class Radioclub {
                     try (PreparedStatement ps = conn.prepareStatement("SELECT id FROM socios WHERE uuid = ?")) {
                         ps.setString(1, socioUuid);
                         try (ResultSet rs = ps.executeQuery()) { if (rs.next()) socioId = rs.getInt(1); }
+                    }
+                    if (socioId < 0) {   // ¿era un socio repetido que se fusionó con otro?
+                        String queda = socioFusionadoEn(conn, socioUuid);
+                        if (queda != null) {
+                            try (PreparedStatement ps = conn.prepareStatement("SELECT id FROM socios WHERE uuid = ?")) {
+                                ps.setString(1, queda);
+                                try (ResultSet rs = ps.executeQuery()) { if (rs.next()) socioId = rs.getInt(1); }
+                            }
+                            if (socioId >= 0 && borrar) return 2;   // la cuota del que se quedó no se toca por el repetido
+                        }
                     }
                     if (socioId < 0) return borrar ? 2 : 0;   // aún no ha llegado el socio
                     try (PreparedStatement ps = conn.prepareStatement(borrar ? "DELETE FROM socios_cuotas WHERE socio_id = ? AND anio = ?"
@@ -4610,6 +4650,13 @@ class Radioclub {
                 continue;
             }
             int num = tNum.getText().trim().isEmpty() ? 0 : Integer.parseInt(tNum.getText().trim());
+            // Un solo socio por indicativo (y por número de socio)
+            String repetido = socioQueYaTiene(id, hf, cb, num);
+            if (repetido != null) {
+                JOptionPane.showMessageDialog(padre, repetido + "\n\nSolo puede haber un socio por indicativo. Si es el mismo, edita su ficha en vez de añadir otra.",
+                        id < 0 ? "Añadir socio" : "Editar socio", JOptionPane.WARNING_MESSAGE);
+                continue;
+            }
             // La cuenta de Bitácora 26: se busca con su indicativo y su número de usuario (en CB el número es imprescindible,
             // porque varias personas pueden tener el mismo indicativo). Sin internet se deja la que tenía.
             String cuentaAntes = cuentaSocio[0];
@@ -4662,6 +4709,66 @@ class Radioclub {
             if (!cb.isEmpty()) app.anadirOperadorCBAlDirectorio(new String[]{hf, cb, nom, qth});
             return true;
         }
+    }
+
+    /** Si otro socio ya tiene ese indicativo (HF o CB) o ese número de socio, el aviso; si no, null. */
+    private String socioQueYaTiene(int idEditando, String hf, String cb, int num) {
+        try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar();
+             PreparedStatement ps = conn.prepareStatement("SELECT num, COALESCE(ind_hf,''), COALESCE(ind_cb,''), COALESCE(nombre,'') FROM socios WHERE id <> ? AND ("
+                     + "(? <> '' AND UPPER(TRIM(ind_hf)) = ?) OR (? <> '' AND UPPER(TRIM(ind_cb)) = ?) OR (? > 0 AND num = ?)) LIMIT 1")) {
+            ps.setInt(1, idEditando);
+            ps.setString(2, hf); ps.setString(3, hf); ps.setString(4, cb); ps.setString(5, cb); ps.setInt(6, num); ps.setInt(7, num);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) return null;
+                String quien = "nº " + rs.getInt(1) + " · " + (rs.getString(2).isEmpty() ? rs.getString(3) : rs.getString(2)) + " · " + rs.getString(4);
+                if (!hf.isEmpty() && hf.equalsIgnoreCase(rs.getString(2).trim())) return "El indicativo " + hf + " ya es de otro socio (" + quien + ").";
+                if (!cb.isEmpty() && cb.equalsIgnoreCase(rs.getString(3).trim())) return "El indicativo CB " + cb + " ya es de otro socio (" + quien + ").";
+                return "El número de socio " + num + " ya lo tiene otro socio (" + quien + ").";
+            }
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** El socio repetido «uuid» se fusionó con «queda» (o null si no). */
+    private static String socioFusionadoEn(Connection conn, String uuid) throws java.sql.SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT queda FROM socios_fusionados WHERE uuid = ?")) {
+            ps.setString(1, uuid);
+            try (ResultSet rs = ps.executeQuery()) { return rs.next() ? rs.getString(1) : null; }
+        }
+    }
+
+    private static void apuntarSocioFusionado(Connection conn, String uuid, String queda) throws java.sql.SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("INSERT OR REPLACE INTO socios_fusionados (uuid, queda) VALUES (?, ?)")) {
+            ps.setString(1, uuid); ps.setString(2, queda); ps.executeUpdate();
+        }
+        // Lo que ya estuviera apuntado como fusionado con el que se va, pasa al que queda
+        try (PreparedStatement ps = conn.prepareStatement("UPDATE socios_fusionados SET queda = ? WHERE queda = ?")) {
+            ps.setString(1, queda); ps.setString(2, uuid); ps.executeUpdate();
+        }
+    }
+
+    /** El socio «sale» (repetido) se quita; el que llega («queda», con los datos x) ocupa su sitio con sus cuotas y su cuenta. */
+    private void fusionarSocioEn(Connection conn, String sale, String queda, java.util.Map<String, String> x) throws java.sql.SQLException {
+        int idViejo = -1;
+        String cuentaVieja = "";
+        try (PreparedStatement ps = conn.prepareStatement("SELECT id, COALESCE(cuenta,'') FROM socios WHERE uuid = ?")) {
+            ps.setString(1, sale);
+            try (ResultSet rs = ps.executeQuery()) { if (rs.next()) { idViejo = rs.getInt(1); cuentaVieja = rs.getString(2); } }
+        }
+        if (idViejo < 0) return;
+        // La misma fila pasa a ser la del socio que se queda (así sus cuotas siguen con él)
+        try (PreparedStatement ps = conn.prepareStatement("UPDATE socios SET uuid = ?, num = ?, ind_hf = ?, ind_cb = ?, nombre = ?, qth = ? WHERE id = ?")) {
+            ps.setString(1, queda); ps.setInt(2, Integer.parseInt(x.getOrDefault("num", "0")));
+            ps.setString(3, x.getOrDefault("hf", "")); ps.setString(4, x.getOrDefault("cb", ""));
+            ps.setString(5, x.getOrDefault("nom", "")); ps.setString(6, x.getOrDefault("qth", "")); ps.setInt(7, idViejo);
+            ps.executeUpdate();
+        }
+        String cta = x.containsKey("cta") ? x.get("cta").trim().toUpperCase() : cuentaVieja;
+        try (PreparedStatement ps = conn.prepareStatement("UPDATE socios SET cuenta = ? WHERE id = ?")) {
+            ps.setString(1, cta); ps.setInt(2, idViejo); ps.executeUpdate();
+        }
+        apuntarSocioFusionado(conn, sale, queda);
     }
 
     /** Cuenta de Bitácora 26 guardada de un socio («-» o nada = ninguna). */
@@ -4934,6 +5041,26 @@ class Radioclub {
         // Si la actividad no dice con qué indicativo se hace, lo pone la banda (CB o HF)
         if (deLaActividad.isEmpty()) ajustarIndicativoALaBanda();
         actualizarControlesRadioclub();
+    }
+
+    /** Indicativo del radioclub con el que se está operando ahora (el del desplegable, sin «HF: »), o "" si no hay. */
+    String indicativoRcEnUso() {
+        Object it = app.cbIndicativoRC == null ? null : app.cbIndicativoRC.getSelectedItem();
+        String s = it == null ? "" : it.toString().replaceFirst("^[^:]*:\\s*", "").trim().toUpperCase();
+        if (s.isEmpty()) s = LibroGuardiaUI.ConfigApp.get("RADIOCLUB_IND_HF", "").trim().toUpperCase();
+        return s;
+    }
+
+    /** Nombre de una actividad por su numeral ("" si no existe). */
+    String nombreDeActividad(int numeral) {
+        if (numeral <= 0) return "";
+        try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar();
+             PreparedStatement ps = conn.prepareStatement("SELECT COALESCE(nombre, '') FROM actividades WHERE numeral = ? LIMIT 1")) {
+            ps.setInt(1, numeral);
+            try (ResultSet rs = ps.executeQuery()) { return rs.next() ? rs.getString(1) : ""; }
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     /** Indicativo del radioclub con el que se creó la actividad (por ejemplo "HF: EA4RCS"), o "" si no tiene. */
@@ -5582,16 +5709,16 @@ class Radioclub {
                 && LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", "").isEmpty() && !syncActivo();
     }
 
-    /** Ventana para crear el radioclub: sus datos, «Crear Radioclub» y, para los socios, «Tengo una clave de invitación». */
+    /** Ventana para crear el radioclub: sus datos, «Crear Radioclub» y, para los socios, «Soy socio de un radioclub». */
     private int dialogoCrearRadioclub(JPanel datos, JTextField txtNombre,
                                       java.util.function.BiConsumer<java.util.SortedMap<String, String>, Boolean> usarInvitacion) {
         JDialog d = new JDialog(app, "Radioclub", Dialog.ModalityType.APPLICATION_MODAL);
         final int[] r = {JOptionPane.CANCEL_OPTION};
         JLabel intro = new JLabel("<html><b>Todavía no perteneces a ningún radioclub.</b><br>"
-                + "Si eres <b>socio</b> de un radioclub, pide al radioclub su <b>clave de invitación</b> y pulsa «Tengo una clave de invitación».<br>"
+                + "Si eres <b>socio</b> de un radioclub, pulsa «Soy socio de un radioclub» (no hace falta ninguna clave).<br>"
                 + "Si quieres <b>crear</b> el radioclub en este ordenador, rellena sus datos y pulsa «Crear Radioclub».</html>");
         intro.setBorder(BorderFactory.createEmptyBorder(10, 12, 6, 12));
-        JButton bCrear = new JButton("Crear Radioclub"), bClave = new JButton("Tengo una clave de invitación…"), bCancelar = new JButton("Cancelar");
+        JButton bCrear = new JButton("Crear Radioclub"), bClave = new JButton("Soy socio de un radioclub…"), bCancelar = new JButton("Cancelar");
         bCrear.setFont(bCrear.getFont().deriveFont(Font.BOLD));
         bCrear.setBackground(app.TEMA_AMBAR);
         bCrear.setForeground(new Color(27, 20, 4));
@@ -5601,7 +5728,7 @@ class Radioclub {
                 return;
             }
             if (JOptionPane.showConfirmDialog(d, "Al crear el radioclub, ESTE ordenador pasará a ser el ordenador del radioclub:\n"
-                            + "el que guarda los datos, añade o quita socios y da la clave de invitación.\n\n"
+                            + "el que guarda los datos y añade o quita socios.\n\n"
                             + "Hazlo en el ordenador que vaya a llevar el radioclub.\n\n¿Crear el radioclub en este ordenador?",
                     "Crear Radioclub", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
             r[0] = JOptionPane.OK_OPTION;
@@ -5610,9 +5737,8 @@ class Radioclub {
         bClave.setEnabled(usarInvitacion != null);
         bClave.addActionListener(e -> {
             if (!app.cuentaB26.exigirCuenta(d, "unirte a tu radioclub")) return;
-            java.util.SortedMap<String, String> inv = claveRCDesdeMiCuenta(d);   // primero, la guardada en tu cuenta
-            if (inv == null) inv = pedirClaveInvitacion(d);
-            if (inv == null) return;
+            java.util.SortedMap<String, String> inv = claveRCDesdeMiCuenta(d);   // el acceso que el radioclub ha dejado en su cuenta
+            if (inv == null) { explicarComoUnirse(d); return; }
             invitacionElegida = inv;
             r[0] = 2;
             d.dispose();
@@ -5871,12 +5997,9 @@ class Radioclub {
             filaOrdenadorRC.add(bQuedar);
         }
         if (syncActivo()) {
-            JButton bGenerar = new JButton("Clave de invitación para los socios…");
-            bGenerar.addActionListener(ev -> mostrarClaveInvitacion(panel));
             JButton bOrdenadores = new JButton("Socios del radioclub…");
             bOrdenadores.addActionListener(ev -> abrirOrdenadoresRadioclub(panel));
             filaSociosRC.add(bOrdenadores);
-            if (tengoPermiso("INVITAR")) filaSociosRC.add(bGenerar);
         }
         // En los ordenadores de los socios: con la clave no hace falta ver carpetas ni FTP
         final boolean[] porClave = {"1".equals(LibroGuardiaUI.ConfigApp.get("RC_SYNC_POR_CLAVE", "0")) && syncActivo() && !esOrdenadorRadioclub()};
@@ -5885,7 +6008,7 @@ class Radioclub {
         JLabel lblClaveInfo = new JLabel();
         lblClaveInfo.setFont(lblClaveInfo.getFont().deriveFont(Font.BOLD, 12f));
         JButton bAMano = new JButton("Configurar a mano…");
-        bAMano.setToolTipText("Solo para el ordenador del radioclub o si no tienes clave de invitación");
+        bAMano.setToolTipText("Solo para el ordenador del radioclub");
         JButton bDejar = new JButton("Dejar de compartir");
         Runnable aplicarModo = () -> {
             boolean esRC = esOrdenadorRadioclub();
@@ -5900,14 +6023,14 @@ class Radioclub {
             lblClaveInfo.setVisible(!esRC && !completo);
             if (chkCompartir.isSelected()) {
                 lblClaveInfo.setForeground(app.cat.VERDE_ENCENDIDO);
-                lblClaveInfo.setText("✓ Compartiendo con " + nombreRadioclub() + (porClave[0] ? " (clave de invitación)" : "")
+                lblClaveInfo.setText("✓ Compartiendo con " + nombreRadioclub()
                         + (porClave[0] && cbDonde.getSelectedIndex() == 0 ? ": elige arriba la carpeta que te ha compartido el radioclub" : ""));
             } else if (dejarPulsado[0]) {
                 lblClaveInfo.setForeground(app.TEMA_AMBAR);
                 lblClaveInfo.setText("Al pulsar Aceptar se dejará de compartir con el radioclub");
             } else {
                 lblClaveInfo.setForeground(app.TEMA_AMBAR);
-                lblClaveInfo.setText("Para compartir con tu radioclub, pídele la clave de invitación y pulsa \"Unirme con una clave…\"");
+                lblClaveInfo.setText("Para compartir con tu radioclub, pide al responsable que te añada como socio y pulsa \"Soy socio de un radioclub…\"");
             }
             bAMano.setVisible(!esRC && !completo);
             bDejar.setVisible(!esRC && !completo && chkCompartir.isSelected());
@@ -5917,8 +6040,9 @@ class Radioclub {
         bAMano.addActionListener(ev -> { verAMano[0] = true; aplicarModo.run(); });
         bDejar.addActionListener(ev -> { chkCompartir.setSelected(false); pubInvitacion[0] = null; dejarPulsado[0] = true; aplicarModo.run(); });
         if (!esOrdenadorRadioclub()) {
-            JButton bUnirme = new JButton(syncActivo() ? "Unirme con otra clave…" : "Unirme con una clave…");
-            bUnirme.setToolTipText("Pega la clave de invitación que te ha pasado el radioclub");
+            JButton bUnirme = new JButton("Soy socio de un radioclub…");
+            bUnirme.setToolTipText("Comprueba si tu radioclub ya te ha añadido como socio (sin claves)");
+            bUnirme.setVisible(!syncActivo());
             usarInvitacion[0] = (inv, avisar) -> {
                 pubInvitacion[0] = inv.get("pub");
                 invitacion[0] = inv;
@@ -5941,12 +6065,12 @@ class Radioclub {
                     pintarFtp.run();
                     cbDonde.setSelectedIndex(1);
                     aplicarModo.run();
-                    if (avisar) JOptionPane.showMessageDialog(panel, "Clave correcta (" + inv.getOrDefault("n", "radioclub") + ").\n\nPulsa Aceptar para empezar a compartir.",
+                    if (avisar) JOptionPane.showMessageDialog(panel, "Tu radioclub ya te ha añadido (" + inv.getOrDefault("n", "radioclub") + ").\n\nPulsa Aceptar para empezar a compartir.",
                             "Unirme al radioclub", JOptionPane.INFORMATION_MESSAGE);
                 } else {
                     cbDonde.setSelectedIndex(0);
                     aplicarModo.run();
-                    if (avisar) JOptionPane.showMessageDialog(panel, "Clave correcta (" + inv.getOrDefault("n", "radioclub") + ").\n\n"
+                    if (avisar) JOptionPane.showMessageDialog(panel, "Tu radioclub ya te ha añadido (" + inv.getOrDefault("n", "radioclub") + ").\n\n"
                                     + "El radioclub comparte con una carpeta de Google Drive: pulsa \"Elegir carpeta…\",\n"
                                     + "elige la carpeta que el radioclub te ha compartido y después pulsa Aceptar.",
                             "Unirme al radioclub", JOptionPane.INFORMATION_MESSAGE);
@@ -5955,9 +6079,8 @@ class Radioclub {
             bUnirme.addActionListener(ev -> {
                 if (!app.cuentaB26.exigirCuenta(panel, "unirte a tu radioclub")) return;
                 java.util.SortedMap<String, String> guardada = claveRCDesdeMiCuenta(panel);
-                if (guardada != null) { usarInvitacion[0].accept(guardada, true); return; }
-                java.util.SortedMap<String, String> inv = pedirClaveInvitacion(panel);
-                if (inv != null) usarInvitacion[0].accept(inv, true);
+                if (guardada != null) { LibroGuardiaUI.ConfigApp.put("RC_DEJADO_PUB", ""); usarInvitacion[0].accept(guardada, true); return; }
+                explicarComoUnirse(panel);
             });
             filaClave.add(bUnirme);
             filaClave.add(bDejar);
@@ -6633,7 +6756,40 @@ class Radioclub {
         }
     }
 
-    /** «Unirme con una clave»: primero la que va con la cuenta. */
+    /**
+     * «Soy socio de un radioclub»: si el radioclub ya le ha añadido (va en su cuenta), se une ahora mismo;
+     * si no, se le explica qué darle al radioclub. Devuelve true si ha quedado unido.
+     */
+    boolean unirmeComoSocio(Component padre) {
+        if (!app.cuentaB26.exigirCuenta(padre, "unirte a tu radioclub")) return false;
+        java.util.SortedMap<String, String> inv = claveRCDesdeMiCuenta(padre);
+        if (inv == null) { explicarComoUnirse(padre); return false; }
+        LibroGuardiaUI.ConfigApp.put("RC_DEJADO_PUB", "");
+        app.invitacionInicial = inv;
+        abrirDialogoConfigRadioclub();
+        return syncActivo();
+    }
+
+    /** Lo que el socio tiene que darle a su radioclub para que le añada (sin claves). */
+    void explicarComoUnirse(Component padre) {
+        String num = "";
+        String cuenta = cuentaParaRC();
+        if (!cuenta.isEmpty()) {
+            String[] r = app.cuentaB26.firmadoB26(cuenta, "mi_numero", "{}");
+            if ("200".equals(r[0])) num = String.valueOf(LibroGuardiaUI.numeroJson(r[1], "num"));
+            if ("0".equals(num)) num = "";
+        }
+        JOptionPane.showMessageDialog(padre,
+                "Tu radioclub todavía no te ha añadido como socio.\n\n"
+                        + "No hace falta ninguna clave. Dale al responsable de tu radioclub:\n"
+                        + "   • tu indicativo de radioaficionado, o\n"
+                        + "   • si solo tienes indicativo de CB: tu indicativo de CB y tu número de usuario de Bitácora 26"
+                        + (num.isEmpty() ? " (lo ves en Mi cuenta Bitácora 26)." : ": " + num + ".") + "\n\n"
+                        + "Cuando te añada, Bitácora 26 se unirá solo: al abrir el programa, o en unos minutos si ya está abierto.",
+                "Soy socio de un radioclub", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    /** Lo que el radioclub ha dejado en la cuenta (o la que guardó la propia persona desde otro ordenador suyo). */
     java.util.SortedMap<String, String> claveRCDesdeMiCuenta(Component padre) {
         return leerClaveRCDeCuenta(cuentaParaRC());
     }
@@ -6654,12 +6810,16 @@ class Radioclub {
      * Al abrir: si este ordenador tiene cuenta pero no está en el radioclub, y la cuenta lleva un radioclub, se une solo
      * (por FTP sin ventanas; por Google Drive se abre la ventana para elegir la carpeta compartida).
      */
-    void unirseSiLaCuentaLoLleva() {
+    void unirseSiLaCuentaLoLleva() { unirseSiLaCuentaLoLleva(false); }
+
+    /** @param soloSinVentana true en la revisión de cada 10 minutos: con Google Drive (hay que elegir la carpeta) no se abre ninguna ventana. */
+    void unirseSiLaCuentaLoLleva(boolean soloSinVentana) {
         arrancarRevisionDeSocio();
         if (syncActivo() || esOrdenadorRadioclub() || !app.cuentaB26.hayCuenta()) return;
         new Thread(() -> {
             java.util.SortedMap<String, String> inv = leerClaveRCDeCuenta(cuentaParaRC());
             if (inv == null) return;
+            if (soloSinVentana && !"FTP".equals(inv.get("tipo"))) return;
             // Si dejó ese radioclub a propósito, no se le vuelve a meter solo
             String dejado = LibroGuardiaUI.ConfigApp.get("RC_DEJADO_PUB", "");
             if (!dejado.isEmpty() && dejado.equals(inv.getOrDefault("pub", ""))) return;
@@ -6778,7 +6938,7 @@ class Radioclub {
                 try { Thread.sleep(10 * 60_000L); } catch (InterruptedException e) { return; }
                 try {
                     if (syncActivo()) comprobarSiSigoSiendoSocio(false);
-                    else SwingUtilities.invokeLater(this::unirseSiLaCuentaLoLleva);
+                    else SwingUtilities.invokeLater(() -> unirseSiLaCuentaLoLleva(true));
                 } catch (Exception ignored) { }
             }
         }, "RevisionSocioRC");
@@ -7417,7 +7577,7 @@ class Radioclub {
             int f = tabla.getSelectedRow();
             mostrarClaveInvitacion(tabla, f < 0 ? null : String.valueOf(modelo.getValueAt(tabla.convertRowIndexToModel(f), 0)).replace("  (tú)", "").trim());
         });
-        if (tengoPermiso("INVITAR")) {
+        if (false) {   // (la clave de invitación ya no existe: el radioclub añade al socio por su cuenta)
             JPopupMenu menuSocio = new JPopupMenu();
             JMenuItem itClave = new JMenuItem("Ver la clave de invitación para este socio…");
             itClave.addActionListener(e -> { String s = socioElegido.get(); if (s != null) mostrarClaveInvitacion(tabla, s); });
@@ -7466,7 +7626,6 @@ class Radioclub {
         JPanel bot1 = new JPanel(new FlowLayout(FlowLayout.LEFT)), bot2 = new JPanel(new FlowLayout(FlowLayout.LEFT)), bot3 = new JPanel(new FlowLayout(FlowLayout.LEFT));
         if (soyRC || "SUPER".equals(miRol())) bot1.add(bSuper);   // Super Admin: los nombran el PC Radioclub y los Super Admin
         if (tengoPermiso("ADMINS")) { bot1.add(bAdmin); bot1.add(bSocio); }
-        if (tengoPermiso("INVITAR")) bot2.add(bClave);
         if (tengoPermiso("CLAVETEMP")) bot2.add(bTemp);
         if (tengoPermiso("EXPULSAR")) { bot2.add(bExpulsar); bot2.add(bReadmitir); }
         if (soyRC || "SUPER".equals(miRol())) bot3.add(bPermisos);

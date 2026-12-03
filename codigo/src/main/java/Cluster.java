@@ -197,6 +197,7 @@ class Cluster {
         cartelOnAir.setEncendido(onAir);
         if (onAir) {
             ultimoEnvioOnAir = "";
+            reiniciarAnunciosExternos();
             avisoOnAirPendiente = true;   // el mensaje de "estás en el Cluster" sale cuando el Cluster lo confirma
             app.lblEstado.setText("ON AIR: conectando con el Cluster…");
             enviarOnAir(true);
@@ -212,6 +213,7 @@ class Cluster {
             String cuenta = ultimaCuentaOnAir;
             ultimaCuentaOnAir = "";
             if (!cuenta.isEmpty()) app.cat.hiloCluster.submit(() -> firmadoCluster(cuenta, "cluster_off", "{}"));
+            apagarAnunciosExternos();
             app.lblEstado.setText("ON AIR apagado: ya no apareces en el Cluster.");
             SwingUtilities.invokeLater(() -> app.cat.hiloCluster.submit(this::leerCluster));
         }
@@ -225,6 +227,7 @@ class Cluster {
     void apagarAlCerrar() {
         String cuenta = ultimaCuentaOnAir;
         if (onAir && !cuenta.isEmpty()) firmadoCluster(cuenta, "cluster_off", "{}");
+        if (onAir && anunciadoEnCb) quitarMiAnuncioCb();   // y fuera del Cluster CB
     }
 
     /** Comentario de la actividad que se ve en el Cluster (lo escribe el operador al pulsar ON AIR). */
@@ -274,6 +277,7 @@ class Cluster {
     /** Manda al cluster quién soy y dónde estoy. Si "siempre" es false, solo si algo ha cambiado. */
     private void enviarOnAir(boolean siempre) {
         if (!onAir) return;
+        anunciosExternos();
         String ind = indicativoOnAir();
         String cuenta = cuentaOnAir(ind);
         String[] d = app.leerDatosOperador(app.operadorActual == null ? "" : app.operadorActual);
@@ -319,6 +323,136 @@ class Cluster {
             });
             if (ok) ponerLista(r[1]);   // la respuesta ya trae quién está en el aire
         });
+    }
+
+    // ===================== ON AIR: ANUNCIOS EN EL CLUSTER CB Y EN DX FUN =====================
+    // - En CB: anuncio en el Cluster CB (de Bitácora 26). Sale enseguida (con la frecuencia quieta 10 s), se renueva
+    //   cada 50 minutos mientras ON AIR siga encendido y va uno nuevo al cambiar de frecuencia o de modo. Al apagar, se quita.
+    //   En una actividad del radioclub se anuncia el indicativo del radioclub y en el comentario va el nombre de la actividad.
+    // - En una actividad del radioclub (fuera de CB): anuncio en DX Fun. Lo pone el operador (entra en DX Fun con su
+    //   indicativo) y lo anunciado es el indicativo del radioclub (p. ej. EA4RCS), con el nombre de la actividad.
+    //   Para no saturar DX Fun: frecuencia quieta 20 s, como mínimo 5 minutos entre anuncios y se renueva cada 30 minutos.
+    private static final long CB_QUIETO_MS = 10_000, CB_RENOVAR_MS = 50 * 60_000L;
+    private static final long DXFUN_QUIETO_MS = 20_000, DXFUN_MINIMO_MS = 5 * 60_000L, DXFUN_RENOVAR_MS = 30 * 60_000L;
+    private String claveVista = "";            // frecuencia (kHz) y modo que se ven ahora
+    private long claveVistaDesdeMs;            // desde cuándo están quietos
+    private String ultimoCbClave = "", ultimoDxFunClave = "";
+    private long ultimoCbMs, ultimoDxFunMs;
+    private volatile boolean anuncioExternoEnCurso;
+    private volatile boolean anunciadoEnCb;
+    private volatile long idCbOnAir = -1;     // número del anuncio que ha puesto ON AIR en el Cluster CB
+    private ClustersDX dxOnAir;               // conexión propia con DX Fun (solo si no hay otra abierta)
+    private int numActividadVista = Integer.MIN_VALUE;
+    private boolean actividadEsRC;
+    private String nombreActividadVista = "";
+
+    private void reiniciarAnunciosExternos() {
+        claveVista = ""; ultimoCbClave = ""; ultimoDxFunClave = ""; numActividadVista = Integer.MIN_VALUE;
+        ultimoCbMs = 0; ultimoDxFunMs = 0; anunciadoEnCb = false;
+    }
+
+    private void apagarAnunciosExternos() {
+        boolean quitarCb = anunciadoEnCb;
+        anunciadoEnCb = false;
+        if (quitarCb) app.cat.hiloCluster.submit(this::quitarMiAnuncioCb);
+        if (dxOnAir != null) { ClustersDX d = dxOnAir; dxOnAir = null; app.cat.hiloCluster.submit(d::pararTodo); }
+    }
+
+    /** Se mira cada 2 segundos mientras ON AIR esté encendido. */
+    private void anunciosExternos() {
+        if (!onAir || anuncioExternoEnCurso) return;
+        long hz = Math.max(0, app.cat.herciosDeTexto(app.txtFreqTx.getText()));
+        if (hz <= 0) return;   // sin frecuencia no se anuncia fuera
+        String banda = app.cbBanda.getSelectedItem() == null ? "" : app.cbBanda.getSelectedItem().toString();
+        String modo = app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString();
+        boolean cb = "CB".equalsIgnoreCase(banda);
+        int num = app.obtenerNumeralDeActividadDesdeSeleccion();
+        if (num != numActividadVista) {   // solo se pregunta a la base de datos al cambiar de actividad
+            numActividadVista = num;
+            actividadEsRC = num > 0 && app.radioclub.esActividadDelRadioclub(num);
+            nombreActividadVista = actividadEsRC ? app.radioclub.nombreDeActividad(num) : "";
+        }
+        boolean actRC = actividadEsRC;
+        long ahora = System.currentTimeMillis();
+        // Al salir de CB con ON AIR encendido, se quita el anuncio del Cluster CB
+        if (!cb && anunciadoEnCb) { anunciadoEnCb = false; ultimoCbClave = ""; app.cat.hiloCluster.submit(this::quitarMiAnuncioCb); }
+        String clave = (hz / 1000) + "|" + modo;
+        if (!clave.equals(claveVista)) { claveVista = clave; claveVistaDesdeMs = ahora; return; }
+        long quieto = ahora - claveVistaDesdeMs;
+        String actividad = actRC ? nombreActividadVista : "";
+        if (cb) {
+            boolean cambio = !clave.equals(ultimoCbClave);
+            if ((cambio && quieto >= CB_QUIETO_MS) || (!cambio && ahora - ultimoCbMs >= CB_RENOVAR_MS)) {
+                String dx = actRC ? app.radioclub.indicativoRcEnUso() : indicativoOnAir();
+                if (dx.isEmpty()) dx = indicativoOnAir();
+                String info = actRC ? actividad : comentarioOnAir;
+                ultimoCbClave = clave; ultimoCbMs = ahora;
+                final String fdx = dx;
+                anuncioExternoEnCurso = true;
+                app.cat.hiloCluster.submit(() -> {
+                    try {
+                        // El servidor no deja dos anuncios propios a la vez: se quita antes el que puso ON AIR
+                        if (anunciadoEnCb) quitarMiAnuncioCb();
+                        String r = anunciarCb(fdx, hz, modo, info);
+                        if (r == null) { anunciadoEnCb = true; idCbOnAir = idAnuncioCb(ultimaRespuestaCb, fdx, hz); }
+                        SwingUtilities.invokeLater(() -> {
+                            if (!onAir) return;
+                            app.lblEstado.setText(r == null ? "ON AIR: anunciado en el Cluster CB (" + fdx + " " + String.format(java.util.Locale.ROOT, "%.3f", hz / 1e6) + " MHz)."
+                                    : "ON AIR: no se ha podido anunciar en el Cluster CB (" + r + "). Se volverá a intentar.");
+                        });
+                        if (r != null) ultimoCbClave = "";   // se reintenta en la próxima vuelta
+                    } finally { anuncioExternoEnCurso = false; }
+                });
+            }
+        } else if (actRC) {
+            boolean cambio = !clave.equals(ultimoDxFunClave);
+            boolean toca = ahora - ultimoDxFunMs >= DXFUN_MINIMO_MS
+                    && ((cambio && quieto >= DXFUN_QUIETO_MS) || ahora - ultimoDxFunMs >= DXFUN_RENOVAR_MS);
+            if (!toca) return;
+            String dx = app.radioclub.indicativoRcEnUso();
+            String[] d = app.leerDatosOperador(app.operadorActual == null ? "" : app.operadorActual);
+            String yo = d == null || d[0] == null ? "" : d[0].trim().toUpperCase(java.util.Locale.ROOT);   // quien anuncia: el operador
+            if (dx.isEmpty() || yo.isEmpty()) return;
+            String comentario = (actividad.isEmpty() ? comentarioOnAir : actividad);
+            if (!modo.isEmpty() && (comentario + " " + modo).length() <= 30) comentario = comentario + " " + modo;
+            if (comentario.length() > 30) comentario = comentario.substring(0, 30);
+            ClustersDX conexion = conexionDxFun(yo);
+            if (conexion == null) {   // conectando: se vuelve a mirar en 1 minuto
+                ultimoDxFunMs = ahora - DXFUN_MINIMO_MS + 60_000;
+                return;
+            }
+            final String fcom = comentario;
+            ultimoDxFunClave = clave; ultimoDxFunMs = ahora;
+            anuncioExternoEnCurso = true;
+            app.cat.hiloCluster.submit(() -> {
+                try {
+                    String r = conexion.anunciar("DXFUN", hz / 1000.0, dx, fcom);
+                    boolean repetido = r != null && r.toLowerCase(java.util.Locale.ROOT).contains("dup");
+                    SwingUtilities.invokeLater(() -> {
+                        if (!onAir) return;
+                        app.lblEstado.setText(r == null || repetido
+                                ? "ON AIR: " + yo + " ha anunciado " + dx + " en DX Fun (" + String.format(java.util.Locale.ROOT, "%.1f", hz / 1000.0) + " kHz, " + fcom + ")."
+                                : "ON AIR: DX Fun no ha aceptado el anuncio (" + r + "). Se volverá a intentar más tarde.");
+                    });
+                } finally { anuncioExternoEnCurso = false; }
+            });
+        }
+    }
+
+    /** Conexión con DX Fun ya abierta con el indicativo del operador: la de la ventana Cluster, la de debajo del mapa o una propia. null si aún se está conectando. */
+    private ClustersDX conexionDxFun(String yo) {
+        if (ventanaClusters != null && ventanaClusters.isShowing() && ventanaClusters.conexiones().conectado("DXFUN")) return ventanaClusters.conexiones();
+        if (dxMini != null && miniConectado && dxMini.conectado("DXFUN")) return dxMini;
+        if (dxOnAir == null) dxOnAir = new ClustersDX(new ClustersDX.Oyente() {
+            @Override public void aviso(ClustersDX.Aviso a) { }
+            @Override public void estado(String id, boolean ok, String texto) { }
+        });
+        if (dxOnAir.conectado("DXFUN")) return dxOnAir;
+        if (!dxOnAir.tiene("DXFUN")) {
+            ClustersDX.Fuente f = ClustersDX.fuente("DXFUN");
+            if (f != null) dxOnAir.conectar(f, yo);
+        }
+        return null;
     }
 
     /** Petición firmada al cluster; si se corta la conexión, se prueba otra vez al momento. */
@@ -531,8 +665,33 @@ class Cluster {
                 + "\",\"pais\":\"" + app.jsonTexto(p == null ? "" : p[0]) + "\",\"info\":\"" + app.jsonTexto(info == null ? "" : info)
                 + "\",\"op\":\"" + app.jsonTexto(app.operadorActual == null ? "" : app.operadorActual) + "\"}";
         String[] r = firmadoCluster(cuenta, "cb_anunciar", json);
-        if ("200".equals(r[0])) { avisosCb = avisosDeCb(r[1]); return null; }
+        if ("200".equals(r[0])) { ultimaRespuestaCb = r[1]; avisosCb = avisosDeCb(r[1]); return null; }
         return "0".equals(r[0]) ? "sin conexión con Bitácora 26" : CuentaBitacora.errorJson(r);
+    }
+
+    private volatile String ultimaRespuestaCb = "";
+
+    /** Busca en la respuesta del servidor el número del anuncio de ese indicativo y frecuencia (el más nuevo). */
+    static long idAnuncioCb(String json, String dx, long hz) {
+        long id = -1;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "\"id\":\\s*(\\d+),\\s*\"dx\":\\s*\"([^\"]*)\",\\s*\"hz\":\\s*(\\d+)").matcher(json == null ? "" : json);
+        while (m.find()) {
+            if (m.group(2).equalsIgnoreCase(dx.trim()) && Long.parseLong(m.group(3)) == hz) id = Math.max(id, Long.parseLong(m.group(1)));
+        }
+        return id;
+    }
+
+    /** Quita solo el anuncio que puso ON AIR (no los que hayas puesto a mano para otras estaciones). No llamar desde la pantalla. */
+    void quitarMiAnuncioCb() {
+        long id = idCbOnAir;
+        anunciadoEnCb = false;
+        idCbOnAir = -1;
+        if (id < 0) return;
+        String cuenta = cuentaParaVer();
+        if (cuenta.isEmpty()) return;
+        String[] r = firmadoCluster(cuenta, "cb_quitar", "{\"id\":" + id + "}");
+        if ("200".equals(r[0])) leerClusterCb(cuenta);
     }
 
     /** Quita mis anuncios del Cluster CB. Devuelve cuántos se han quitado (-1 si ha fallado). No llamar desde la pantalla. */

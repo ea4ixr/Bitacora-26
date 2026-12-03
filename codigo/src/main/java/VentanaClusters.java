@@ -18,6 +18,9 @@ final class VentanaClusters extends JFrame {
     private final LibroGuardiaUI app;
     private final Cluster cluster;
     private final ClustersDX dx;
+
+    /** Las conexiones de esta ventana (para que ON AIR anuncie por la misma y no abra otra con el mismo indicativo). */
+    ClustersDX conexiones() { return dx; }
     private final List<ClustersDX.Aviso> avisos = Collections.synchronizedList(new ArrayList<>());
     private final Map<String, String> estados = new HashMap<>();   // fuente -> texto
     private final Map<String, Boolean> conectados = new HashMap<>();
