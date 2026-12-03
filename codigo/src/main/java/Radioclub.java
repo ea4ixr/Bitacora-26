@@ -5715,7 +5715,7 @@ class Radioclub {
         JDialog d = new JDialog(app, "Radioclub", Dialog.ModalityType.APPLICATION_MODAL);
         final int[] r = {JOptionPane.CANCEL_OPTION};
         JLabel intro = new JLabel("<html><b>Todavía no perteneces a ningún radioclub.</b><br>"
-                + "Si eres <b>socio</b> de un radioclub, pulsa «Soy socio de un radioclub» (no hace falta ninguna clave).<br>"
+                + "Si eres <b>socio</b> de un radioclub, no tienes que hacer nada: tu radioclub te añadirá por tu indicativo.<br>"
                 + "Si quieres <b>crear</b> el radioclub en este ordenador, rellena sus datos y pulsa «Crear Radioclub».</html>");
         intro.setBorder(BorderFactory.createEmptyBorder(10, 12, 6, 12));
         JButton bCrear = new JButton("Crear Radioclub"), bClave = new JButton("Soy socio de un radioclub…"), bCancelar = new JButton("Cancelar");
@@ -5745,7 +5745,7 @@ class Radioclub {
         });
         bCancelar.addActionListener(e -> d.dispose());
         JPanel bot = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        bot.add(bClave);
+        // (sin «Soy socio de un radioclub»: el socio no hace nada, su radioclub le añade y se une solo)
         bot.add(bCrear);
         bot.add(bCancelar);
         JPanel todo = new JPanel(new BorderLayout());
@@ -6030,7 +6030,7 @@ class Radioclub {
                 lblClaveInfo.setText("Al pulsar Aceptar se dejará de compartir con el radioclub");
             } else {
                 lblClaveInfo.setForeground(app.TEMA_AMBAR);
-                lblClaveInfo.setText("Para compartir con tu radioclub, pide al responsable que te añada como socio y pulsa \"Soy socio de un radioclub…\"");
+                lblClaveInfo.setText("Para compartir con tu radioclub, el responsable te tiene que añadir como socio por tu indicativo; te unirás solo");
             }
             bAMano.setVisible(!esRC && !completo);
             bDejar.setVisible(!esRC && !completo && chkCompartir.isSelected());
@@ -6041,8 +6041,8 @@ class Radioclub {
         bDejar.addActionListener(ev -> { chkCompartir.setSelected(false); pubInvitacion[0] = null; dejarPulsado[0] = true; aplicarModo.run(); });
         if (!esOrdenadorRadioclub()) {
             JButton bUnirme = new JButton("Soy socio de un radioclub…");
-            bUnirme.setToolTipText("Comprueba si tu radioclub ya te ha añadido como socio (sin claves)");
-            bUnirme.setVisible(!syncActivo());
+            bUnirme.setToolTipText("Comprueba si tu radioclub ya te ha añadido como socio");
+            bUnirme.setVisible(false);   // el socio no hace nada: su radioclub le añade y se une solo
             usarInvitacion[0] = (inv, avisar) -> {
                 pubInvitacion[0] = inv.get("pub");
                 invitacion[0] = inv;
@@ -6781,7 +6781,7 @@ class Radioclub {
         }
         JOptionPane.showMessageDialog(padre,
                 "Tu radioclub todavía no te ha añadido como socio.\n\n"
-                        + "No hace falta ninguna clave. Dale al responsable de tu radioclub:\n"
+                        + "Dale al responsable de tu radioclub:\n"
                         + "   • tu indicativo de radioaficionado, o\n"
                         + "   • si solo tienes indicativo de CB: tu indicativo de CB y tu número de usuario de Bitácora 26"
                         + (num.isEmpty() ? " (lo ves en Mi cuenta Bitácora 26)." : ": " + num + ".") + "\n\n"

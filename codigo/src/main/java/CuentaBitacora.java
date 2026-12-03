@@ -816,15 +816,14 @@ class CuentaBitacora {
 
     /** Ventana de opciones en la que el botón «Crear cuenta» sale en ámbar. Devuelve el número del botón pulsado (o -1). */
     static int opcionesCuenta(Component padre, Object mensaje, String titulo, int tipo, String... textos) {
+        // Los botones se crean ANTES que la ventana: con botones vacíos Java da un error y la ventana no sale
         JButton[] bs = new JButton[textos.length];
-        JOptionPane pane = new JOptionPane(mensaje, tipo, JOptionPane.DEFAULT_OPTION, null, bs);
         for (int i = 0; i < textos.length; i++) {
             bs[i] = new JButton(textos[i]);
             if ("Crear cuenta".equals(textos[i])) pintarCrearCuenta(bs[i]);
-            JButton b = bs[i];
-            b.addActionListener(e -> pane.setValue(b));
         }
-        pane.setOptions(bs);
+        JOptionPane pane = new JOptionPane(mensaje, tipo, JOptionPane.DEFAULT_OPTION, null, bs);
+        for (JButton b : bs) b.addActionListener(e -> pane.setValue(b));
         pane.setInitialValue(bs[0]);
         JDialog d = pane.createDialog(padre, titulo);
         d.setVisible(true);
@@ -1114,7 +1113,7 @@ class CuentaBitacora {
                         if (ind.equalsIgnoreCase(hf) || ind.equalsIgnoreCase(cb) || inv.getOrDefault("shf", "").equalsIgnoreCase(hf)
                                 || inv.getOrDefault("scb", "").equalsIgnoreCase(cb)) {
                             app.invitacionInicial = inv;
-                            unirse = "\n\nAdemás, al guardar te unirás al radioclub " + inv.getOrDefault("n", "") + " sin tener que pegar su clave.";
+                            unirse = "\n\nAdemás, al guardar te unirás al radioclub " + inv.getOrDefault("n", "") + ".";
                         }
                     }
                 }

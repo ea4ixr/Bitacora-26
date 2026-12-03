@@ -1369,7 +1369,7 @@ public class LibroGuardiaUI extends JFrame {
                 if ("CLAVE".equals(modo)) {
                     // Primero la cuenta, luego la clave del radioclub
                     int r = CuentaBitacora.opcionesCuenta(this, "<html>Para unirte a tu radioclub hace falta una cuenta de Bitácora 26 (es gratuita).<br>"
-                                    + "Entra con tu cuenta o créala. No hace falta ninguna clave: cuando tu radioclub te añada como socio, te unirás solo.</html>",
+                                    + "Entra con tu cuenta o créala. Cuando tu radioclub te añada como socio por tu indicativo, te unirás solo.</html>",
                             "Soy socio de un radioclub", JOptionPane.INFORMATION_MESSAGE, "Ya tengo cuenta", "Crear cuenta", "Volver");
                     if (r != 0 && r != 1) continue;
                     modo = r == 0 ? "TENGO" : "CREAR";
@@ -1415,26 +1415,13 @@ public class LibroGuardiaUI extends JFrame {
         }
 
         // Después del operador: si su cuenta ya lleva el radioclub (le ha añadido el radioclub), se une.
-        // Si no, se le ofrece crear su radioclub o se le explica cómo unirse (un operador nuevo NO queda como socio solo).
+        // (un operador nuevo NO queda como socio solo)
         if (invitacionInicial != null) {
             radioclub.abrirDialogoConfigRadioclub();
             if (radioclub.radioclubConfigurado()) radioclub.marcarOperadorSocio(operadorActual, leerDatosOperador(operadorActual), true);
-        } else if (!radioclub.radioclubConfigurado()) {
-            Object[] ops = {"Crear mi radioclub", "Soy socio de un radioclub", "Ahora no"};
-            int r = JOptionPane.showOptionDialog(this,
-                    "¿Tienes radioclub?\n\n"
-                            + "• Crear mi radioclub: si eres el responsable y quieres darlo de alta en Bitácora 26.\n"
-                            + "• Soy socio de un radioclub: te digo qué darle a tu radioclub para que te añada (sin claves).\n"
-                            + "• Ahora no: podrás hacerlo cuando quieras en Mi Estación → Radioclub.",
-                    "Radioclub", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, ops, ops[2]);
-            if (r == 0) {
-                radioclub.abrirDialogoConfigRadioclub();
-                if (radioclub.radioclubConfigurado()) radioclub.marcarOperadorSocio(operadorActual, leerDatosOperador(operadorActual), true);
-            } else if (r == 1) {
-                if (radioclub.unirmeComoSocio(this))
-                    radioclub.marcarOperadorSocio(operadorActual, leerDatosOperador(operadorActual), true);
-            }
         }
+        // (No se pregunta nada del radioclub al empezar: se crea desde Mi Estación → Radioclub,
+        //  y a los socios los añade su radioclub por su indicativo)
     }
 
     // ---------- Ficha del operador: indicativo HF, indicativo CB, nombre, QTH y grid ----------
@@ -2174,10 +2161,8 @@ public class LibroGuardiaUI extends JFrame {
         fila.add(bCrearCuenta);
         p.add(fila);
         p.add(nota.apply("Gratuita. Con ella sincronizas tus ordenadores y tu móvil, te unes a tu radioclub y recibes QSL y diplomas."));
-        p.add(titulo.apply("2. Radioclub"));
-        p.add(boton.apply("Soy socio de un radioclub", "CLAVE"));
-        p.add(nota.apply("Entra o crea tu cuenta. Sin claves: cuando tu radioclub te añada como socio, te unirás solo."));
-        p.add(titulo.apply("3. Sin cuenta"));
+        // (Ya no hay apartado «Radioclub»: el socio no hace nada; su radioclub le añade por su indicativo y se une solo)
+        p.add(titulo.apply("2. Sin cuenta"));
         p.add(boton.apply("Usar sin cuenta", "SIN"));
         p.add(nota.apply("Puedes usar Bitácora 26 sin cuenta, pero <b>no podrás sincronizar tus ordenadores ni con el radioclub</b>: "
                 + "esas opciones se verán en los menús pero estarán bloqueadas hasta que tengas cuenta."));
@@ -8754,7 +8739,8 @@ public class LibroGuardiaUI extends JFrame {
     private void sincronizarDesdeBoton() {
         if (!radioclub.syncActivo()) {
             int r = JOptionPane.showConfirmDialog(this, "Este ordenador todavía no comparte con el radioclub.\n\n"
-                            + "¿Abrir Configurar Radioclub para ver cómo unirte?",
+                            + "Si eres socio, no tienes que hacer nada: cuando tu radioclub te añada por tu indicativo, te unirás solo.\n\n"
+                            + "¿Abrir Configurar Radioclub?",
                     "Sincronizar", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
             if (r == JOptionPane.YES_OPTION) radioclub.abrirDialogoConfigRadioclub();
             return;
