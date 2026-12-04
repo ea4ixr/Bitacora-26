@@ -4268,9 +4268,9 @@ public class LibroGuardiaUI extends JFrame {
             "CLUBLOG_EMAIL", "CLUBLOG_PWD", "CLUBLOG_CALL", "CLUBLOG_SUBIR_AUTO",
             "HRDLOG_USER", "HRDLOG_CODE", "HRDLOG_SUBIR_AUTO", "HRDLOG_ONAIR",
             "HAMQTH_USER", "HAMQTH_PWD", "HAMQTH_CALL", "HAMQTH_SUBIR_AUTO",
-            "EQSL_BAJAR", "QRZ_BAJAR", "LOTW_USER", "LOTW_PWD", "LOTW_BAJAR",
+            "EQSL_BAJAR", "QRZ_BAJAR", "LOTW_USER", "LOTW_PWD", "LOTW_BAJAR", "LOTW_SUBIR_AUTO", "LOTW_UBICACION", "LOTW_TQSL",
             "CLUSTER_URE_CALL", "CLUSTER_URE_PWD", "CLUSTER_DXFUN_CALL", "CLUSTER_DXFUN_PWD"};
-    private static final String[] CLAVES_SUBIR_AUTO = {"QRZ_SUBIR_AUTO", "EQSL_SUBIR_AUTO", "CLUBLOG_SUBIR_AUTO", "HRDLOG_SUBIR_AUTO", "HAMQTH_SUBIR_AUTO"};
+    private static final String[] CLAVES_SUBIR_AUTO = {"QRZ_SUBIR_AUTO", "EQSL_SUBIR_AUTO", "CLUBLOG_SUBIR_AUTO", "HRDLOG_SUBIR_AUTO", "HAMQTH_SUBIR_AUTO", "LOTW_SUBIR_AUTO"};
 
     private static String claveServicio(String op, String clave) {
         return "SERVICIOS_" + (op == null ? "" : op.trim().toUpperCase()) + "_" + clave;
@@ -4344,6 +4344,7 @@ public class LibroGuardiaUI extends JFrame {
             subirA(opq, "CLUBLOG_SUBIR_AUTO", "Club Log", () -> subirClubLog(q), bien, mal);
             subirA(opq, "HRDLOG_SUBIR_AUTO", "HRDLog", () -> subirHrdLog(q), bien, mal);
             subirA(opq, "HAMQTH_SUBIR_AUTO", "HamQTH", () -> subirHamQth(q), bien, mal);
+            subirA(opq, "LOTW_SUBIR_AUTO", "LoTW", () -> subirLotw(q), bien, mal);
             if (mal.isEmpty()) {
                 try (Connection conn = DatabaseManager.conectar();
                      PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET subido = 1 WHERE uuid = ?")) {
@@ -4637,8 +4638,17 @@ public class LibroGuardiaUI extends JFrame {
                     }
                 }
                 case "LOTW": {
-                    String r = ConfirmacionesOnline.probarLotw(d.getOrDefault("LOTW_USER", ""), d.getOrDefault("LOTW_PWD", ""));
-                    return r == null ? new String[]{"OK", "usuario y contraseña correctos."} : new String[]{"MAL", r};
+                    boolean subir = "1".equals(d.getOrDefault("LOTW_SUBIR_AUTO", "0"));
+                    boolean hayUsuario = !d.getOrDefault("LOTW_USER", "").isBlank() || !d.getOrDefault("LOTW_PWD", "").isBlank();
+                    String r = !hayUsuario && subir ? null : ConfirmacionesOnline.probarLotw(d.getOrDefault("LOTW_USER", ""), d.getOrDefault("LOTW_PWD", ""));
+                    if (r != null) return new String[]{"MAL", r};
+                    String txt = hayUsuario ? "usuario y contraseña correctos" : "";
+                    if (subir) {
+                        String t = comprobarTqsl(d.getOrDefault("LOTW_TQSL", ""), d.getOrDefault("LOTW_UBICACION", ""));
+                        if (t != null) return new String[]{"MAL", (txt.isEmpty() ? "" : txt + ", pero ") + t};
+                        txt += (txt.isEmpty() ? "" : " · ") + "TQSL encontrado y la ubicación existe (la firma se verá al subir el primer contacto)";
+                    }
+                    return new String[]{"OK", txt + "."};
                 }
                 case "CLUSTER URE":
                 case "CLUSTER DXFUN": {
@@ -4787,6 +4797,113 @@ public class LibroGuardiaUI extends JFrame {
         return b.toLowerCase().contains("already") || b.toLowerCase().contains("duplicate") ? null : b;
     }
 
+    // ------------------------------------------------------------------ LoTW (subida con TQSL)
+    /**
+     * LoTW no deja subir contactos sin firmarlos con el certificado del operador, que está en TQSL (programa gratuito de la ARRL).
+     * Bitácora 26 nunca ve el certificado: escribe el contacto en un archivo ADIF y le pide a TQSL que lo firme y lo suba
+     * (tqsl -d -u -a compliant -x -l "Ubicación" archivo.adi). Si TQSL no está instalado o la ubicación no existe, se avisa.
+     */
+    static File buscarTqsl(String configurado) {
+        java.util.List<String> sitios = new java.util.ArrayList<>();
+        if (configurado != null && !configurado.isBlank()) {
+            String c = configurado.trim();
+            sitios.add(c);
+            sitios.add(new File(c, "tqsl.exe").getPath());
+        }
+        for (String pf : new String[]{System.getenv("ProgramFiles(x86)"), System.getenv("ProgramFiles"), "C:\\Program Files (x86)", "C:\\Program Files"})
+            if (pf != null) sitios.add(new File(new File(pf, "TrustedQSL"), "tqsl.exe").getPath());
+        for (String s : sitios) {
+            File f = new File(s);
+            if (f.isFile()) return f;
+        }
+        return null;
+    }
+
+    /** Nombres de las «Station Location» (ubicaciones de estación) creadas en TQSL. */
+    static java.util.List<String> ubicacionesTqsl() {
+        java.util.List<String> nombres = new java.util.ArrayList<>();
+        String appdata = System.getenv("APPDATA");
+        if (appdata == null) return nombres;
+        File f = new File(new File(appdata, "TrustedQSL"), "station_data");
+        if (!f.isFile()) return nombres;
+        try {
+            String xml = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("<StationData\\s+name=\"([^\"]*)\"").matcher(xml);
+            while (m.find()) nombres.add(m.group(1).replace("&amp;", "&").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&apos;", "'"));
+        } catch (Exception ignored) { }
+        return nombres;
+    }
+
+    /** Comprueba que TQSL está instalado y que la ubicación existe. null = todo bien; si no, el motivo. */
+    static String comprobarTqsl(String rutaTqsl, String ubicacion) {
+        if (buscarTqsl(rutaTqsl) == null)
+            return "no encuentro TQSL en este ordenador. Instálalo (es gratis, de la web de la ARRL) o escribe dónde está en «Más opciones».";
+        if (ubicacion == null || ubicacion.isBlank())
+            return "escribe el nombre de tu «Station Location» de TQSL (el que creaste en TQSL → Ubicación de la Estación).";
+        java.util.List<String> u = ubicacionesTqsl();
+        if (!u.isEmpty() && !u.contains(ubicacion.trim()))
+            return "en TQSL no hay ninguna ubicación llamada «" + ubicacion.trim() + "». Las que hay son: " + String.join(", ", u) + ".";
+        return null;
+    }
+
+    private static final Object CANDADO_TQSL = new Object();
+
+    /** LoTW: firma y sube el contacto con TQSL. Devuelve null si ha ido bien, o el motivo del fallo. */
+    private String subirLotw(String[] q) throws Exception {
+        String op = operadorDe(q);
+        String ruta = servicio(op, "LOTW_TQSL", ""), ubic = servicio(op, "LOTW_UBICACION", "").trim();
+        String fallo = comprobarTqsl(ruta, ubic);
+        if (fallo != null) return fallo;
+        File tqsl = buscarTqsl(ruta);
+        // Sin MY_GRIDSQUARE: el locator de la estación lo pone TQSL desde la ubicación (si no coinciden, TQSL se para a preguntar)
+        String registro = registroAdif(q, estacionDe(q), null).replaceAll("<MY_GRIDSQUARE:\\d+>[^<]*", "");
+        String adif = "Bitacora 26 <ADIF_VER:5>3.1.4 <PROGRAMID:10>Bitacora26 <EOH>\n" + registro + "\n";
+        synchronized (CANDADO_TQSL) {   // TQSL de uno en uno
+            File tmp = File.createTempFile("b26-lotw-", ".adi");
+            File firmado = new File(tmp.getPath().replaceAll("\\.adi$", ".tq8"));
+            try {
+                java.nio.file.Files.writeString(tmp.toPath(), adif, StandardCharsets.UTF_8);
+                ProcessBuilder pb = new ProcessBuilder(tqsl.getPath(), "-d", "-u", "-a", "compliant", "-x", "-l", ubic, tmp.getPath());
+                pb.redirectErrorStream(true);
+                Process pr = pb.start();
+                StringBuilder salida = new StringBuilder();
+                Thread lector = new Thread(() -> {
+                    try (BufferedReader br = new BufferedReader(new java.io.InputStreamReader(pr.getInputStream(), StandardCharsets.UTF_8))) {
+                        String l;
+                        while ((l = br.readLine()) != null) synchronized (salida) { salida.append(l).append('\n'); }
+                    } catch (Exception ignored) { }
+                }, "TQSL-salida");
+                lector.setDaemon(true);
+                lector.start();
+                if (!pr.waitFor(3, java.util.concurrent.TimeUnit.MINUTES)) {
+                    pr.destroyForcibly();
+                    return "TQSL no ha terminado en 3 minutos (¿está esperando a que escribas la contraseña del certificado?)";
+                }
+                lector.join(2000);
+                int cod = pr.exitValue();
+                switch (cod) {
+                    case 0: return null;   // subido
+                    case 8:
+                    case 9: return null;   // ya estaba subido (duplicado) o fuera de las fechas del certificado
+                    case 1: return "se ha cancelado en TQSL";
+                    case 2: return "LoTW ha rechazado el envío";
+                    case 3: return "respuesta rara del servidor de LoTW (prueba más tarde)";
+                    case 11: return "no se puede conectar con LoTW (¿hay internet?)";
+                    case 6: case 7: return "TQSL no ha podido leer o escribir el archivo";
+                    default: {
+                        String t;
+                        synchronized (salida) { t = salida.toString().trim(); }
+                        String ult = t.isEmpty() ? "" : t.substring(t.lastIndexOf('\n') + 1);
+                        return "TQSL ha dado un error (código " + cod + ")" + (ult.isEmpty() ? "" : ": " + recorta(ult));
+                    }
+                }
+            } finally {
+                tmp.delete();
+                firmado.delete();
+            }
+        }
+    }
+
     /** Mi Estación → Servicios online: una pestaña por servicio (QRZ, eQSL, Club Log, HRDLog, HamQTH). */
     private void abrirDialogoServiciosOnline() {
         JDialog dialogo = new JDialog(this, "Servicios online", true);
@@ -4917,9 +5034,15 @@ public class LibroGuardiaUI extends JFrame {
         anadirServicio.accept("LoTW", pestana.apply(new String[][]{
                 {"Usuario (web de LoTW):", "LOTW_USER", "T", "MAY"},
                 {"Contraseña (web de LoTW):", "LOTW_PWD", "P"},
-                {"Bajar mis confirmaciones (pone la ★)", "LOTW_BAJAR", "C"}},
-                "Son el usuario y la contraseña con los que entras en la web lotw.arrl.org (no hace falta el certificado de TQSL para bajar). "
-                        + "LoTW no tiene tarjetas: solo dice qué contactos están confirmados, que son los que cuentan para el DXCC."));
+                {"Bajar mis confirmaciones (pone la ★)", "LOTW_BAJAR", "C"},
+                {"Ubicación de TQSL (Station Location):", "LOTW_UBICACION", "T"},
+                {"Subir cada contacto (lo firma TQSL)", "LOTW_SUBIR_AUTO", "C"},
+                {"+Dónde está TQSL (tqsl.exe):", "LOTW_TQSL", "T"}},
+                "Usuario y contraseña: los de la web lotw.arrl.org; sirven para bajar las confirmaciones. "
+                        + "Para <b>subir</b> hace falta TQSL (programa gratuito de la ARRL) con tu certificado instalado: "
+                        + "Bitácora 26 le pasa cada contacto y TQSL lo firma y lo envía (Bitácora 26 nunca ve tu certificado). "
+                        + "En «Ubicación de TQSL» escribe el nombre exacto de la ubicación que creaste en TQSL → Ubicación de la Estación. "
+                        + "Los contactos de CB no se suben. LoTW no tiene tarjetas: solo dice qué contactos están confirmados."));
         anadirServicio.accept("Club Log", pestana.apply(new String[][]{
                 {"E-mail:", "CLUBLOG_EMAIL", "T"},
                 {"Contraseña:", "CLUBLOG_PWD", "P"},
@@ -4977,7 +5100,9 @@ public class LibroGuardiaUI extends JFrame {
                 if (prueba != null && prueba.startsWith("✗")) l.setText("<html><font color='#ff6b5e'>" + prueba + "</font></html>");
                 else if (!conf) l.setText("<html><font color='#8796ad'>sin configurar</font></html>");
                 else l.setText("<html><font color='#4cd07d'>" + ("✓".equals(prueba) ? "✓ probado: funciona" : "✓ configurado") + "</font>"
-                        + (sv[2] == null ? " · para anunciar" : "LoTW".equals(sv[0]) ? (sube ? " · baja confirmaciones" : " · no baja nada")
+                        + (sv[2] == null ? " · para anunciar" : "LoTW".equals(sv[0])
+                        ? ("1".equals(leerCampo.apply(campos.get("LOTW_SUBIR_AUTO"))) ? " · sube cada contacto" : " · no sube contactos")
+                          + (sube ? " · baja confirmaciones" : " · no baja nada")
                         : sube ? " · sube cada contacto" : " · no sube contactos") + "</html>");
             }
         };
