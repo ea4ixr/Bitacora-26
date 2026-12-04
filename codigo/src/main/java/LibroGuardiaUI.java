@@ -4517,8 +4517,12 @@ public class LibroGuardiaUI extends JFrame {
         try { error = subida.call(); } catch (Exception ex) {
             error = "no se ha podido conectar (" + ex.getClass().getSimpleName() + (ex.getMessage() == null ? "" : ": " + ex.getMessage()) + ")";
         }
-        if (error == null) bien.add(nombre); else mal.add(nombre + ": " + error);
+        if (error == null) bien.add(nombre);
+        else if (!SUBIDA_NO_APLICA.equals(error)) mal.add(nombre + ": " + error);
     }
+
+    /** Lo devuelve una subida cuando ese contacto no le toca a ese servicio (no es ni bien ni mal). */
+    static final String SUBIDA_NO_APLICA = "\u0000no-aplica";
 
     private void mostrarSubida(String texto, Color color, String detalle) {
         SwingUtilities.invokeLater(() -> {
@@ -4834,6 +4838,25 @@ public class LibroGuardiaUI extends JFrame {
         return nombres;
     }
 
+    /** Indicativo del certificado de una ubicación de TQSL (su campo CALL), o null si no se sabe. */
+    static String indicativoUbicacionTqsl(String ubicacion) {
+        String appdata = System.getenv("APPDATA");
+        if (appdata == null || ubicacion == null) return null;
+        File f = new File(new File(appdata, "TrustedQSL"), "station_data");
+        if (!f.isFile()) return null;
+        try {
+            String xml = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("<StationData\\s+name=\"([^\"]*)\"[^>]*>(.*?)</StationData>", java.util.regex.Pattern.DOTALL).matcher(xml);
+            while (m.find()) {
+                String nombre = m.group(1).replace("&amp;", "&").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&apos;", "'");
+                if (!nombre.equals(ubicacion.trim())) continue;
+                java.util.regex.Matcher c = java.util.regex.Pattern.compile("<CALL>\\s*([^<\\s]+)\\s*</CALL>").matcher(m.group(2));
+                return c.find() ? c.group(1).trim().toUpperCase() : null;
+            }
+        } catch (Exception ignored) { }
+        return null;
+    }
+
     /** Comprueba que TQSL está instalado y que la ubicación existe. null = todo bien; si no, el motivo. */
     static String comprobarTqsl(String rutaTqsl, String ubicacion) {
         if (buscarTqsl(rutaTqsl) == null)
@@ -4854,6 +4877,9 @@ public class LibroGuardiaUI extends JFrame {
         String ruta = servicio(op, "LOTW_TQSL", ""), ubic = servicio(op, "LOTW_UBICACION", "").trim();
         String fallo = comprobarTqsl(ruta, ubic);
         if (fallo != null) return fallo;
+        // Contactos hechos con otro indicativo (por ejemplo el del radioclub): el certificado de esta ubicación no vale para ellos
+        String indCert = indicativoUbicacionTqsl(ubic);
+        if (indCert != null && !indCert.equalsIgnoreCase(estacionDe(q).trim())) return SUBIDA_NO_APLICA;
         File tqsl = buscarTqsl(ruta);
         // Sin MY_GRIDSQUARE: el locator de la estación lo pone TQSL desde la ubicación (si no coinciden, TQSL se para a preguntar)
         String registro = registroAdif(q, estacionDe(q), null).replaceAll("<MY_GRIDSQUARE:\\d+>[^<]*", "");
