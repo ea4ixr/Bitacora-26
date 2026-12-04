@@ -2664,7 +2664,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.72";
+    static final String VERSION_APP = "1.73";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -5580,7 +5580,7 @@ public class LibroGuardiaUI extends JFrame {
                         if ("FT4".equalsIgnoreCase(modo)) writer.write("<MODE:4>MFSK <SUBMODE:3>FT4 ");   // FT4 en ADIF
                         else if (modo != null && !modo.isEmpty()) writer.write("<MODE:" + modo.length() + ">" + modo + " ");
                         if (freqTx != null && !freqTx.isEmpty())
-                            writer.write("<FREQ:" + freqTx.length() + ">" + freqTx + " ");
+                            { String fa = freqAdif(freqTx); writer.write("<FREQ:" + fa.length() + ">" + fa + " "); }
                         if (rstS != null && !rstS.isEmpty())
                             writer.write("<RST_SENT:" + rstS.length() + ">" + rstS + " ");
                         if (rstR != null && !rstR.isEmpty())
@@ -6830,7 +6830,7 @@ public class LibroGuardiaUI extends JFrame {
                         if ("FT4".equalsIgnoreCase(modo)) writer.write("<MODE:4>MFSK <SUBMODE:3>FT4 ");   // FT4 en ADIF
                         else if (modo != null && !modo.isEmpty()) writer.write("<MODE:" + modo.length() + ">" + modo + " ");
                         if (freqTx != null && !freqTx.isEmpty())
-                            writer.write("<FREQ:" + freqTx.length() + ">" + freqTx + " ");
+                            { String fa = freqAdif(freqTx); writer.write("<FREQ:" + fa.length() + ">" + fa + " "); }
                         if (rstS != null && !rstS.isEmpty())
                             writer.write("<RST_SENT:" + rstS.length() + ">" + rstS + " ");
                         if (rstR != null && !rstR.isEmpty())
