@@ -4728,12 +4728,16 @@ public class LibroGuardiaUI extends JFrame {
 
     /** QRZ.com Logbook. Devuelve null si ha ido bien, o el motivo del fallo. */
     private String subirQrz(String[] q) throws Exception {
-        String key = servicio(operadorDe(q), "QRZ_API_KEY", "").trim();
-        if (key.isEmpty()) return "falta la API Key";
-        String forzado = servicio(operadorDe(q), "QRZ_FORZAR_INDICATIVO", "").trim();
-        String est = forzado.isEmpty() ? estacionDe(q) : forzado;
-        String[] r = enviarFormulario("https://logbook.qrz.com/api",
-                formulario("KEY", key, "ACTION", "INSERT", "ADIF", registroAdif(q, est, null)));
+        return subirQrz(q, servicio(operadorDe(q), "QRZ_API_KEY", "").trim(), servicio(operadorDe(q), "QRZ_FORZAR_INDICATIVO", "").trim(), false);
+    }
+
+    /** QRZ.com. reemplazar = true: si el contacto ya está en QRZ, se sustituye por este (para corregirlo). */
+    private String subirQrz(String[] q, String key, String forzado, boolean reemplazar) throws Exception {
+        if (key == null || key.isEmpty()) return "falta la API Key";
+        String est = forzado == null || forzado.isEmpty() ? estacionDe(q) : forzado;
+        String[] r = enviarFormulario("https://logbook.qrz.com/api", reemplazar
+                ? formulario("KEY", key, "ACTION", "INSERT", "OPTION", "REPLACE", "ADIF", registroAdif(q, est, null))
+                : formulario("KEY", key, "ACTION", "INSERT", "ADIF", registroAdif(q, est, null)));
         String b = r[1];
         if (b.contains("RESULT=OK") || b.contains("RESULT=REPLACE")) return null;
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("REASON=([^&]*)").matcher(b);
@@ -4946,6 +4950,92 @@ public class LibroGuardiaUI extends JFrame {
         }
     }
 
+    /**
+     * «Volver a subir todo a QRZ.com»: manda otra vez todos los contactos (menos los de CB) del operador a su logbook de QRZ,
+     * sustituyendo los que ya estaban. Sirve para corregirlos (por ejemplo la frecuencia, que antes de la 1.72 llegaba mal).
+     */
+    private void resubirTodoQrz(Window padre, String op, String key, String forzado) {
+        if (key == null || key.isBlank()) {
+            JOptionPane.showMessageDialog(padre, "Falta la API Key de QRZ.com de " + op + ".", "Volver a subir a QRZ.com", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        List<String[]> lista = new ArrayList<>();   // {uuid, id}
+        try (Connection conn = DatabaseManager.conectar();
+             PreparedStatement ps = conn.prepareStatement("SELECT COALESCE(uuid,''), id FROM qsos WHERE UPPER(COALESCE(operador,'')) = ? "
+                     + "AND UPPER(COALESCE(banda,'')) <> 'CB' ORDER BY id")) {
+            ps.setString(1, op.trim().toUpperCase());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) lista.add(new String[]{rs.getString(1), String.valueOf(rs.getInt(2))});
+            }
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(padre, "No se ha podido leer el LOG: " + ex.getMessage(), "Volver a subir a QRZ.com", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        if (lista.isEmpty()) {
+            JOptionPane.showMessageDialog(padre, op + " no tiene contactos para subir (los de CB no se suben).", "Volver a subir a QRZ.com", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        if (JOptionPane.showConfirmDialog(padre, "Se van a mandar otra vez a QRZ.com los " + lista.size() + " contactos de " + op + " (los de CB no).\n\n"
+                        + "Los que ya están en QRZ.com se sustituyen por los de Bitácora 26, así se corrigen (por ejemplo la frecuencia).\n"
+                        + "Las confirmaciones que ya tengas en QRZ.com no se pierden.\n\nTarda un poco (unos " + Math.max(1, lista.size() / 100) + " minutos). ¿Empezamos?",
+                "Volver a subir a QRZ.com", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.YES_OPTION) return;
+
+        JDialog dlg = new JDialog(padre, "Volver a subir a QRZ.com", Dialog.ModalityType.APPLICATION_MODAL);
+        JProgressBar barra = new JProgressBar(0, lista.size());
+        barra.setStringPainted(true);
+        JLabel lbl = new JLabel("Empezando…");
+        JButton bParar = new JButton("Parar");
+        final boolean[] parar = {false};
+        bParar.addActionListener(e -> { parar[0] = true; bParar.setEnabled(false); lbl.setText("Parando…"); });
+        JPanel pp = new JPanel(new BorderLayout(8, 8));
+        pp.setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
+        pp.add(lbl, BorderLayout.NORTH);
+        pp.add(barra, BorderLayout.CENTER);
+        JPanel abajo = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        abajo.add(bParar);
+        pp.add(abajo, BorderLayout.SOUTH);
+        dlg.setContentPane(pp);
+        dlg.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+        dlg.setSize(460, 150);
+        dlg.setLocationRelativeTo(padre);
+        int[] cuenta = new int[2];   // 0 bien, 1 con fallo
+        List<String> fallos = new ArrayList<>();
+        new Thread(() -> {
+            try {
+                for (int k = 0; k < lista.size() && !parar[0]; k++) {
+                    String[] e = lista.get(k);
+                    final int paso = k;
+                    SwingUtilities.invokeLater(() -> { barra.setValue(paso); if (!parar[0]) lbl.setText("Subiendo contacto " + (paso + 1) + " de " + lista.size() + "…"); });
+                    String uuid = e[0];
+                    if (uuid.isEmpty()) {
+                        uuid = java.util.UUID.randomUUID().toString();
+                        try (Connection conn = DatabaseManager.conectar(); PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET uuid = ? WHERE id = ?")) {
+                            ps.setString(1, uuid); ps.setInt(2, Integer.parseInt(e[1])); ps.executeUpdate();
+                        } catch (Exception ignored) { }
+                    }
+                    String[] q = leerQsoParaSubir(uuid);
+                    if (q == null) continue;
+                    // Contactos hechos con otro indicativo (por ejemplo el del radioclub): no son de este logbook
+                    if ((forzado == null || forzado.isBlank()) && !estacionDe(q).trim().isEmpty() && !estacionDe(q).trim().equalsIgnoreCase(op.trim())) continue;
+                    String error;
+                    try { error = subirQrz(q, key.trim(), forzado == null ? "" : forzado.trim(), true); }
+                    catch (Exception ex) { error = "no se ha podido conectar (" + ex.getClass().getSimpleName() + ")"; }
+                    if (error == null) cuenta[0]++;
+                    else { cuenta[1]++; if (fallos.size() < 15) fallos.add(q[0] + " " + q[1] + ": " + error); }
+                    try { Thread.sleep(300); } catch (InterruptedException ie) { break; }
+                }
+            } finally {
+                SwingUtilities.invokeLater(() -> {
+                    dlg.dispose();
+                    String txt = cuenta[0] + " contactos subidos o corregidos en QRZ.com." + (cuenta[1] > 0 ? "\n" + cuenta[1] + " con fallo:\n" + String.join("\n", fallos) : "")
+                            + (parar[0] ? "\n\n(Lo has parado antes de terminar.)" : "");
+                    JOptionPane.showMessageDialog(padre, txt, "Volver a subir a QRZ.com", cuenta[1] > 0 ? JOptionPane.WARNING_MESSAGE : JOptionPane.INFORMATION_MESSAGE);
+                });
+            }
+        }, "ResubirQRZ").start();
+        dlg.setVisible(true);
+    }
+
     /** Mi Estación → Servicios online: una pestaña por servicio (QRZ, eQSL, Club Log, HRDLog, HamQTH). */
     private void abrirDialogoServiciosOnline() {
         JDialog dialogo = new JDialog(this, "Servicios online", true);
@@ -5148,6 +5238,9 @@ public class LibroGuardiaUI extends JFrame {
                         : sube ? " · sube cada contacto" : " · no sube contactos") + "</html>");
             }
         };
+        JButton btnResubirQrz = new JButton("Volver a subir todo");
+        btnResubirQrz.setToolTipText("Manda otra vez todos tus contactos a QRZ.com y sustituye los que ya estaban (para corregirlos)");
+        btnResubirQrz.setVisible(false);
         JButton btnProbar = new JButton("Probar");
         // Probar: comprueba con el servicio los datos escritos (sin subir ningún contacto).
         // Se puede hacer desde la lista (botón «Probar» de cada servicio) o dentro de «Configurar».
@@ -5194,6 +5287,7 @@ public class LibroGuardiaUI extends JFrame {
             lblServ.setText(nombre);
             cartas.show(tarjetas, nombre.isEmpty() ? "LISTA" : nombre);
             btnProbar.setVisible(!nombre.isEmpty());
+            btnResubirQrz.setVisible("QRZ.COM".equals(nombre));
             if (nombre.isEmpty()) pintarEstados.run();
         };
         JPanel lista = new JPanel(new GridBagLayout());
@@ -5307,6 +5401,12 @@ public class LibroGuardiaUI extends JFrame {
         btnProbar.setToolTipText("Comprueba con el servicio que los datos escritos son correctos (no sube nada)");
         btnProbar.addActionListener(e -> probar.accept(servVisible[0]));
         JPanel bot = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        btnResubirQrz.addActionListener(e -> {
+            String key = campos.containsKey("QRZ_API_KEY") ? leerCampo.apply(campos.get("QRZ_API_KEY")) : "";
+            String forz = campos.containsKey("QRZ_FORZAR_INDICATIVO") ? leerCampo.apply(campos.get("QRZ_FORZAR_INDICATIVO")) : "";
+            resubirTodoQrz(dialogo, opVisible[0], key, forz);
+        });
+        bot.add(btnResubirQrz);
         bot.add(btnProbar);
         bot.add(btnCancelar);
         bot.add(btnGuardar);
