@@ -4551,6 +4551,22 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     /** Indicativo de la estación: el del radioclub si el contacto es del radioclub; si no, el del operador. */
+    /**
+     * ADIF quiere la frecuencia en MHz con punto («7.105»). En el log se guarda como se ve en pantalla («7,105,000» o «7.07495»):
+     * el primer separador es la coma de los decimales y los siguientes solo agrupan cifras.
+     */
+    static String freqAdif(String f) {
+        if (f == null) return "";
+        String t = f.trim().replace(" ", "");
+        int i = -1;
+        for (int k = 0; k < t.length(); k++) if (t.charAt(k) == ',' || t.charAt(k) == '.') { i = k; break; }
+        if (i < 0) return t.matches("\\d+") ? t : f.trim();
+        String ent = t.substring(0, i), dec = t.substring(i + 1).replace(",", "").replace(".", "");
+        if (!ent.matches("\\d+") || !dec.matches("\\d*")) return f.trim();
+        dec = dec.replaceAll("0+$", "");
+        return dec.isEmpty() ? ent : ent + "." + dec;
+    }
+
     private static String estacionDe(String[] q) { return q[13].isEmpty() ? q[12] : q[13]; }
 
     /** Un contacto en formato ADIF (sin tildes, que algunos servicios no las admiten). */
@@ -4573,8 +4589,8 @@ public class LibroGuardiaUI extends JFrame {
         if (modo.equals("LSB") || modo.equals("USB")) { campo.accept("MODE", "SSB"); campo.accept("SUBMODE", modo); }
         else if (modo.equals("FT4")) { campo.accept("MODE", "MFSK"); campo.accept("SUBMODE", "FT4"); }   // así lo pide el formato ADIF
         else campo.accept("MODE", modo);
-        campo.accept("FREQ", q[5]);
-        if (!q[6].isEmpty() && !q[6].equals(q[5])) campo.accept("FREQ_RX", q[6]);
+        campo.accept("FREQ", freqAdif(q[5]));
+        if (!q[6].isEmpty() && !q[6].equals(q[5])) campo.accept("FREQ_RX", freqAdif(q[6]));
         campo.accept("RST_SENT", q[7]);
         campo.accept("RST_RCVD", q[8]);
         campo.accept("NAME", q[9]);
