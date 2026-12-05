@@ -2628,8 +2628,11 @@ class Radioclub {
                 return;
             }
             boolean iniciado = java.util.regex.Pattern.compile("\"iniciado\"\\s*:\\s*true").matcher(r[1]).find();
-            if (!iniciado && esOrdenadorRadioclub()) {
-                subirPapelesIniciales(cuenta, club);
+            if (!iniciado) {
+                // La primera vez: el PC Radioclub sube los cargos que tiene; cualquier otro ordenador sube las notas de los
+                // cargos FIRMADAS por el PC Radioclub, y el servidor comprueba cada firma (no hace falta el PC Radioclub)
+                if (esOrdenadorRadioclub()) subirPapelesIniciales(cuenta, club);
+                else probarPapelesConNotasFirmadas(cuenta, club);
                 r = app.cuentaB26.firmadoB26(cuenta, "rc_papeles", pedir);
                 if (!"200".equals(r[0])) return;
                 iniciado = java.util.regex.Pattern.compile("\"iniciado\"\\s*:\\s*true").matcher(r[1]).find();
@@ -2669,9 +2672,75 @@ class Radioclub {
                 }
             }
             LibroGuardiaUI.ConfigApp.put("RC_PAPELES_SRV", iniciado ? "1" : "0");
+            String miPapel = LibroGuardiaUI.campoJson(r[1], "mi_papel");
+            if (iniciado && (esOrdenadorRadioclub() || "SUPER".equals(miPapel))) {
+                subirPermisosSiCambian(cuenta, club);
+                completarCargosEnServidor(cuenta, club);
+            }
         } catch (Exception ex) {
             System.out.println("[Radioclub] papeles del servidor: " + ex.getMessage());
         }
+    }
+
+    /** Las notas de los cargos firmadas por el PC Radioclub (las tiene cualquier socio en la carpeta del radioclub). */
+    private java.util.List<String> notasDeCargosFirmadasPorElRadioclub(String club) {
+        java.util.List<String> r = new ArrayList<>();
+        File dir = new File(carpetaBaseSync(LibroGuardiaUI.ConfigApp.get("RC_SYNC_CARPETA", "")), CARPETA_SYNC);
+        File[] fs = dir.listFiles((x, n) -> n.startsWith("disp_") && n.endsWith(".txt"));
+        if (fs == null) return r;
+        for (File fi : fs) {
+            try (java.io.BufferedReader br = java.nio.file.Files.newBufferedReader(fi.toPath(), StandardCharsets.UTF_8)) {
+                String l;
+                while ((l = br.readLine()) != null && r.size() < 2000) {
+                    if (!l.contains("t=CARGO")) continue;
+                    java.util.SortedMap<String, String> m = decodificar(l);
+                    if ("CARGO".equals(m.get("t")) && club.equals(m.get("dev")) && "RADIOCLUB".equals(m.get("adm"))) r.add(l.trim());
+                }
+            } catch (Exception ignored) { }
+        }
+        return r;
+    }
+
+    /** Socio (no PC Radioclub), la primera vez: el servidor aprende los cargos con las notas firmadas por el PC Radioclub. */
+    private void probarPapelesConNotasFirmadas(String cuenta, String club) {
+        java.util.List<String> notas = notasDeCargosFirmadasPorElRadioclub(club);
+        if (notas.isEmpty()) return;
+        StringBuilder sb = new StringBuilder();
+        for (String n : notas) { if (sb.length() > 0) sb.append(','); sb.append('"').append(app.jsonTexto(n)).append('"'); }
+        String[] r = app.cuentaB26.firmadoB26(cuenta, "rc_papeles_probar", "{\"club\":\"" + app.jsonTexto(club) + "\",\"lineas\":[" + sb + "]}");
+        System.out.println("[Radioclub] cargos comprobados en el servidor con las notas del PC Radioclub: " + r[0] + " " + r[1]);
+    }
+
+    /** PC Radioclub o Super Admin: lo que puede hacer cada papel también lo sabe el servidor (para que lo haga cumplir). */
+    private void subirPermisosSiCambian(String cuenta, String club) {
+        String json = "{\"club\":\"" + app.jsonTexto(club) + "\",\"permisos\":{\"SUPER\":\"" + app.jsonTexto(permisosDeRol("SUPER"))
+                + "\",\"ADMIN\":\"" + app.jsonTexto(permisosDeRol("ADMIN")) + "\",\"SOCIO\":\"" + app.jsonTexto(permisosDeRol("SOCIO")) + "\"}}";
+        String h = huella(json);
+        if (h.equals(LibroGuardiaUI.ConfigApp.get("RC_PERM_SRV_HUELLA", ""))) return;
+        String[] r = app.cuentaB26.firmadoB26(cuenta, "rc_permisos_poner", json);
+        if ("200".equals(r[0])) LibroGuardiaUI.ConfigApp.put("RC_PERM_SRV_HUELLA", h);
+    }
+
+    /**
+     * PC Radioclub o Super Admin, una sola vez: los cargos que este ordenador conoce y el servidor aún no (por ejemplo, los
+     * que nombró un Super Admin y no el PC Radioclub) se apuntan en el servidor. No quita ninguno.
+     */
+    private void completarCargosEnServidor(String cuenta, String club) {
+        String marca = "RC_PAPELES_COMPLETOS_" + huella(club);
+        if ("1".equals(LibroGuardiaUI.ConfigApp.get(marca, ""))) return;
+        Map<String, String> enServidor = papelesActualesPorIndicativo();
+        boolean todoBien = true;
+        for (Map.Entry<String, String[]> e : cargosPorSocio().entrySet()) {
+            String papel = "1".equals(e.getValue()[1]) ? "SUPER" : "2".equals(e.getValue()[1]) ? "ADMIN" : "";
+            if (papel.isEmpty() || enServidor.containsKey(e.getKey())) continue;
+            String cta = cuentaDeSocio(e.getKey());
+            if (cuentaValida(cta).isEmpty()) continue;
+            String[] r = app.cuentaB26.firmadoB26(cuenta, "rc_papel_poner", "{\"club\":\"" + app.jsonTexto(club) + "\",\"cuenta\":\""
+                    + app.jsonTexto(cta) + "\",\"papel\":\"" + papel + "\"}");
+            if (!"200".equals(r[0]) && !"404".equals(r[0])) todoBien = false;   // 404: esa persona no tiene cuenta
+            System.out.println("[Radioclub] cargo de " + e.getKey() + " apuntado en el servidor: " + r[0] + " " + r[1]);
+        }
+        if (todoBien) LibroGuardiaUI.ConfigApp.put(marca, "1");
     }
 
     /** PC Radioclub, una sola vez: sube al servidor los cargos que ya había (Super Admin y Admin) para que mande el servidor. */
@@ -7585,8 +7654,10 @@ class Radioclub {
             if (papelesDelServidor()) {
                 // Papeles por persona: se cambian en el servidor y valen en todos los ordenadores de esa persona, sin contraseñas
                 String nombreP = grado == 1 ? "Super Admin" : grado == 2 ? "Admin" : "socio";
-                if (!tienePoderRadioclub()) {
-                    JOptionPane.showMessageDialog(tabla, "Los papeles solo los cambian el PC Radioclub y los Super Admin.", "Papeles", JOptionPane.INFORMATION_MESSAGE);
+                boolean tocaSuperSrv = grado == 1 || "SUPER".equals(papelesActualesPorIndicativo().get(socio.toUpperCase()));
+                if (tocaSuperSrv ? !tienePoderRadioclub() : !tengoPermiso("ADMINS")) {
+                    JOptionPane.showMessageDialog(tabla, tocaSuperSrv ? "Los Super Admin solo los nombran y los quitan el PC Radioclub y otro Super Admin."
+                            : "Tu papel en el radioclub no tiene permiso para nombrar o quitar Admins.", "Papeles", JOptionPane.INFORMATION_MESSAGE);
                     return;
                 }
                 if (JOptionPane.showConfirmDialog(tabla, "¿Poner a " + socio + " como " + nombreP + "?\n\n"
