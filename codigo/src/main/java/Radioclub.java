@@ -710,91 +710,9 @@ class Radioclub {
             String miRolAhora = rolDeOrdenador(conn, miPub, System.currentTimeMillis());
             boolean hayAdmin = !LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", "").isEmpty();
 
-            // ---------- 1. ENVIAR lo que ha cambiado aquí ----------
-            progresoSync = 10;
-            // Una sola vez: el ordenador del radioclub (o un Super Admin, ya con lo último recibido) vuelve a publicar
-            // los datos del radioclub (nombre, indicativos...) para corregir copias antiguas en los socios
-            String repub = LibroGuardiaUI.ConfigApp.get("RC_REPUBLICAR_V2", "");
-            if ((soyRadioclub && !"1".equals(repub)) || ("SUPER".equals(miRolAhora) && "P".equals(repub))) {
-                guardarPublicado(conn, "RC", "RC", null);
-                LibroGuardiaUI.ConfigApp.put("RC_REPUBLICAR_V2", "1");
-            }
-            Map<String, Map<String, String>> ahora = estadoCompartido(conn);
-            Map<String, Map<String, String>> antes = new HashMap<>();
-            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT tipo, clave, datos FROM sync_pub")) {
-                while (rs.next()) antes.computeIfAbsent(rs.getString(1), x -> new HashMap<>()).put(rs.getString(2), rs.getString(3));
-            }
-            // Protección: si desde aquí se van a borrar muchos contactos del radioclub de golpe (por ejemplo, al volver a una
-            // copia antigua de la base de datos), se pregunta antes. Si se dice que no, se recuperan aquí y no se borran en nadie.
-            {
-                Map<String, String> qAhora = ahora.getOrDefault("QSO", new HashMap<>()), qAntes = antes.getOrDefault("QSO", new HashMap<>());
-                List<String> aBorrar = new ArrayList<>();
-                for (String k : qAntes.keySet()) if (!qAhora.containsKey(k)) aBorrar.add(k);
-                if (aBorrar.size() > LIMITE_BORRADO_MASIVO && !confirmarBorradoMasivo(aBorrar.size())) {
-                    for (String k : aBorrar) {
-                        try { aplicarEntidad(conn, "QSO", k, false, decodificar(qAntes.get(k)), miPub); } catch (Exception ignored) { }
-                    }
-                    hayCambiosRecibidos = true;
-                    ahora = estadoCompartido(conn);
-                }
-            }
-            StringBuilder salida = new StringBuilder();
-            List<String[]> publicados = new ArrayList<>();   // {tipo, clave, datos o null}
-            for (Map.Entry<String, Map<String, String>> t : ahora.entrySet()) {
-                String tipo = t.getKey();
-                Map<String, String> ant = antes.getOrDefault(tipo, new HashMap<>());
-                Set<String> claves = new java.util.LinkedHashSet<>(t.getValue().keySet());
-                claves.addAll(ant.keySet());
-                for (String clave : claves) {
-                    String datos = t.getValue().get(clave);
-                    if (java.util.Objects.equals(datos, ant.get(clave))) continue;
-                    if (tipo.equals("ADMIN") && !soyRadioclub) continue;   // solo el ordenador del radioclub se da a conocer
-                    boolean borrar = datos == null;
-                    String[] ver = versionDe(conn, tipo, clave);
-                    String permiso = permisoNecesario(conn, tipo, borrar, ver, miPub, borrar ? new java.util.TreeMap<>() : decodificar(datos), clave);
-                    if (tipo.equals("CB") && !borrar) permiso = ant.get(clave) != null ? "LISTACB" : null;   // aquí: ¿ya estaba en la lista compartida?
-                    if ("?".equals(permiso)) continue;
-                    // Lista BANDA CIUDADANA: lo que se quita de la lista en un ordenador sin permiso no se quita en los demás
-                    if (tipo.equals("CB") && borrar && !rolTiene(miRolAhora, "LISTACB")) { guardarPublicado(conn, tipo, clave, null); continue; }
-                    // Permisos y papeles de los ordenadores: solo los anuncia el PC Radioclub (los demás los reciben o los calculan)
-                    if (tipo.equals("ROL") && !soyRadioclub) { guardarPublicado(conn, tipo, clave, datos); continue; }
-                    if (tipo.equals("PERM") && !rolTiene(miRolAhora, "PERMISOS")) { guardarPublicado(conn, tipo, clave, datos); continue; }
-                    boolean firmaAdmin = permiso != null;
-                    if (tipo.equals("LOGO") && !rolTiene(miRolAhora, permiso)) { guardarPublicado(conn, tipo, clave, datos); continue; }
-                    if (firmaAdmin && !rolTiene(miRolAhora, permiso)) {
-                        String oficial = ant.get(clave);
-                        if (oficial != null && !tipo.equals("RC") && hayAdmin) {
-                            // Cambiado aquí sin permiso: se vuelve a dejar como está en el radioclub
-                            if (aplicarEntidad(conn, tipo, clave, false, decodificar(oficial), miPub) == 1) { deshechos++; hayCambiosRecibidos = true; continue; }
-                        } else if (oficial != null && tipo.equals("RC") && hayAdmin) {
-                            aplicarEntidad(conn, tipo, clave, false, decodificar(oficial), miPub);
-                            deshechos++; hayCambiosRecibidos = true; continue;
-                        }
-                        pendientes++;
-                        continue;
-                    }
-                    long f = System.currentTimeMillis();
-                    String d = borrar ? "" : datos;
-                    String adm = firmaAdmin ? "RADIOCLUB" : "";
-                    String msg = tipo + "\n" + clave + "\n" + f + "\n" + (borrar ? 1 : 0) + "\n" + d + "\n" + adm;
-                    java.util.SortedMap<String, String> linea = new java.util.TreeMap<>();
-                    linea.put("v", "1"); linea.put("t", tipo); linea.put("k", clave); linea.put("f", String.valueOf(f));
-                    linea.put("del", borrar ? "1" : "0"); linea.put("d", d); linea.put("dev", miPub); linea.put("adm", adm);
-                    linea.put("s", firmar(kp.getPrivate(), msg));
-                    salida.append(codificar(linea)).append('\n');
-                    publicados.add(new String[]{tipo, clave, datos});
-                    guardarVersion(conn, tipo, clave, f, ver == null ? miPub : ver[1]);
-                    enviados++;
-                }
-            }
-            if (salida.length() > 0) {
-                try (java.io.FileOutputStream fo = new java.io.FileOutputStream(new File(dir, miFichero), true)) {
-                    fo.write(salida.toString().getBytes(StandardCharsets.UTF_8));
-                }
-                for (String[] pb : publicados) guardarPublicado(conn, pb[0], pb[1], pb[2]);
-            }
-
-            // ---------- 2. RECOGER lo de los demás ----------
+            // ---------- 1. RECOGER primero lo de los demás ----------
+            // Siempre se lee antes de escribir (5-dic-2026): así un ordenador que lleva tiempo apagado o es nuevo
+            // primero se pone al día con el servidor y solo después manda lo que de verdad ha cambiado aquí.
             progresoSync = 35;
             List<String> lineas = new ArrayList<>();
             try (Statement st = conn.createStatement()) { st.execute("CREATE TABLE IF NOT EXISTS sync_rech (id INTEGER PRIMARY KEY AUTOINCREMENT, linea TEXT)"); }
@@ -900,6 +818,91 @@ class Radioclub {
                     guardarPublicado(conn, tipo, clave, tras.getOrDefault(tipo, Map.of()).get(clave));
                 }
             }
+            // ---------- 2. ENVIAR lo que ha cambiado aquí (ya con lo de los demás recibido) ----------
+            miRolAhora = rolDeOrdenador(conn, miPub, System.currentTimeMillis());   // lo recibido puede cambiar el papel
+            progresoSync = 10;
+            // Una sola vez: el ordenador del radioclub (o un Super Admin, ya con lo último recibido) vuelve a publicar
+            // los datos del radioclub (nombre, indicativos...) para corregir copias antiguas en los socios
+            String repub = LibroGuardiaUI.ConfigApp.get("RC_REPUBLICAR_V2", "");
+            if ((soyRadioclub && !"1".equals(repub)) || ("SUPER".equals(miRolAhora) && "P".equals(repub))) {
+                guardarPublicado(conn, "RC", "RC", null);
+                LibroGuardiaUI.ConfigApp.put("RC_REPUBLICAR_V2", "1");
+            }
+            Map<String, Map<String, String>> ahora = estadoCompartido(conn);
+            Map<String, Map<String, String>> antes = new HashMap<>();
+            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT tipo, clave, datos FROM sync_pub")) {
+                while (rs.next()) antes.computeIfAbsent(rs.getString(1), x -> new HashMap<>()).put(rs.getString(2), rs.getString(3));
+            }
+            // Protección: si desde aquí se van a borrar muchos contactos del radioclub de golpe (por ejemplo, al volver a una
+            // copia antigua de la base de datos), se pregunta antes. Si se dice que no, se recuperan aquí y no se borran en nadie.
+            {
+                Map<String, String> qAhora = ahora.getOrDefault("QSO", new HashMap<>()), qAntes = antes.getOrDefault("QSO", new HashMap<>());
+                List<String> aBorrar = new ArrayList<>();
+                for (String k : qAntes.keySet()) if (!qAhora.containsKey(k)) aBorrar.add(k);
+                if (aBorrar.size() > LIMITE_BORRADO_MASIVO && !confirmarBorradoMasivo(aBorrar.size())) {
+                    for (String k : aBorrar) {
+                        try { aplicarEntidad(conn, "QSO", k, false, decodificar(qAntes.get(k)), miPub); } catch (Exception ignored) { }
+                    }
+                    hayCambiosRecibidos = true;
+                    ahora = estadoCompartido(conn);
+                }
+            }
+            StringBuilder salida = new StringBuilder();
+            List<String[]> publicados = new ArrayList<>();   // {tipo, clave, datos o null}
+            for (Map.Entry<String, Map<String, String>> t : ahora.entrySet()) {
+                String tipo = t.getKey();
+                Map<String, String> ant = antes.getOrDefault(tipo, new HashMap<>());
+                Set<String> claves = new java.util.LinkedHashSet<>(t.getValue().keySet());
+                claves.addAll(ant.keySet());
+                for (String clave : claves) {
+                    String datos = t.getValue().get(clave);
+                    if (java.util.Objects.equals(datos, ant.get(clave))) continue;
+                    if (tipo.equals("ADMIN") && !soyRadioclub) continue;   // solo el ordenador del radioclub se da a conocer
+                    boolean borrar = datos == null;
+                    String[] ver = versionDe(conn, tipo, clave);
+                    String permiso = permisoNecesario(conn, tipo, borrar, ver, miPub, borrar ? new java.util.TreeMap<>() : decodificar(datos), clave);
+                    if (tipo.equals("CB") && !borrar) permiso = ant.get(clave) != null ? "LISTACB" : null;   // aquí: ¿ya estaba en la lista compartida?
+                    if ("?".equals(permiso)) continue;
+                    // Lista BANDA CIUDADANA: lo que se quita de la lista en un ordenador sin permiso no se quita en los demás
+                    if (tipo.equals("CB") && borrar && !rolTiene(miRolAhora, "LISTACB")) { guardarPublicado(conn, tipo, clave, null); continue; }
+                    // Permisos y papeles de los ordenadores: solo los anuncia el PC Radioclub (los demás los reciben o los calculan)
+                    if (tipo.equals("ROL") && !soyRadioclub) { guardarPublicado(conn, tipo, clave, datos); continue; }
+                    if (tipo.equals("PERM") && !rolTiene(miRolAhora, "PERMISOS")) { guardarPublicado(conn, tipo, clave, datos); continue; }
+                    boolean firmaAdmin = permiso != null;
+                    if (tipo.equals("LOGO") && !rolTiene(miRolAhora, permiso)) { guardarPublicado(conn, tipo, clave, datos); continue; }
+                    if (firmaAdmin && !rolTiene(miRolAhora, permiso)) {
+                        String oficial = ant.get(clave);
+                        if (oficial != null && !tipo.equals("RC") && hayAdmin) {
+                            // Cambiado aquí sin permiso: se vuelve a dejar como está en el radioclub
+                            if (aplicarEntidad(conn, tipo, clave, false, decodificar(oficial), miPub) == 1) { deshechos++; hayCambiosRecibidos = true; continue; }
+                        } else if (oficial != null && tipo.equals("RC") && hayAdmin) {
+                            aplicarEntidad(conn, tipo, clave, false, decodificar(oficial), miPub);
+                            deshechos++; hayCambiosRecibidos = true; continue;
+                        }
+                        pendientes++;
+                        continue;
+                    }
+                    long f = System.currentTimeMillis();
+                    String d = borrar ? "" : datos;
+                    String adm = firmaAdmin ? "RADIOCLUB" : "";
+                    String msg = tipo + "\n" + clave + "\n" + f + "\n" + (borrar ? 1 : 0) + "\n" + d + "\n" + adm;
+                    java.util.SortedMap<String, String> linea = new java.util.TreeMap<>();
+                    linea.put("v", "1"); linea.put("t", tipo); linea.put("k", clave); linea.put("f", String.valueOf(f));
+                    linea.put("del", borrar ? "1" : "0"); linea.put("d", d); linea.put("dev", miPub); linea.put("adm", adm);
+                    linea.put("s", firmar(kp.getPrivate(), msg));
+                    salida.append(codificar(linea)).append('\n');
+                    publicados.add(new String[]{tipo, clave, datos});
+                    guardarVersion(conn, tipo, clave, f, ver == null ? miPub : ver[1]);
+                    enviados++;
+                }
+            }
+            if (salida.length() > 0) {
+                try (java.io.FileOutputStream fo = new java.io.FileOutputStream(new File(dir, miFichero), true)) {
+                    fo.write(salida.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                for (String[] pb : publicados) guardarPublicado(conn, pb[0], pb[1], pb[2]);
+            }
+
             if (porAplicar.size() > 0) pendientes += porAplicar.size();
             // Super Admin: tras recibir lo último, en la próxima sincronización vuelve a publicar los datos del radioclub
             if ("SUPER".equals(miRolAhora) && LibroGuardiaUI.ConfigApp.get("RC_REPUBLICAR_V2", "").isEmpty())
@@ -2171,7 +2174,72 @@ class Radioclub {
                 if (!cuentaBz.isEmpty()) lineasBz = buzonRecoger(cuentaBz, idsBz, infoBz);
             } catch (Exception ignored) { }
 
-            // ---------- 1. ENVIAR lo que ha cambiado aquí ----------
+            // ---------- 1. RECOGER primero lo de mis otros ordenadores (siempre se lee antes de escribir) ----------
+            progresoSync = 35;
+            List<String> lineas = new ArrayList<>();
+            Map<String, Long> nuevasPos = new HashMap<>();
+            File[] otros = dir.listFiles((x, n) -> n.startsWith("disp_") && n.endsWith(".txt") && !n.equals(miFichero));
+            if (otros != null) {
+                java.util.Arrays.sort(otros);
+                for (File fi : otros) {
+                    long pos = 0;
+                    try (PreparedStatement ps = conn.prepareStatement("SELECT pos FROM sync_op_leido WHERE op = ? AND fichero = ?")) {
+                        ps.setString(1, op); ps.setString(2, fi.getName());
+                        try (ResultSet rs = ps.executeQuery()) { if (rs.next()) pos = rs.getLong(1); }
+                    }
+                    if (fi.length() <= pos) continue;
+                    byte[] b;
+                    try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(fi, "r")) {
+                        raf.seek(pos);
+                        b = new byte[(int) (raf.length() - pos)];
+                        raf.readFully(b);
+                    }
+                    int ultimo = -1;
+                    for (int i = b.length - 1; i >= 0; i--) if (b[i] == '\n') { ultimo = i; break; }
+                    if (ultimo < 0) continue;   // aún no ha llegado una línea completa
+                    for (String l : new String(b, 0, ultimo, StandardCharsets.UTF_8).split("\n")) if (!l.isBlank()) lineas.add(l);
+                    nuevasPos.put(fi.getName(), pos + ultimo + 1);
+                }
+            }
+            lineas.addAll(lineasBz);   // y lo que ha llegado del móvil
+            // En el orden en que se hicieron (las actividades antes que sus contactos, si son del mismo momento)
+            lineas.sort(java.util.Comparator.comparingLong(l -> { try { return Long.parseLong(decodificar(l).getOrDefault("f", "0")); } catch (Exception e) { return 0L; } }));
+            Set<String> tocados = new java.util.LinkedHashSet<>();
+            int totalOp = Math.max(1, lineas.size()), vistasOp = 0;
+            for (String l : lineas) {
+                vistasOp++;
+                progresoSync = 35 + Math.min(60, 60 * vistasOp / totalOp);
+                String t = aplicarLineaOp(conn, op, l, miMarca);
+                if (t != null) { tocados.add(t); recibidos++; }
+            }
+            recibidosBz = lineasBz.size();
+            if (!idsBz.isEmpty()) buzonBorrar(cuentaBz, idsBz);   // ya está guardado aquí: fuera del servidor
+            for (Map.Entry<String, Long> e : nuevasPos.entrySet()) {
+                try (PreparedStatement ps = conn.prepareStatement("INSERT OR REPLACE INTO sync_op_leido (op, fichero, pos) VALUES (?, ?, ?)")) {
+                    ps.setString(1, op); ps.setString(2, e.getKey()); ps.setLong(3, e.getValue()); ps.executeUpdate();
+                }
+            }
+            if (!tocados.isEmpty()) {
+                // Contactos que llegaron antes que su actividad: se enganchan ahora
+                try (PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET act_uuid = (SELECT s.local FROM sync_op_alias s WHERE s.op = ? AND s.tipo = 'ACT' AND s.remoto = qsos.act_uuid) "
+                        + "WHERE operador = ? AND COALESCE(radioclub,0) = 0 AND act_uuid IN (SELECT remoto FROM sync_op_alias WHERE op = ? AND tipo = 'ACT')")) {
+                    ps.setString(1, op); ps.setString(2, op); ps.setString(3, op); ps.executeUpdate();
+                }
+                try (PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET actividad_numeral = (SELECT a.numeral FROM actividades a WHERE a.uuid = qsos.act_uuid), "
+                        + "actividad = (SELECT a.nombre FROM actividades a WHERE a.uuid = qsos.act_uuid), act_uuid = '' "
+                        + "WHERE operador = ? AND COALESCE(radioclub,0) = 0 AND COALESCE(act_uuid,'') <> '' AND actividad_numeral = 0 "
+                        + "AND EXISTS (SELECT 1 FROM actividades a WHERE a.uuid = qsos.act_uuid)")) {
+                    ps.setString(1, op); ps.executeUpdate();
+                }
+                // Lo recibido queda como "ya enviado", para no devolverlo como si fuera un cambio de aquí
+                Map<String, Map<String, String>> tras = estadoMisOrdenadores(conn, op);
+                for (String tc : tocados) {
+                    int k = tc.indexOf('|');
+                    String tipo = tc.substring(0, k), clave = tc.substring(k + 1);
+                    guardarPublicadoOp(conn, op, tipo, clave, tras.getOrDefault(tipo, Map.of()).get(clave));
+                }
+            }
+            // ---------- 2. ENVIAR lo que ha cambiado aquí (ya con lo de los demás recibido) ----------
             progresoSync = 10;
             // Si hay un ordenador mío que aún no ha recibido todo lo de este (uno nuevo, o que empezó a sincronizar
             // después), se le manda TODO otra vez (con su fecha de siempre, así no pisa nada más nuevo)
@@ -2247,71 +2315,6 @@ class Radioclub {
                 try { buzonMandarPendientes(conn, op, cuentaBz); } catch (Exception ignored) { }
             }
 
-            // ---------- 2. RECOGER lo de mis otros ordenadores ----------
-            progresoSync = 35;
-            List<String> lineas = new ArrayList<>();
-            Map<String, Long> nuevasPos = new HashMap<>();
-            File[] otros = dir.listFiles((x, n) -> n.startsWith("disp_") && n.endsWith(".txt") && !n.equals(miFichero));
-            if (otros != null) {
-                java.util.Arrays.sort(otros);
-                for (File fi : otros) {
-                    long pos = 0;
-                    try (PreparedStatement ps = conn.prepareStatement("SELECT pos FROM sync_op_leido WHERE op = ? AND fichero = ?")) {
-                        ps.setString(1, op); ps.setString(2, fi.getName());
-                        try (ResultSet rs = ps.executeQuery()) { if (rs.next()) pos = rs.getLong(1); }
-                    }
-                    if (fi.length() <= pos) continue;
-                    byte[] b;
-                    try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(fi, "r")) {
-                        raf.seek(pos);
-                        b = new byte[(int) (raf.length() - pos)];
-                        raf.readFully(b);
-                    }
-                    int ultimo = -1;
-                    for (int i = b.length - 1; i >= 0; i--) if (b[i] == '\n') { ultimo = i; break; }
-                    if (ultimo < 0) continue;   // aún no ha llegado una línea completa
-                    for (String l : new String(b, 0, ultimo, StandardCharsets.UTF_8).split("\n")) if (!l.isBlank()) lineas.add(l);
-                    nuevasPos.put(fi.getName(), pos + ultimo + 1);
-                }
-            }
-            lineas.addAll(lineasBz);   // y lo que ha llegado del móvil
-            // En el orden en que se hicieron (las actividades antes que sus contactos, si son del mismo momento)
-            lineas.sort(java.util.Comparator.comparingLong(l -> { try { return Long.parseLong(decodificar(l).getOrDefault("f", "0")); } catch (Exception e) { return 0L; } }));
-            Set<String> tocados = new java.util.LinkedHashSet<>();
-            int totalOp = Math.max(1, lineas.size()), vistasOp = 0;
-            for (String l : lineas) {
-                vistasOp++;
-                progresoSync = 35 + Math.min(60, 60 * vistasOp / totalOp);
-                String t = aplicarLineaOp(conn, op, l, miMarca);
-                if (t != null) { tocados.add(t); recibidos++; }
-            }
-            recibidosBz = lineasBz.size();
-            if (!idsBz.isEmpty()) buzonBorrar(cuentaBz, idsBz);   // ya está guardado aquí: fuera del servidor
-            for (Map.Entry<String, Long> e : nuevasPos.entrySet()) {
-                try (PreparedStatement ps = conn.prepareStatement("INSERT OR REPLACE INTO sync_op_leido (op, fichero, pos) VALUES (?, ?, ?)")) {
-                    ps.setString(1, op); ps.setString(2, e.getKey()); ps.setLong(3, e.getValue()); ps.executeUpdate();
-                }
-            }
-            if (!tocados.isEmpty()) {
-                // Contactos que llegaron antes que su actividad: se enganchan ahora
-                try (PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET act_uuid = (SELECT s.local FROM sync_op_alias s WHERE s.op = ? AND s.tipo = 'ACT' AND s.remoto = qsos.act_uuid) "
-                        + "WHERE operador = ? AND COALESCE(radioclub,0) = 0 AND act_uuid IN (SELECT remoto FROM sync_op_alias WHERE op = ? AND tipo = 'ACT')")) {
-                    ps.setString(1, op); ps.setString(2, op); ps.setString(3, op); ps.executeUpdate();
-                }
-                try (PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET actividad_numeral = (SELECT a.numeral FROM actividades a WHERE a.uuid = qsos.act_uuid), "
-                        + "actividad = (SELECT a.nombre FROM actividades a WHERE a.uuid = qsos.act_uuid), act_uuid = '' "
-                        + "WHERE operador = ? AND COALESCE(radioclub,0) = 0 AND COALESCE(act_uuid,'') <> '' AND actividad_numeral = 0 "
-                        + "AND EXISTS (SELECT 1 FROM actividades a WHERE a.uuid = qsos.act_uuid)")) {
-                    ps.setString(1, op); ps.executeUpdate();
-                }
-                // Lo recibido queda como "ya enviado", para no devolverlo como si fuera un cambio de aquí
-                Map<String, Map<String, String>> tras = estadoMisOrdenadores(conn, op);
-                for (String tc : tocados) {
-                    int k = tc.indexOf('|');
-                    String tipo = tc.substring(0, k), clave = tc.substring(k + 1);
-                    guardarPublicadoOp(conn, op, tipo, clave, tras.getOrDefault(tipo, Map.of()).get(clave));
-                }
-            }
             // Un móvil nuevo ha pedido el LOG entero
             if (!cuentaBz.isEmpty() && infoBz[1] > 0) {
                 try { buzonMandarCompleto(conn, op, cuentaBz, miMarca); } catch (Exception ignored) { }
