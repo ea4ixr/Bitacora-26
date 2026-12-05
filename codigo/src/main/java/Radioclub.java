@@ -497,7 +497,16 @@ class Radioclub {
         }
         // La lista ENTERA del radioclub, en un solo registro: es la que manda. Cuando cambia algo en el
         // ordenador del radioclub, este registro cambia y a todos los socios se les deja la lista igual que ésta.
-        if (mandaEnLaListaCB()) {
+        // Un superadministrador solo publica la lista entera si ya ha recibido alguna antes: así un ordenador
+        // nuevo (con la lista casi vacía) no borra la de todos al empezar (fallo del 5-dic-2026).
+        boolean puedePublicarLista = esOrdenadorRadioclub();
+        if (!puedePublicarLista && mandaEnLaListaCB()) {
+            try (Statement st = conn.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT 1 FROM sync_ver WHERE tipo = 'LISTACB' LIMIT 1")) {
+                puedePublicarLista = rs.next();
+            } catch (Exception ignored) { }
+        }
+        if (puedePublicarLista) {
             StringBuilder todo = new StringBuilder();
             for (Map.Entry<String, java.util.List<String[]>> e : porIndicativo.entrySet())
                 for (String[] g : e.getValue())
@@ -2929,6 +2938,16 @@ class Radioclub {
                         if (!ind.isEmpty()) fichas.add(new String[]{ind, app.txtCB(p[1]), app.txtCB(p[2])});
                     }
                     if (fichas.isEmpty()) return 2;   // por si llega vacía por un fallo: no se borra la lista
+                    // Si la que llega es mucho más corta que la de aquí, no se aplica sola (protección: el 5-dic-2026
+                    // un ordenador nuevo publicó 11 fichas y borró 245 en los demás).
+                    int aqui = 0;
+                    try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM cb_directorio WHERE eliminado = 0")) {
+                        if (rs.next()) aqui = rs.getInt(1);
+                    }
+                    if (aqui >= 30 && fichas.size() < aqui / 2) {
+                        System.out.println("[BANDA CIUDADANA] lista recibida con " + fichas.size() + " fichas y aquí hay " + aqui + ": NO se aplica");
+                        return 2;
+                    }
                     boolean antesAuto = conn.getAutoCommit();
                     conn.setAutoCommit(false);
                     try {
