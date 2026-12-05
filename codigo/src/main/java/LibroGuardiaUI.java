@@ -2664,7 +2664,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.75";
+    static final String VERSION_APP = "1.76";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -13977,6 +13977,10 @@ public class LibroGuardiaUI extends JFrame {
                 try { stmt.execute("CREATE TABLE IF NOT EXISTS rc_admins (dev TEXT PRIMARY KEY, nota TEXT DEFAULT '', desde INTEGER DEFAULT 0, hasta INTEGER DEFAULT 0)"); } catch (Exception ignored) {}
                 // Cargo: ADMIN (administrador) o SUPER (superadministrador: como el ordenador del radioclub)
                 try { stmt.execute("ALTER TABLE rc_admins ADD COLUMN rol TEXT DEFAULT 'ADMIN'"); } catch (Exception ignored) {}
+                // Papeles del radioclub POR PERSONA (6-dic-2026): los manda el servidor. Una persona (pid) es Super Admin o
+                // Admin en cualquiera de sus ordenadores (rc_disp_srv: llave del ordenador -> persona)
+                try { stmt.execute("CREATE TABLE IF NOT EXISTS rc_papeles_srv (pid INTEGER, cuenta TEXT, papel TEXT, desde INTEGER, hasta INTEGER)"); } catch (Exception ignored) {}
+                try { stmt.execute("CREATE TABLE IF NOT EXISTS rc_disp_srv (pub TEXT, pid INTEGER, PRIMARY KEY (pub, pid))"); } catch (Exception ignored) {}
                 // Contraseñas temporales de operadores (las pone el radioclub o un superadministrador)
                 try { stmt.execute("CREATE TABLE IF NOT EXISTS rc_claves_temp (op TEXT PRIMARY KEY, sal TEXT, hash TEXT, f INTEGER DEFAULT 0)"); } catch (Exception ignored) {}
                 try { stmt.execute("CREATE TABLE IF NOT EXISTS sync_pub (tipo TEXT, clave TEXT, datos TEXT, PRIMARY KEY (tipo, clave))"); } catch (Exception ignored) {}

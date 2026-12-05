@@ -576,6 +576,7 @@ class Radioclub {
             actualizarEstadoSync("Radioclub: sin sincronizar. Actualiza el programa (hace falta la versión " + app.versionMinimaExigida + ")", new Color(255, 110, 90));
             return;
         }
+        traerPapelesDelServidor();   // quién es Super Admin / Admin: lo dice el servidor (va con la persona, no con el ordenador)
         if (!syncPorFtp()) { sincronizarRadioclubEnCarpeta(); return; }
         // Por FTP: se trae lo nuevo del servidor a una copia en este ordenador, se sincroniza con ella y se sube lo de aquí
         try (LibroGuardiaUI.FtpSimple ftp = abrirFtpRadioclub()) {
@@ -2558,6 +2559,146 @@ class Radioclub {
         }
     }
 
+    // ===================== PAPELES DEL RADIOCLUB POR PERSONA (lo manda el servidor) · 6-dic-2026 =====================
+    // Super Admin y Admin son de la PERSONA (su cuenta de Bitácora 26), no del ordenador. El servidor guarda quién es qué
+    // y desde cuándo, y qué ordenadores tiene cada persona. Cada ordenador se lo pide al servidor al sincronizar y lo usa
+    // para saber si un cambio que llega lo ha hecho alguien con permiso. El PC Radioclub sigue siendo su ordenador.
+
+    /** ¿Este radioclub ya tiene los papeles en el servidor? (si no, se sigue con el sistema antiguo de cargos por ordenador) */
+    static boolean papelesDelServidor() {
+        return "1".equals(LibroGuardiaUI.ConfigApp.get("RC_PAPELES_SRV", ""));
+    }
+
+    /** Papel (SUPER, ADMIN o SOCIO) de la persona dueña de ese ordenador en ese momento, según el servidor. */
+    private static String papelEnServidor(Connection conn, String dev, long f) {
+        String r = "SOCIO";
+        try (PreparedStatement ps = conn.prepareStatement("SELECT p.papel FROM rc_papeles_srv p JOIN rc_disp_srv d ON d.pid = p.pid "
+                + "WHERE d.pub = ? AND p.desde <= ? AND (p.hasta = 0 OR p.hasta >= ?)")) {
+            ps.setString(1, dev); ps.setLong(2, f); ps.setLong(3, f);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String p = rs.getString(1);
+                    if ("SUPER".equals(p)) return "SUPER";
+                    if ("ADMIN".equals(p)) r = "ADMIN";
+                }
+            }
+        } catch (Exception ignored) { }
+        return r;
+    }
+
+    /** Papel actual de cada persona según el servidor: indicativo (sin el «-número» de las cuentas de CB) -> SUPER / ADMIN. */
+    static Map<String, String> papelesActualesPorIndicativo() {
+        Map<String, String> r = new HashMap<>();
+        try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT cuenta, papel FROM rc_papeles_srv WHERE hasta = 0")) {
+            while (rs.next()) {
+                String ind = rs.getString(1).toUpperCase().replaceAll("-\\d+$", "");
+                if (!"SUPER".equals(r.get(ind))) r.put(ind, rs.getString(2));
+            }
+        } catch (Exception ignored) { }
+        return r;
+    }
+
+    /** La cuenta de Bitácora 26 de un socio (la de su ficha de socio; si no tiene, su indicativo). */
+    private static String cuentaDeSocio(String socio) {
+        String s = socio == null ? "" : socio.trim().toUpperCase();
+        try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar();
+             PreparedStatement ps = conn.prepareStatement("SELECT COALESCE(cuenta,'') FROM socios WHERE (UPPER(TRIM(ind_hf)) = ? OR UPPER(TRIM(ind_cb)) = ?) "
+                     + "AND COALESCE(cuenta,'') <> '' LIMIT 1")) {
+            ps.setString(1, s); ps.setString(2, s);
+            try (ResultSet rs = ps.executeQuery()) { if (rs.next()) { String c = cuentaValida(rs.getString(1)); if (!c.isEmpty()) return c; } }
+        } catch (Exception ignored) { }
+        return s;
+    }
+
+    /**
+     * Trae del servidor los papeles del radioclub y los ordenadores de cada persona. Si el radioclub aún no los tiene en el
+     * servidor, el PC Radioclub sube los que ya había (una sola vez). La primera vez que este ordenador pasa a usarlos,
+     * vuelve a leer todo desde el principio: así se recupera lo que antes se rechazó por el fallo de los cargos por ordenador.
+     */
+    synchronized void traerPapelesDelServidor() {
+        try {
+            if (!syncActivo() || !app.cuentaB26.hayCuenta()) return;
+            String cuenta = cuentaParaRC(), club = LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", "");
+            if (cuenta.isEmpty() || club.isEmpty()) return;
+            String pedir = "{\"club\":\"" + app.jsonTexto(club) + "\"}";
+            String[] r = app.cuentaB26.firmadoB26(cuenta, "rc_papeles", pedir);
+            if (!"200".equals(r[0])) {
+                System.out.println("[Radioclub] papeles del servidor: " + CuentaBitacora.errorJson(r));
+                return;
+            }
+            boolean iniciado = java.util.regex.Pattern.compile("\"iniciado\"\\s*:\\s*true").matcher(r[1]).find();
+            if (!iniciado && esOrdenadorRadioclub()) {
+                subirPapelesIniciales(cuenta, club);
+                r = app.cuentaB26.firmadoB26(cuenta, "rc_papeles", pedir);
+                if (!"200".equals(r[0])) return;
+                iniciado = java.util.regex.Pattern.compile("\"iniciado\"\\s*:\\s*true").matcher(r[1]).find();
+            }
+            String texto = LibroGuardiaUI.campoJson(r[1], "texto");
+            try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar()) {
+                boolean antesAuto = conn.getAutoCommit();
+                conn.setAutoCommit(false);
+                try {
+                    try (Statement st = conn.createStatement()) {
+                        st.execute("DELETE FROM rc_papeles_srv");
+                        st.execute("DELETE FROM rc_disp_srv");
+                    }
+                    try (PreparedStatement pp = conn.prepareStatement("INSERT INTO rc_papeles_srv (pid, cuenta, papel, desde, hasta) VALUES (?, ?, ?, ?, ?)");
+                         PreparedStatement pd = conn.prepareStatement("INSERT OR IGNORE INTO rc_disp_srv (pub, pid) VALUES (?, ?)")) {
+                        for (String reg : texto.split(";")) {
+                            String[] c = reg.split(",", -1);
+                            if (c.length == 6 && c[0].equals("P")) {
+                                pp.setLong(1, Long.parseLong(c[1])); pp.setString(2, c[2]); pp.setString(3, c[3]);
+                                pp.setLong(4, Long.parseLong(c[4])); pp.setLong(5, Long.parseLong(c[5])); pp.executeUpdate();
+                            } else if (c.length == 3 && c[0].equals("D")) {
+                                pd.setString(1, c[1]); pd.setLong(2, Long.parseLong(c[2])); pd.executeUpdate();
+                            }
+                        }
+                    }
+                    if (iniciado && !papelesDelServidor()) {
+                        // Primera vez con los papeles del servidor: se vuelve a leer todo (lo ya aplicado no cambia)
+                        try (Statement st = conn.createStatement()) { st.execute("DELETE FROM sync_leido"); st.execute("DELETE FROM sync_rech"); }
+                        System.out.println("[Radioclub] papeles del servidor activados: se vuelve a leer todo el radioclub");
+                    }
+                    conn.commit();
+                } catch (Exception ex) {
+                    conn.rollback();
+                    throw ex;
+                } finally {
+                    conn.setAutoCommit(antesAuto);
+                }
+            }
+            LibroGuardiaUI.ConfigApp.put("RC_PAPELES_SRV", iniciado ? "1" : "0");
+        } catch (Exception ex) {
+            System.out.println("[Radioclub] papeles del servidor: " + ex.getMessage());
+        }
+    }
+
+    /** PC Radioclub, una sola vez: sube al servidor los cargos que ya había (Super Admin y Admin) para que mande el servidor. */
+    private void subirPapelesIniciales(String cuenta, String club) {
+        StringBuilder lista = new StringBuilder();
+        for (Map.Entry<String, String[]> e : cargosPorSocio().entrySet()) {
+            String papel = "1".equals(e.getValue()[1]) ? "SUPER" : "2".equals(e.getValue()[1]) ? "ADMIN" : "";
+            String cta = cuentaDeSocio(e.getKey());
+            if (papel.isEmpty() || cuentaValida(cta).isEmpty()) continue;
+            if (lista.length() > 0) lista.append(',');
+            lista.append("{\"cuenta\":\"").append(app.jsonTexto(cta)).append("\",\"papel\":\"").append(papel).append("\"}");
+        }
+        String[] r = app.cuentaB26.firmadoB26(cuenta, "rc_papeles_iniciar", "{\"club\":\"" + app.jsonTexto(club) + "\",\"papeles\":[" + lista + "]}");
+        System.out.println("[Radioclub] papeles subidos al servidor la primera vez: " + r[0] + " " + r[1]);
+    }
+
+    /** PC Radioclub o Super Admin: cambia el papel de una persona en el servidor. Devuelve null si va bien, o el motivo. */
+    String ponerPapelEnServidor(String socio, String papel) {
+        String cuenta = cuentaParaRC(), club = LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", "");
+        if (cuenta.isEmpty() || club.isEmpty()) return "este ordenador no tiene cuenta de Bitácora 26 conectada";
+        String[] r = app.cuentaB26.firmadoB26(cuenta, "rc_papel_poner", "{\"club\":\"" + app.jsonTexto(club) + "\",\"cuenta\":\""
+                + app.jsonTexto(cuentaDeSocio(socio)) + "\",\"papel\":\"" + papel + "\"}");
+        if (!"200".equals(r[0])) return CuentaBitacora.errorJson(r);
+        traerPapelesDelServidor();
+        return null;
+    }
+
     /** Cargos del radioclub por socio: indicativo -> {uuid, grado, pub, priv, sal2}. */
     private static Map<String, String[]> cargosPorSocio() {
         Map<String, String[]> r = new HashMap<>();
@@ -2596,7 +2737,7 @@ class Radioclub {
 
     /** Tras sincronizar: si el operador tiene un cargo sin activar en este ordenador, se le ofrece activarlo (una vez por sesión). */
     private void ofrecerActivarCargo() {
-        if (esOrdenadorRadioclub()) return;
+        if (esOrdenadorRadioclub() || papelesDelServidor()) return;
         String[] c = miCargo();
         if (c == null || !LibroGuardiaUI.ConfigApp.get("RC_VINC_" + c[0], "").isEmpty() || !cargosOfrecidos.add(c[0])) return;
         activarMiCargo(app, false);
@@ -2604,6 +2745,12 @@ class Radioclub {
 
     /** Activa en este ordenador el cargo del operador (con la contraseña del cargo que le dio el radioclub). */
     private void activarMiCargo(Component padre, boolean avisarSiNoHay) {
+        if (papelesDelServidor()) {
+            if (avisarSiNoHay) JOptionPane.showMessageDialog(padre, "Ya no hace falta activar el cargo en cada ordenador.\n\n"
+                    + "Tu papel en el radioclub va con tu cuenta de Bitácora 26: vale en cualquier ordenador\n"
+                    + "en el que entres con tu cuenta.", "Activar mi cargo", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
         String[] c = miCargo();
         if (c == null) {
             if (avisarSiNoHay) JOptionPane.showMessageDialog(padre, "El operador " + app.operadorActual + " no tiene ningún cargo en el radioclub.", "Activar mi cargo", JOptionPane.INFORMATION_MESSAGE);
@@ -2649,6 +2796,9 @@ class Radioclub {
 
     /** Un ordenador activa un cargo (firmado con la llave del cargo, que solo se abre con su contraseña). */
     private int aplicarVinculo(Connection conn, String clave, boolean borrar, java.util.SortedMap<String, String> x, String dev, long f, String[] ver, Set<String> tocados) throws Exception {
+        // Papeles por persona (los manda el servidor): activar o quitar un cargo en un ordenador ya no cambia nada.
+        // Así, abrir una copia nueva del programa nunca le quita el cargo a nadie (fallo del 3-dic-2026).
+        if (papelesDelServidor()) return 2;
         String cu = borrar ? (clave.contains("/") ? clave.substring(0, clave.indexOf('/')) : "") : x.getOrDefault("cargo", "");
         if (cu.isEmpty()) return -1;
         if (borrar) {
@@ -3147,6 +3297,7 @@ class Radioclub {
 
     /** ¿Ese ordenador era administrador del radioclub en ese momento? */
     private static boolean esAdminRol(Connection conn, String dev, long f) {
+        if (papelesDelServidor()) return !"SOCIO".equals(papelEnServidor(conn, dev, f));
         try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM rc_admins WHERE dev = ? AND desde <= ? AND (hasta = 0 OR hasta >= ?)")) {
             ps.setString(1, dev); ps.setLong(2, f); ps.setLong(3, f);
             try (ResultSet rs = ps.executeQuery()) { return rs.next(); }
@@ -3157,6 +3308,7 @@ class Radioclub {
 
     /** ¿Ese ordenador era superadministrador en ese momento? (tiene los mismos poderes que el ordenador del radioclub) */
     private static boolean esSuperRol(Connection conn, String dev, long f) {
+        if (papelesDelServidor()) return "SUPER".equals(papelEnServidor(conn, dev, f));
         try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM rc_admins WHERE dev = ? AND rol = 'SUPER' AND desde <= ? AND (hasta = 0 OR hasta >= ?)")) {
             ps.setString(1, dev); ps.setLong(2, f); ps.setLong(3, f);
             try (ResultSet rs = ps.executeQuery()) { return rs.next(); }
@@ -7398,6 +7550,7 @@ class Radioclub {
         Runnable rellenar = () -> {
             modelo.setRowCount(0);
             Map<String, String[]> cargos = cargosPorSocio();
+            Map<String, String> papelesSrv = papelesDelServidor() ? papelesActualesPorIndicativo() : null;
             for (Map.Entry<String, List<String>> e : ordenadoresDe.entrySet()) {
                 String socio = e.getKey();
                 long u = 0;
@@ -7406,6 +7559,10 @@ class Radioclub {
                 String[] c = cargos.get(socio);
                 String papel = todosExpulsados ? "EXPULSADO" : c == null ? "Socio" : ("1".equals(c[1]) ? "Super Admin" : "Admin")
                         + (cargoActivadoEn(c[0]) == 0 ? "  (sin activar)" : "");
+                if (papelesSrv != null && !todosExpulsados) {   // papeles por persona: los dice el servidor
+                    String ps = papelesSrv.getOrDefault(socio.toUpperCase(), "SOCIO");
+                    papel = "SUPER".equals(ps) ? "Super Admin" : "ADMIN".equals(ps) ? "Admin" : "Socio";
+                }
                 Set<String> equipos = new HashSet<>();   // el mismo ordenador instalado otra vez cuenta una sola vez
                 for (String dev : e.getValue()) equipos.add(equipoDe.getOrDefault(dev, dev));
                 modelo.addRow(new Object[]{socio + (socio.equalsIgnoreCase(app.operadorActual) ? "  (tú)" : ""), equipos.size(), u == 0 ? "" : fmt.format(new java.util.Date(u)), papel});
@@ -7425,6 +7582,28 @@ class Radioclub {
 
         // ---- Papeles: Super Admin (lo ponen el PC Radioclub y los Super Admin), Admin y Socio ----
         java.util.function.BiConsumer<String, Integer> ponerPapel = (socio, grado) -> {   // grado 1 = Super Admin, 2 = Admin, 0 = socio
+            if (papelesDelServidor()) {
+                // Papeles por persona: se cambian en el servidor y valen en todos los ordenadores de esa persona, sin contraseñas
+                String nombreP = grado == 1 ? "Super Admin" : grado == 2 ? "Admin" : "socio";
+                if (!tienePoderRadioclub()) {
+                    JOptionPane.showMessageDialog(tabla, "Los papeles solo los cambian el PC Radioclub y los Super Admin.", "Papeles", JOptionPane.INFORMATION_MESSAGE);
+                    return;
+                }
+                if (JOptionPane.showConfirmDialog(tabla, "¿Poner a " + socio + " como " + nombreP + "?\n\n"
+                                + (grado == 0 ? "Volverá a ser un socio normal (lo que hizo con su cargo sigue valiendo)."
+                                : "El papel va con su cuenta de Bitácora 26: vale en cualquier ordenador en el que entre con ella.\n"
+                                + "Lo que puede hacer un " + nombreP + " se decide en \"Gestionar permisos\"."),
+                        "Papeles", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.YES_OPTION) return;
+                String error = ponerPapelEnServidor(socio, grado == 1 ? "SUPER" : grado == 2 ? "ADMIN" : "SOCIO");
+                if (error != null) {
+                    JOptionPane.showMessageDialog(tabla, "No se ha podido cambiar el papel de " + socio + ":\n" + error, "Papeles", JOptionPane.WARNING_MESSAGE);
+                    return;
+                }
+                registrarCambio("Puso a " + socio + " como " + nombreP, "", "");
+                rellenar.run();
+                sincronizarPronto();
+                return;
+            }
             Map<String, String[]> cargos = cargosPorSocio();
             String[] actual = cargos.get(socio);
             boolean tocaSuper = grado == 1 || (actual != null && "1".equals(actual[1]));
