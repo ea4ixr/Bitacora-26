@@ -33,12 +33,13 @@ final class ConfigSincronizada {
             "EMISORAS", "EMISORA_ACTIVA", "CAT_AUTO_ARRANQUE",
             // Digitales, CW, RTTY, cluster, diplomas, mapa y avisos
             "DIGITALES_", "CW_MACRO_", "CW_TONO", "CW_TX_MODO", "CW_SQL", "CW_AFC", "CW_LINEA", "CW_SEGUIR",
-            "RTTY_", "CLUSTERDX_F_", "DIPLOMA_CFG_", "DIPLOMA_MODO_", "ONAIR_COMENTARIO", "ACT_AVISAR", "MAPA_"};
+            "RTTY_", "CLUSTERDX_", "CWAPR_", "DIPLOMA_CFG_", "DIPLOMA_MODO_", "ONAIR_COMENTARIO", "ACT_AVISAR", "MAPA_"};
 
     private static final String[] NO_EXACTO = {
             "LOTW_TQSL",                                                          // dónde está TQSL en este ordenador
             "DIGITALES_ENTRADA", "DIGITALES_SALIDA", "DIGITALES_CANAL", "DIGITALES_CANAL_SALIDA", "DIGITALES_NIVEL_TX",   // audio
-            "DIGITALES_PTT", "DIGITALES_PTT_PUERTO", "DIGITALES_SERIE", "DIGITALES_PROGRAMA"};                          // PTT y puertos
+            "DIGITALES_PTT", "DIGITALES_PTT_PUERTO", "DIGITALES_SERIE", "DIGITALES_PROGRAMA",                           // PTT y puertos
+            "CWAPR_MIC", "CWAPR_PUERTO", "CWAPR_FUENTE"};                                                                 // Aprender CW: micrófono, puerto y manipulador de este ordenador                          // PTT y puertos
 
     /** ¿Esta opción viaja entre mis ordenadores? */
     static boolean seSincroniza(String k) {
