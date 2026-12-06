@@ -19,18 +19,67 @@ public class Main {
     }
 
     /**
+     * Carpeta de este ordenador para el candado de «programa abierto»: %LOCALAPPDATA%\LibroGuardia.
+     * No está en Documentos porque Google Drive (u OneDrive) intenta subir el archivo bloqueado y marca la carpeta
+     * con una X roja (6-dic-2026). Nada más se guarda aquí: la base de datos y lo demás siguen en Documentos.
+     */
+    private static File carpetaCandado() {
+        String base = System.getenv("LOCALAPPDATA");
+        File d = (base != null && !base.isBlank()) ? new File(base, "LibroGuardia")
+                : new File(System.getProperty("user.home"), "AppData" + File.separator + "Local" + File.separator + "LibroGuardia");
+        if (!d.isDirectory() && !d.mkdirs()) d = new File(System.getProperty("java.io.tmpdir"), "LibroGuardia");
+        d.mkdirs();
+        return d;
+    }
+
+    /**
+     * Versiones antiguas dejaban el candado en Documentos\Libro de Guardia. Si una versión antigua sigue abierta,
+     * se respeta (devuelve false). Si no, se borran esos dos archivos viejos para que Google Drive deje de quejarse.
+     */
+    private static boolean candadoAntiguoLibre() {
+        File viejo = new File(carpetaDatos(), "abierto.lock"), puertoViejo = new File(carpetaDatos(), "abierto.puerto");
+        if (!viejo.exists()) { puertoViejo.delete(); return true; }
+        try (java.nio.channels.FileChannel c = java.nio.channels.FileChannel.open(viejo.toPath(), java.nio.file.StandardOpenOption.WRITE)) {
+            java.nio.channels.FileLock l = c.tryLock();
+            if (l == null) return false;   // una versión antigua está abierta ahora mismo
+            l.release();
+        } catch (java.nio.channels.OverlappingFileLockException e) {
+            return false;
+        } catch (Throwable t) {
+            return true;   // no se puede mirar: se abre como siempre
+        }
+        viejo.delete();
+        puertoViejo.delete();
+        return true;
+    }
+
+    /**
      * Echa el candado: devuelve false si ya hay otra copia de Bitácora 26 abierta en este ordenador.
-     * Windows quita el candado solo al cerrarse el programa (también si se cuelga o se cierra a la fuerza).
-     * Se espera unos segundos por si la otra copia se está cerrando (al actualizar). Si algo raro falla, se abre como siempre.
+     * Lo que decide es el bloqueo de Windows, no que exista el archivo: un archivo olvidado nunca impide abrir.
+     * Windows quita el candado solo al cerrarse el programa (también si se cuelga o se cierra a la fuerza), y al cerrarse
+     * bien se borran los dos archivos. Se espera unos segundos por si la otra copia se está cerrando (al actualizar).
+     * Si algo raro falla, se abre como siempre.
      */
     private static boolean cogerCandado() {
         try {
-            File f = new File(carpetaDatos(), "abierto.lock");
+            for (int i = 0; i < 12 && !candadoAntiguoLibre(); i++) Thread.sleep(500);
+            if (!candadoAntiguoLibre()) return false;
+            File f = new File(carpetaCandado(), "abierto.lock");
             canalCandado = java.nio.channels.FileChannel.open(f.toPath(),
                     java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE);
             for (int i = 0; i < 12; i++) {
                 try { candado = canalCandado.tryLock(); } catch (java.nio.channels.OverlappingFileLockException e) { candado = null; }
-                if (candado != null) { escucharOtrasCopias(); return true; }
+                if (candado != null) {
+                    escucharOtrasCopias();
+                    // Al cerrar (con la X, desde el menú o al apagar Windows): se suelta el candado y se borran los archivos
+                    Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                        try { if (candado != null) candado.release(); } catch (Throwable ignored) { }
+                        try { if (canalCandado != null) canalCandado.close(); } catch (Throwable ignored) { }
+                        new File(carpetaCandado(), "abierto.puerto").delete();
+                        f.delete();
+                    }, "SoltarCandado"));
+                    return true;
+                }
                 Thread.sleep(500);
             }
             return false;
@@ -44,7 +93,7 @@ public class Main {
     private static void escucharOtrasCopias() {
         try {
             java.net.ServerSocket ss = new java.net.ServerSocket(0, 5, java.net.InetAddress.getLoopbackAddress());
-            java.nio.file.Files.writeString(new File(carpetaDatos(), "abierto.puerto").toPath(), String.valueOf(ss.getLocalPort()));
+            java.nio.file.Files.writeString(new File(carpetaCandado(), "abierto.puerto").toPath(), String.valueOf(ss.getLocalPort()));
             Thread t = new Thread(() -> {
                 while (true) {
                     try (java.net.Socket s = ss.accept()) {
@@ -77,7 +126,9 @@ public class Main {
     /** Pide a la copia que ya está abierta que se ponga delante. Devuelve true si ha contestado. */
     private static boolean avisarALaQueEstaAbierta() {
         try {
-            int puerto = Integer.parseInt(java.nio.file.Files.readString(new File(carpetaDatos(), "abierto.puerto").toPath()).trim());
+            File fp = new File(carpetaCandado(), "abierto.puerto");
+            if (!fp.isFile()) fp = new File(carpetaDatos(), "abierto.puerto");   // una versión antigua abierta
+            int puerto = Integer.parseInt(java.nio.file.Files.readString(fp.toPath()).trim());
             try (java.net.Socket s = new java.net.Socket()) {
                 s.connect(new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), puerto), 2000);
                 s.getOutputStream().write("MOSTRAR\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
