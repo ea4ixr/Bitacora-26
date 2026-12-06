@@ -1675,6 +1675,7 @@ class Radioclub {
 
     /** Al arrancar: primero el radioclub y luego mis ordenadores (una detrás de otra), con una ventanita y una barra ámbar. */
     void sincronizarAlArrancar() {
+        SyncWifi.arrancar(app);   // móviles emparejados por el WiFi de casa (solo si hay alguno)
         completarListaCBUnaVez();
         corregirIndicativosDeActividades();
         arrancarSyncPeriodica();
@@ -2293,7 +2294,14 @@ class Radioclub {
                     nuevasPos.put(fi.getName(), pos + ultimo + 1);
                 }
             }
+            List<String> deOtrosPc = new ArrayList<>(lineas);   // para pasárselo también a los móviles por WiFi
             lineas.addAll(lineasBz);   // y lo que ha llegado del móvil
+            // Lo que ha traído el móvil por el WiFi de casa (SyncWifi)
+            List<Object[]> entWifi = SyncWifi.entradas(conn, op);
+            List<String> lineasWifi = new ArrayList<>();
+            List<Long> idsWifi = new ArrayList<>();
+            for (Object[] e : entWifi) { idsWifi.add((Long) e[0]); lineasWifi.add((String) e[1]); }
+            lineas.addAll(lineasWifi);
             // En el orden en que se hicieron (las actividades antes que sus contactos, si son del mismo momento)
             lineas.sort(java.util.Comparator.comparingLong(l -> { try { return Long.parseLong(decodificar(l).getOrDefault("f", "0")); } catch (Exception e) { return 0L; } }));
             Set<String> tocados = new java.util.LinkedHashSet<>();
@@ -2309,7 +2317,24 @@ class Radioclub {
             }
             conn.commit();
             conn.setAutoCommit(true);
-            recibidosBz = lineasBz.size();
+            recibidosBz = lineasBz.size() + lineasWifi.size();
+            if (!lineasWifi.isEmpty()) {
+                // A mis otros ordenadores también: se escriben tal cual en mi archivo de la carpeta (con su fecha y su móvil)
+                StringBuilder sw = new StringBuilder();
+                for (String l : lineasWifi) sw.append(l).append('\n');
+                try (java.io.FileOutputStream fo = new java.io.FileOutputStream(new File(dir, miFichero), true)) {
+                    fo.write(sw.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                SyncWifi.borrarEntradas(conn, idsWifi);
+                // Los que el móvil ya ha subido a sus servicios: aquí solo falta LoTW (lo firma TQSL en este PC)
+                List<String> yaSubidos = new ArrayList<>();
+                for (String l : lineasWifi) {
+                    Map<String, String> m = decodificar(l);
+                    if (!"QSO".equals(m.get("t")) || "1".equals(m.get("del"))) continue;
+                    if (!decodificar(m.getOrDefault("d", "")).getOrDefault("subm", "").isEmpty()) yaSubidos.add(m.get("k"));
+                }
+                if (!yaSubidos.isEmpty()) app.subirSoloLotwDelMovil(yaSubidos);
+            }
             if (!idsBz.isEmpty()) buzonBorrar(cuentaBz, idsBz);   // ya está guardado aquí: fuera del servidor
             for (Map.Entry<String, Long> e : nuevasPos.entrySet()) {
                 try (PreparedStatement ps = conn.prepareStatement("INSERT OR REPLACE INTO sync_op_leido (op, fichero, pos) VALUES (?, ?, ?)")) {
@@ -2410,6 +2435,10 @@ class Radioclub {
                     }
                 }
             }
+            // A los móviles emparejados por WiFi: lo cambiado aquí y lo que ha llegado de mis otros ordenadores
+            List<String> alWifi = new ArrayList<>(deOtrosPc);
+            for (String l : salida.toString().split("\n")) if (!l.isBlank()) alWifi.add(l);
+            SyncWifi.encolar(conn, op, alWifi);
             // Apuntado: estos ordenadores ya tienen todo lo de este
             for (String n : otrosAhora) {
                 try (PreparedStatement ps = conn.prepareStatement("INSERT OR IGNORE INTO sync_op_leido (op, fichero, pos) VALUES (?, ?, 0)")) {
@@ -2500,6 +2529,13 @@ class Radioclub {
                 + "</div></html>");
         nota.setFont(nota.getFont().deriveFont(11f));
         p.add(nota, g);
+        g.gridy = 3;
+        JButton btnMovil = new JButton("Móvil por WiFi…");
+        btnMovil.setToolTipText("Emparejar el móvil (app Bitácora 26) para sincronizar por el WiFi de casa, sin servidor");
+        btnMovil.addActionListener(e -> SyncWifi.ventana(p));
+        JPanel filaMovil = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 4));
+        filaMovil.add(btnMovil);
+        p.add(filaMovil, g);
 
         while (true) {
             int r = JOptionPane.showConfirmDialog(padre, p, "Sincronizar mis ordenadores", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);

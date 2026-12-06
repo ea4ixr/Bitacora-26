@@ -2664,7 +2664,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.84";
+    static final String VERSION_APP = "1.85";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -4555,6 +4555,29 @@ public class LibroGuardiaUI extends JFrame {
         }
         if (error == null) bien.add(nombre);
         else if (!SUBIDA_NO_APLICA.equals(error)) mal.add(nombre + ": " + error);
+    }
+
+    /**
+     * Contactos que llegan del móvil por WiFi y que el móvil ya ha subido a sus servicios online:
+     * aquí solo falta LoTW, que tiene que firmar TQSL en este PC. Después quedan como subidos.
+     */
+    void subirSoloLotwDelMovil(List<String> uuids) {
+        Thread t = new Thread(() -> {
+            for (String uuid : uuids) {
+                String[] q = leerQsoParaSubir(uuid);
+                if (q == null) continue;
+                List<String> bien = new ArrayList<>(), mal = new ArrayList<>();
+                if (!"CB".equalsIgnoreCase(q[3])) subirA(operadorDe(q), "LOTW_SUBIR_AUTO", "LoTW", () -> subirLotw(q), bien, mal);
+                if (!mal.isEmpty()) continue;   // se queda sin subir: «Actualizar contactos» lo intentará otra vez
+                try (Connection conn = DatabaseManager.conectar();
+                     PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET subido = 1 WHERE uuid = ?")) {
+                    ps.setString(1, uuid);
+                    ps.executeUpdate();
+                } catch (Exception ignored) { }
+            }
+        }, "LotwDelMovil");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** Lo devuelve una subida cuando ese contacto no le toca a ese servicio (no es ni bien ni mal). */
