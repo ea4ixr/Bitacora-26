@@ -36,6 +36,7 @@ final class LogWeb {
         if (!enMarcha.compareAndSet(false, true)) return;
         try {
             if (!app.cuentaB26.sincronizarPermitido()) return;
+            if (app.versionNuevaSinInstalar() != null) return;   // sin actualizar no se sincroniza
             for (String op : app.obtenerListaOperadores()) {
                 String cuenta = CuentaBitacora.cuentaDeIndicativo(CuentaBitacora.baseIndicativo(op), null);
                 if (cuenta.isEmpty()) continue;

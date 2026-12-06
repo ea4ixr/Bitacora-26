@@ -576,6 +576,12 @@ class Radioclub {
             actualizarEstadoSync("Radioclub: sin sincronizar. Actualiza el programa (hace falta la versión " + app.versionMinimaExigida + ")", new Color(255, 110, 90));
             return;
         }
+        // Con una versión nueva sin instalar no se sincroniza: primero hay que actualizar
+        String nuevaRc = app.versionNuevaSinInstalar();
+        if (nuevaRc != null) {
+            actualizarEstadoSync("Radioclub: sin sincronizar. Hay una versión nueva (" + nuevaRc + "): cierra y abre Bitácora 26 y acepta la actualización", new Color(255, 110, 90));
+            return;
+        }
         traerPapelesDelServidor();   // quién es Super Admin / Admin: lo dice el servidor (va con la persona, no con el ordenador)
         if (!syncPorFtp()) { sincronizarRadioclubEnCarpeta(); return; }
         // Por FTP: se trae lo nuevo del servidor a una copia en este ordenador, se sincroniza con ella y se sube lo de aquí
@@ -1062,7 +1068,14 @@ class Radioclub {
      * Copia entre mis ordenadores las QSL recibidas y los diplomas recibidos (solo añade: nunca borra nada).
      * Devuelve {enviados, recibidos}.
      */
+    /** Con una versión nueva sin instalar no se sincroniza: en las ventanas de sincronizar se dice así. */
+    private void exigirVersionAlDia() {
+        String nv = app.versionNuevaSinInstalar();
+        if (nv != null) throw new RuntimeException("no se sincroniza: hay una versión nueva (" + nv + "). Cierra y abre Bitácora 26 y acepta la actualización.");
+    }
+
     private int[] sincronizarArchivosMisOrdenadores(String op, java.util.function.Consumer<String> aviso) throws Exception {
+        exigirVersionAlDia();
         LibroGuardiaUI.FtpSimple ftp = null;
         try {
             Almacen al;
@@ -1295,6 +1308,7 @@ class Radioclub {
         java.util.List<java.util.function.Function<java.util.function.Consumer<String>, String>> pasos = new ArrayList<>();
         pasos.add(av -> {
             av.accept("Enviando y recibiendo contactos y actividades…");
+            exigirVersionAlDia();
             sincronizarMisOrdenadores();
             return "hecho";
         });
@@ -1314,6 +1328,7 @@ class Radioclub {
         java.util.List<java.util.function.Function<java.util.function.Consumer<String>, String>> pasos = new ArrayList<>();
         pasos.add(av -> {
             av.accept("Datos del radioclub, socios, actividades, contactos y directorio CB…");
+            exigirVersionAlDia();
             sincronizarRadioclub();
             return "hecho";
         });
@@ -1744,6 +1759,12 @@ class Radioclub {
         String op = app.operadorActual;
         if (!syncOpActivo(op)) return;
         if (!app.cuentaB26.sincronizarPermitido()) return;   // sin cuenta (pasados los días de margen) no se sincroniza
+        // Con una versión nueva sin instalar no se sincroniza: primero hay que actualizar
+        String nuevaOp = app.versionNuevaSinInstalar();
+        if (nuevaOp != null) {
+            actualizarEstadoSyncOp("Mis ordenadores: sin sincronizar. Hay una versión nueva (" + nuevaOp + "): cierra y abre Bitácora 26 y acepta la actualización", new Color(255, 110, 90));
+            return;
+        }
         if (!syncOpPorFtp(op)) {
             sincronizarMisOrdenadoresEnCarpeta(op, new File(carpetaBaseSyncOp(LibroGuardiaUI.ConfigApp.get(claveSyncOp(op, "CARPETA"), ""), op)));
             return;

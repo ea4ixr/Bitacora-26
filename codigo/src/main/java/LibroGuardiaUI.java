@@ -2879,6 +2879,42 @@ public class LibroGuardiaUI extends JFrame {
         }
     }
 
+    // ---------------------------------------------------------------- sin actualizar, no se sincroniza (6-dic-2026)
+    /**
+     * Versión nueva publicada que este ordenador todavía no tiene instalada, o null. Mientras la haya, no se sincroniza
+     * nada (ni con el radioclub ni con mis ordenadores): así todos sincronizan siempre con la misma versión y un ordenador
+     * con una versión antigua no puede estropear los datos de los demás.
+     */
+    private volatile String versionNuevaSinInstalar;
+    private volatile long versionNuevaMiradaMs;
+    private volatile boolean avisoSinActualizarMostrado;
+
+    /** Mira (como mucho cada 10 minutos) si hay una versión nueva sin instalar. Sin conexión no bloquea. No llamar desde la ventana. */
+    String versionNuevaSinInstalar() {
+        if (carpetaPrograma() == null || versionInstalada().isEmpty()) return null;   // desde IntelliJ no se actualiza
+        long ahora = System.currentTimeMillis();
+        if (!SwingUtilities.isEventDispatchThread() && ahora - versionNuevaMiradaMs > 10 * 60_000L) {
+            versionNuevaMiradaMs = ahora;
+            try {
+                VersionNueva u = consultarUltimaVersion();
+                versionNuevaSinInstalar = u != null && !u.url().isEmpty() && compararVersiones(u.version(), versionInstalada()) > 0 ? u.version() : null;
+            } catch (Exception ex) {
+                System.err.println("[ACTUALIZAR] No se ha podido mirar si hay versión nueva: " + ex.getMessage());
+            }
+        }
+        String v = versionNuevaSinInstalar;
+        if (v != null && !avisoSinActualizarMostrado) {
+            avisoSinActualizarMostrado = true;
+            SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this,
+                    "Hay una versión nueva de Bitácora 26 (" + v + ") y tienes la " + versionInstalada() + ".\n\n"
+                            + "Hasta que no actualices, NO se sincroniza nada: ni con el radioclub ni con tus otros ordenadores.\n"
+                            + "El resto del programa sigue funcionando igual.\n\n"
+                            + "Para actualizar: cierra Bitácora 26, vuelve a abrirlo y acepta la actualización.",
+                    "Actualiza para seguir sincronizando", JOptionPane.WARNING_MESSAGE));
+        }
+        return v;
+    }
+
     /** Al arrancar: avisa de cómo fue la última actualización y mira (en segundo plano) si hay otra nueva. */
     private void comprobarActualizacionAlArrancar() {
         mostrarResultadoActualizacionAnterior();
