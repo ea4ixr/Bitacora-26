@@ -1763,6 +1763,8 @@ class Radioclub {
         Map<String, Map<String, String>> r = new LinkedHashMap<>();
         r.put("ACT", new LinkedHashMap<>());
         r.put("QSO", new LinkedHashMap<>());
+        // La configuración de este usuario (servicios online, operadores, emisoras, digitales...): ver ConfigSincronizada
+        r.put("CFG", new LinkedHashMap<>(ConfigSincronizada.estado()));
         Map<String, String> puntos = new HashMap<>();
         try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT actividad, tipo, valor, puntos FROM actividad_puntos ORDER BY actividad, tipo, valor")) {
             while (rs.next()) puntos.merge(rs.getString(1), rs.getString(2) + "\t" + rs.getString(3) + "\t" + rs.getInt(4) + "\n", String::concat);
@@ -2027,9 +2029,14 @@ class Radioclub {
             if (!op.equals(m.getOrDefault("op", ""))) return null;          // de otro operador
             if (miMarca.equals(m.getOrDefault("dev", ""))) return null;     // es mía
             String tipo = m.getOrDefault("t", ""), remoto = m.getOrDefault("k", ""), d = m.getOrDefault("d", "");
-            if (!tipo.equals("QSO") && !tipo.equals("ACT") || remoto.isEmpty()) return null;
             boolean borrar = "1".equals(m.get("del"));
             long f = Long.parseLong(m.getOrDefault("f", "0"));
+            if (tipo.equals("CFG")) {   // una opción de la configuración: gana el cambio más reciente
+                if (!ConfigSincronizada.aplicar(remoto, borrar ? null : d, f)) return null;
+                if (remoto.equals("EMISORAS") || remoto.equals("EMISORA_ACTIVA")) ControlEmisora.emisorasCambiadasFuera();
+                return tipo + "|" + remoto;
+            }
+            if (!tipo.equals("QSO") && !tipo.equals("ACT") || remoto.isEmpty()) return null;
             java.util.SortedMap<String, String> x = decodificar(d);
             String local = resolverLocalOp(conn, op, tipo, remoto, borrar, x);
             if (local == null) return null;
@@ -2274,7 +2281,8 @@ class Radioclub {
                     if (java.util.Objects.equals(datos, ant.get(clave))) continue;
                     boolean borrar = datos == null;
                     long f = System.currentTimeMillis();
-                    if (reenviarTodo) {   // si no ha cambiado desde la última vez, se reenvía con la fecha que ya tenía
+                    if (tipo.equals("CFG")) f = ConfigSincronizada.fecha(clave);   // la fecha en que se cambió de verdad
+                    else if (reenviarTodo) {   // si no ha cambiado desde la última vez, se reenvía con la fecha que ya tenía
                         String yaPub = null;
                         try (PreparedStatement ps = conn.prepareStatement("SELECT datos FROM sync_op_pub WHERE op = ? AND tipo = ? AND clave = ?")) {
                             ps.setString(1, op); ps.setString(2, tipo); ps.setString(3, clave);

@@ -2664,7 +2664,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.77";
+    static final String VERSION_APP = "1.78";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -13737,12 +13737,38 @@ public class LibroGuardiaUI extends JFrame {
 
         public static void put(String clave, String valor) {
             java.util.Properties props = cargar();
+            String antes = props.getProperty(clave);
             props.setProperty(clave, valor == null ? "" : valor);
             guardar(props);
+            // Mis ordenadores: se apunta cuándo se ha cambiado (lo que se pone por primera vez cuenta como «de fábrica»)
+            if (antes != null && !antes.equals(valor == null ? "" : valor)) ConfigSincronizada.apuntarCambio(clave);
         }
 
         /** Quita una línea de la configuración (para no dejar datos que ya no se usan). */
         public static void quitar(String clave) {
+            java.util.Properties props = cargar();
+            if (props.remove(clave) != null) {
+                guardar(props);
+                ConfigSincronizada.apuntarCambio(clave);
+            }
+        }
+
+        /** Toda la configuración (para mandar a mis otros ordenadores lo que viaja). */
+        static Map<String, String> todas() {
+            Map<String, String> r = new java.util.TreeMap<>();
+            java.util.Properties props = cargar();
+            for (String k : props.stringPropertyNames()) r.put(k, props.getProperty(k));
+            return r;
+        }
+
+        /** Lo que llega de otro ordenador mío: se guarda sin apuntarlo como cambio de aquí. */
+        static void ponerSinAnotar(String clave, String valor) {
+            java.util.Properties props = cargar();
+            props.setProperty(clave, valor == null ? "" : valor);
+            guardar(props);
+        }
+
+        static void quitarSinAnotar(String clave) {
             java.util.Properties props = cargar();
             if (props.remove(clave) != null) guardar(props);
         }
@@ -13759,8 +13785,10 @@ public class LibroGuardiaUI extends JFrame {
 
         public static void putInt(String clave, int valor) {
             java.util.Properties props = cargar();
+            String antes = props.getProperty(clave);
             props.setProperty(clave, String.valueOf(valor));
             guardar(props);
+            if (antes != null && !antes.equals(String.valueOf(valor))) ConfigSincronizada.apuntarCambio(clave);
         }
     }
 

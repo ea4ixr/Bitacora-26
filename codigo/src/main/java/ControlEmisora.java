@@ -230,6 +230,9 @@ public class ControlEmisora {
     private static volatile EmisoraConfig emisoraActivaCache;
     private static volatile boolean emisoraActivaLeida = false;
 
+    /** Las emisoras han llegado de otro ordenador mío (mis ordenadores): se vuelven a leer. */
+    static void emisorasCambiadasFuera() { emisoraActivaLeida = false; }
+
     private static void guardarEmisoraActiva(int indice) {
         LibroGuardiaUI.ConfigApp.putInt("EMISORA_ACTIVA", indice);
         emisoraActivaLeida = false;
@@ -646,7 +649,7 @@ public class ControlEmisora {
 
     /** Ventanita para escribir el nombre, el modelo y el Rig de una emisora. Devuelve null si se cancela. */
     /** Puertos COM del ordenador (Windows), para el asistente de «Añadir mi emisora». */
-    private static java.util.List<String> puertosSerie() {
+    static java.util.List<String> puertosSerie() {
         java.util.List<String> l = new ArrayList<>();
         try {
             Process pr = new ProcessBuilder("reg", "query", "HKLM\\HARDWARE\\DEVICEMAP\\SERIALCOMM").redirectErrorStream(true).start();
