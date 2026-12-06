@@ -2185,6 +2185,16 @@ class Radioclub {
 
             // ---------- 1. RECOGER primero lo de mis otros ordenadores (siempre se lee antes de escribir) ----------
             progresoSync = 35;
+            // Si en esta versión viajan opciones nuevas, se vuelve a leer todo desde el principio: lo que llegó antes,
+            // cuando esas opciones aún no viajaban, se dio por leído y no se aplicó (fallo de la 1.80 con los servicios).
+            // Lo que ya está igual o más nuevo aquí no cambia.
+            String marcaLista = ConfigSincronizada.marcaLista();
+            if (!marcaLista.equals(LibroGuardiaUI.ConfigApp.get("OP_RELEER_CFG_" + op, ""))) {
+                try (PreparedStatement ps = conn.prepareStatement("DELETE FROM sync_op_leido WHERE op = ? AND fichero NOT LIKE '#%'")) {
+                    ps.setString(1, op); ps.executeUpdate();
+                }
+                LibroGuardiaUI.ConfigApp.put("OP_RELEER_CFG_" + op, marcaLista);
+            }
             List<String> lineas = new ArrayList<>();
             Map<String, Long> nuevasPos = new HashMap<>();
             File[] otros = dir.listFiles((x, n) -> n.startsWith("disp_") && n.endsWith(".txt") && !n.equals(miFichero));

@@ -41,6 +41,11 @@ final class ConfigSincronizada {
             "DIGITALES_PTT", "DIGITALES_PTT_PUERTO", "DIGITALES_SERIE", "DIGITALES_PROGRAMA",                           // PTT y puertos
             "CWAPR_MIC", "CWAPR_PUERTO", "CWAPR_FUENTE"};                                                                 // Aprender CW: micrófono, puerto y manipulador de este ordenador                          // PTT y puertos
 
+    /** Huella de la lista de lo que viaja: si cambia (en una versión nueva), se vuelve a leer todo lo recibido. */
+    static String marcaLista() {
+        return Integer.toHexString(java.util.Arrays.hashCode(SI) * 31 + java.util.Arrays.hashCode(NO_EXACTO)) + "-2";
+    }
+
     /** ¿Esta opción viaja entre mis ordenadores? */
     static boolean seSincroniza(String k) {
         if (k == null || k.isEmpty()) return false;
