@@ -337,7 +337,8 @@ class VentanaDigitales extends JFrame {
         cuerpo.setOpaque(false);
         cuerpo.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 8));
         cascada.setPreferredSize(new Dimension(100, 200));
-        cuerpo.add(caja("CASCADA  ·  pincha en una señal para escucharla (verde = recibir, rojo = transmitir; botón derecho = transmitir)", cascada), BorderLayout.NORTH);
+        cascada.setMinimumSize(new Dimension(100, 50));
+        JPanel cajaCascada = caja("CASCADA  ·  pincha en una señal para escucharla (verde = recibir, rojo = transmitir; botón derecho = transmitir)", cascada);
 
         JPanel medio = new JPanel(new GridBagLayout());
         medio.setOpaque(false);
@@ -372,7 +373,38 @@ class VentanaDigitales extends JFrame {
         JPanel c3 = caja("CONTACTO EN CURSO", spContacto);
         c3.setPreferredSize(new Dimension(420, 100)); c3.setMinimumSize(new Dimension(330, 100));
         g.gridx = 2; g.weightx = 0.3; g.insets = new Insets(0, 0, 0, 0); medio.add(c3, g);
-        cuerpo.add(medio);
+        // Barra entre la cascada y lo de abajo: se pincha y se arrastra arriba o abajo para hacer la cascada más pequeña o más grande.
+        // La altura se recuerda en cada ordenador (no viaja entre ordenadores: cada pantalla es distinta).
+        JSplitPane divisor = new JSplitPane(JSplitPane.VERTICAL_SPLIT, cajaCascada, medio);
+        divisor.setUI(new javax.swing.plaf.basic.BasicSplitPaneUI() {
+            @Override public javax.swing.plaf.basic.BasicSplitPaneDivider createDefaultDivider() {
+                return new javax.swing.plaf.basic.BasicSplitPaneDivider(this) {
+                    @Override public void paint(Graphics g) {
+                        g.setColor(FONDO);
+                        g.fillRect(0, 0, getWidth(), getHeight());
+                        g.setColor(new Color(110, 130, 160));   // asa: tres rayitas en el centro
+                        int cx = getWidth() / 2, cy = getHeight() / 2;
+                        for (int i = -1; i <= 1; i++) g.fillRect(cx - 20, cy + i * 3, 40, 1);
+                    }
+                };
+            }
+        });
+        divisor.setBorder(BorderFactory.createEmptyBorder());
+        divisor.setOpaque(false);
+        divisor.setDividerSize(9);
+        divisor.setContinuousLayout(true);
+        divisor.setResizeWeight(0);   // al cambiar el tamaño de la ventana, crece lo de abajo y la cascada se queda como está
+        divisor.setToolTipText("Arrastra esta barra arriba o abajo para cambiar el alto de la cascada");
+        int altoGuardado = 0;
+        try { altoGuardado = Integer.parseInt(LibroGuardiaUI.ConfigApp.get("VENTANA_DIGITALES_CASCADA_ALTO", "0").trim()); } catch (Exception ignored) { }
+        if (altoGuardado > 0) divisor.setDividerLocation(altoGuardado);
+        javax.swing.Timer guardarAlto = new javax.swing.Timer(600, ev -> {   // se guarda al soltar (no en cada movimiento)
+            int v = divisor.getDividerLocation();
+            if (v > 0) LibroGuardiaUI.ConfigApp.put("VENTANA_DIGITALES_CASCADA_ALTO", String.valueOf(v));
+        });
+        guardarAlto.setRepeats(false);
+        divisor.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY, ev -> { if (divisor.isShowing()) guardarAlto.restart(); });
+        cuerpo.add(divisor);
 
         JPanel abajo = new JPanel(new GridBagLayout());
         abajo.setOpaque(false);
