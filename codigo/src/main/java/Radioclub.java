@@ -2140,6 +2140,7 @@ class Radioclub {
         List<String> lineas = new ArrayList<>();
         long f = System.currentTimeMillis();
         for (Map.Entry<String, Map<String, String>> t : todo.entrySet())   // primero las actividades, luego los contactos
+            if (!t.getKey().equals("CFG"))   // la configuración solo va por la carpeta de mis ordenadores, nunca al servidor
             for (Map.Entry<String, String> e : t.getValue().entrySet()) {
                 Long ver = versionOp(conn, op, t.getKey(), e.getKey());
                 java.util.SortedMap<String, String> linea = new java.util.TreeMap<>();
@@ -2310,7 +2311,11 @@ class Radioclub {
                 // Lo mismo, al buzón de los móviles (si hay alguno; el reenvío completo es solo para los ordenadores)
                 if (!reenviarTodo && !cuentaBz.isEmpty() && infoBz[0] > 0) {
                     try (PreparedStatement ps = conn.prepareStatement("INSERT INTO sync_buzon_pend (op, texto) VALUES (?, ?)")) {
-                        ps.setString(1, op); ps.setString(2, salida.toString()); ps.executeUpdate();
+                        StringBuilder alMovil = new StringBuilder();   // sin la configuración: esa solo va por la carpeta de mis ordenadores
+                        for (String l : salida.toString().split("\n"))
+                            if (!l.isBlank() && !"CFG".equals(decodificar(l).get("t"))) alMovil.append(l).append('\n');
+                        ps.setString(1, op); ps.setString(2, alMovil.toString());
+                        if (alMovil.length() > 0) ps.executeUpdate();
                     }
                 }
             }
