@@ -25,6 +25,8 @@ final class ConfigSincronizada {
     private static final String[] SI = {
             // Servicios online (cada operador con lo suyo)
             "QRZ_", "LOTW_", "EQSL_", "CLUBLOG_", "HRDLOG_", "HAMQTH_", "SERVICIOS_POR_OPERADOR", "QSL_",
+            // Los servicios de cada operador se guardan como SERVICIOS_<operador>_<opción> (por ejemplo SERVICIOS_EA4IXR_QRZ_API_KEY)
+            "SERVICIOS_",
             // Operadores y lo suyo (diplomas, FTP, copias)
             "OPERADORES_GUARDADOS", "OPERADOR_FICHA_", "OP_FTP_", "OP_DIP_", "OP_COPIA_",
             // Emisoras y CAT (sin los puertos)
@@ -43,6 +45,7 @@ final class ConfigSincronizada {
         if (k == null || k.isEmpty()) return false;
         for (String n : NO_EXACTO) if (k.equals(n)) return false;
         if (k.contains("_ULTIMA") || k.contains("_SYNC_")) return false;   // marcas de descarga y la propia sincronización
+        if (k.startsWith("SERVICIOS_") && k.endsWith("_LOTW_TQSL")) return false;   // dónde está TQSL en este ordenador
         for (String s : SI) if (k.startsWith(s)) return true;
         return false;
     }
