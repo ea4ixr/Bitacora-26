@@ -1806,7 +1806,8 @@ class Radioclub {
             }
         }
         try (PreparedStatement ps = conn.prepareStatement("SELECT q.uuid, q.fecha, q.hora, q.indicativo, q.banda, q.modo, q.freq_tx, q.freq_rx, q.rst_sent, q.rst_rcvd, "
-                + "q.nombre, q.qth, q.grid, q.puntos, q.num_contactos, q.estacion, COALESCE(a.uuid, ''), COALESCE(q.subido, 0), COALESCE(q.comentario, '') "
+                + "q.nombre, q.qth, q.grid, q.puntos, q.num_contactos, q.estacion, COALESCE(a.uuid, ''), COALESCE(q.subido, 0), COALESCE(q.comentario, ''), "
+                + "COALESCE(q.b26_qsl, 0), COALESCE(q.b26_conf, ''), COALESCE(q.modificado_por, '') "
                 + "FROM qsos q LEFT JOIN actividades a ON q.actividad_numeral > 0 AND a.numeral = q.actividad_numeral "
                 + "WHERE q.operador = ? AND COALESCE(q.radioclub,0) = 0 AND COALESCE(q.uuid,'') <> ''")) {
             ps.setString(1, op);
@@ -1817,6 +1818,11 @@ class Radioclub {
                     for (int i = 0; i < n.length; i++) m.put(n[i], rs.getString(i + 2) == null ? "" : rs.getString(i + 2));
                     String com = rs.getString(n.length + 2);
                     if (com != null && !com.isEmpty()) m.put("com", com);   // comentario, solo si lo hay
+                    int qsl = rs.getInt(n.length + 3);   // confirmaciones (QSL de Bitácora 26, eQSL, LoTW, QRZ.com), solo si las hay
+                    if (qsl != 0) m.put("qsl", String.valueOf(qsl));
+                    String conf = rs.getString(n.length + 4), mod = rs.getString(n.length + 5);
+                    if (conf != null && !conf.isEmpty()) m.put("conf", conf);   // con quién está confirmado en Bitácora 26
+                    if (mod != null && !mod.isEmpty()) m.put("mod", mod);       // columna «Modificado»
                     r.get("QSO").put(rs.getString(1), codificar(m));
                 }
             }
@@ -1979,7 +1985,33 @@ class Radioclub {
         try (PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET comentario = ? WHERE uuid = ?")) {
             ps.setString(1, x.getOrDefault("com", "")); ps.setString(2, uuid); ps.executeUpdate();
         }
+        if (!x.getOrDefault("mod", "").isEmpty()) {   // columna «Modificado» (el móvil no la manda: entonces no se toca)
+            try (PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET modificado_por = ? WHERE uuid = ?")) {
+                ps.setString(1, x.get("mod")); ps.setString(2, uuid); ps.executeUpdate();
+            }
+        }
+        if (!x.getOrDefault("conf", "").isEmpty()) {   // confirmado en Bitácora 26: si aquí aún no lo sabe, se apunta
+            try (PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET b26_conf = ? WHERE uuid = ? AND COALESCE(b26_conf,'') = ''")) {
+                ps.setString(1, x.get("conf")); ps.setString(2, uuid); ps.executeUpdate();
+            }
+        }
+        // Confirmaciones: se suman a las de aquí, nunca se quitan. Si aquí hay alguna que el otro no tiene,
+        // el contacto se le devuelve en esta misma sincronización, para que los dos acaben con todas.
+        int llega;
+        try { llega = Integer.parseInt(x.getOrDefault("qsl", "0").trim()); } catch (NumberFormatException e) { llega = 0; }
+        try (PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET b26_qsl = COALESCE(b26_qsl,0) | ? WHERE uuid = ?")) {
+            ps.setInt(1, llega); ps.setString(2, uuid); ps.executeUpdate();
+        }
+        try (PreparedStatement ps = conn.prepareStatement("SELECT COALESCE(b26_qsl,0) FROM qsos WHERE uuid = ?")) {
+            ps.setString(1, uuid);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next() && rs.getInt(1) != llega) synchronized (QSO_CON_MAS_CONFIRMACIONES) { QSO_CON_MAS_CONFIRMACIONES.add(uuid); }
+            }
+        }
     }
+
+    /** Contactos recibidos a los que aquí se les han sumado confirmaciones que el otro ordenador no tenía: hay que devolvérselos. */
+    private static final Set<String> QSO_CON_MAS_CONFIRMACIONES = new java.util.HashSet<>();
 
     /** Deja aquí una actividad recibida de otro ordenador del operador (como actividad propia, no del radioclub). */
     private static void aplicarActividadOp(Connection conn, String uuid, boolean borrar, java.util.SortedMap<String, String> x) throws Exception {
@@ -2273,9 +2305,12 @@ class Radioclub {
                 }
                 // Lo recibido queda como "ya enviado", para no devolverlo como si fuera un cambio de aquí
                 Map<String, Map<String, String>> tras = estadoMisOrdenadores(conn, op);
+                Set<String> devolver;
+                synchronized (QSO_CON_MAS_CONFIRMACIONES) { devolver = new java.util.HashSet<>(QSO_CON_MAS_CONFIRMACIONES); QSO_CON_MAS_CONFIRMACIONES.clear(); }
                 for (String tc : tocados) {
                     int k = tc.indexOf('|');
                     String tipo = tc.substring(0, k), clave = tc.substring(k + 1);
+                    if (tipo.equals("QSO") && devolver.contains(clave)) continue;   // tiene más confirmaciones aquí: se envía abajo
                     guardarPublicadoOp(conn, op, tipo, clave, tras.getOrDefault(tipo, Map.of()).get(clave));
                 }
             }
