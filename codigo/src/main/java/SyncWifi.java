@@ -448,6 +448,14 @@ final class SyncWifi {
                 r.append(js(e.getKey().substring(pre.length()))).append(':').append(js(e.getValue()));
                 primero = false;
             }
+            // La cuenta de QRZ.com con la que el PC busca los indicativos (es la general, no la de cada operador) y la de HamQTH
+            for (String[] g : new String[][]{{"QRZ_USER", "BUSCAR_QRZ_USER"}, {"QRZ_PWD", "BUSCAR_QRZ_PWD"}}) {
+                String v = LibroGuardiaUI.ConfigApp.get(g[0], "");
+                if (v.isEmpty()) continue;
+                if (!primero) r.append(',');
+                r.append(js(g[1])).append(':').append(js(v));
+                primero = false;
+            }
             // 5. La ficha del operador (indicativos, nombre, QTH y locator)
             String[] f = app == null ? new String[]{op, "", "", "", ""} : app.leerDatosOperador(op);
             r.append("},\"operador\":{\"hf\":").append(js(f[0])).append(",\"cb\":").append(js(f[1])).append(",\"nombre\":").append(js(f[2]))
