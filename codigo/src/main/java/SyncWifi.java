@@ -1,6 +1,3 @@
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
-
 import javax.crypto.Cipher;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.GCMParameterSpec;
@@ -16,6 +13,8 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -49,7 +48,7 @@ final class SyncWifi {
     static final int PUERTO = 26026, PUERTO_BUSCAR = 26027;
     private static final SecureRandom AZAR = new SecureRandom();
     private static LibroGuardiaUI app;
-    private static HttpServer servidor;
+    private static ServerSocket servidor;   // un servidor web mínimo hecho a mano: solo usa lo básico de Java (lo que trae cualquier versión instalada)
     private static DatagramSocket buscador;
     private static volatile String codigo;          // código de emparejar (solo mientras la ventana está abierta)
     private static volatile int intentos;
@@ -101,20 +100,79 @@ final class SyncWifi {
     static synchronized String encender() {
         if (servidor != null) return null;
         try {
-            HttpServer s = HttpServer.create(new InetSocketAddress(PUERTO), 8);
-            s.createContext("/b26/hola", SyncWifi::hola);
-            s.createContext("/b26/emparejar", SyncWifi::emparejar);
-            s.createContext("/b26/sync", SyncWifi::sync);
-            s.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(2, r -> { Thread t = new Thread(r, "MovilWifi"); t.setDaemon(true); return t; }));
-            s.start();
-            servidor = s;
-        } catch (Exception e) {
+            ServerSocket ss = new ServerSocket();
+            ss.setReuseAddress(true);
+            ss.bind(new InetSocketAddress(PUERTO), 8);
+            servidor = ss;
+        } catch (Throwable e) {
             return "no se puede abrir el puerto " + PUERTO + " (" + e.getMessage() + ")";
         }
+        java.util.concurrent.ExecutorService hilos = java.util.concurrent.Executors.newFixedThreadPool(2, r -> { Thread t = new Thread(r, "MovilWifi"); t.setDaemon(true); return t; });
+        ServerSocket ss = servidor;
+        Thread puerta = new Thread(() -> {
+            while (!ss.isClosed()) {
+                try {
+                    Socket so = ss.accept();
+                    hilos.execute(() -> atender(so));
+                } catch (Throwable e) {
+                    if (ss.isClosed()) break;
+                }
+            }
+            hilos.shutdownNow();
+        }, "MovilWifiPuerta");
+        puerta.setDaemon(true);
+        puerta.start();
         Thread t = new Thread(SyncWifi::atenderBusquedas, "MovilWifiBuscar");
         t.setDaemon(true);
         t.start();
         return null;
+    }
+
+    /** Una petición del móvil: «POST /b26/... HTTP/1.1», cabeceras, y el cuerpo (Content-Length). Se contesta y se cierra. */
+    private static void atender(Socket so) {
+        try (Socket s = so) {
+            s.setSoTimeout(60_000);
+            InputStream in = s.getInputStream();
+            String primera = leerLinea(in);
+            if (primera == null) return;
+            String[] partes = primera.split(" ");
+            String ruta = partes.length > 1 ? partes[1] : "";
+            int largo = 0;
+            String l;
+            while ((l = leerLinea(in)) != null && !l.isEmpty()) {
+                int dp = l.indexOf(':');
+                if (dp > 0 && l.substring(0, dp).trim().equalsIgnoreCase("Content-Length")) largo = Integer.parseInt(l.substring(dp + 1).trim());
+            }
+            if (largo < 0 || largo > 32 * 1024 * 1024) largo = 0;
+            String cuerpo = new String(in.readNBytes(largo), StandardCharsets.UTF_8);
+            Object[] r;
+            switch (ruta) {
+                case "/b26/hola": r = hola(); break;
+                case "/b26/emparejar": r = emparejar(cuerpo); break;
+                case "/b26/sync": r = sync(cuerpo); break;
+                default: r = new Object[]{404, "{\"error\":\"no existe\"}"};
+            }
+            byte[] b = ((String) r[1]).getBytes(StandardCharsets.UTF_8);
+            int cod = (Integer) r[0];
+            String texto = cod == 200 ? "OK" : cod == 403 ? "Forbidden" : cod == 409 ? "Conflict" : cod == 429 ? "Too Many Requests" : cod == 404 ? "Not Found" : "Error";
+            OutputStream o = s.getOutputStream();
+            o.write(("HTTP/1.1 " + cod + " " + texto + "\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: " + b.length
+                    + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            o.write(b);
+            o.flush();
+        } catch (Throwable ignored) { }
+    }
+
+    private static String leerLinea(InputStream in) throws Exception {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        int c;
+        while ((c = in.read()) >= 0) {
+            if (c == '\n') break;
+            if (c != '\r') b.write(c);
+            if (b.size() > 8192) return null;
+        }
+        if (c < 0 && b.size() == 0) return null;
+        return b.toString(StandardCharsets.ISO_8859_1);
     }
 
     private static void atenderBusquedas() {
@@ -264,44 +322,24 @@ final class SyncWifi {
 
     // ------------------------------------------------------------------ peticiones del móvil
 
-    private static String leer(HttpExchange h) throws Exception {
-        try (InputStream in = h.getRequestBody()) {
-            byte[] b = in.readNBytes(32 * 1024 * 1024);
-            return new String(b, StandardCharsets.UTF_8);
-        }
-    }
-
-    private static void responder(HttpExchange h, int codigoHttp, String json) {
-        try {
-            byte[] b = json.getBytes(StandardCharsets.UTF_8);
-            h.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-            h.sendResponseHeaders(codigoHttp, b.length);
-            try (OutputStream o = h.getResponseBody()) { o.write(b); }
-        } catch (Exception ignored) {
-        } finally {
-            h.close();
-        }
-    }
-
     /** Para que el móvil compruebe que al otro lado hay un Bitácora 26 (no da ningún dato). */
-    private static void hola(HttpExchange h) {
-        responder(h, 200, "{\"b26\":1,\"equipo\":" + js(equipo()) + ",\"emparejando\":" + (codigo != null) + "}");
+    private static Object[] hola() {
+        return new Object[]{200, "{\"b26\":1,\"equipo\":" + js(equipo()) + ",\"emparejando\":" + (codigo != null) + "}"};
     }
 
-    private static void emparejar(HttpExchange h) {
+    private static Object[] emparejar(String cuerpo) {
         try {
             String cod = codigo;
-            if (cod == null) { responder(h, 403, "{\"error\":\"Abre en el PC: Sincronizar mis ordenadores → Móvil por WiFi\"}"); return; }
-            if (++intentos > 10) { codigo = null; responder(h, 429, "{\"error\":\"Demasiados intentos: cierra y vuelve a abrir la ventana en el PC\"}"); return; }
-            @SuppressWarnings("unchecked") Map<String, Object> p = (Map<String, Object>) leerJson(leer(h));
+            if (cod == null) { return new Object[]{403, "{\"error\":\"Abre en el PC: Sincronizar mis ordenadores → Móvil por WiFi\"}"}; }
+            if (++intentos > 10) { codigo = null; return new Object[]{429, "{\"error\":\"Demasiados intentos: cierra y vuelve a abrir la ventana en el PC\"}"}; }
+            @SuppressWarnings("unchecked") Map<String, Object> p = (Map<String, Object>) leerJson(cuerpo);
             String id = String.valueOf(p.get("id"));
-            if (!id.matches("[a-z0-9]{6,40}")) { responder(h, 400, "{\"error\":\"datos no válidos\"}"); return; }
+            if (!id.matches("[a-z0-9]{6,40}")) { return new Object[]{400, "{\"error\":\"datos no válidos\"}"}; }
             byte[] sal = Base64.getDecoder().decode(String.valueOf(p.get("sal")));
             byte[] kc = claveDeCodigo(cod, sal);
             String dentro;
             try { dentro = descifrar(kc, String.valueOf(p.get("c"))); } catch (Exception e) {
-                responder(h, 403, "{\"error\":\"El código no es correcto\"}");
-                return;
+                return new Object[]{403, "{\"error\":\"El código no es correcto\"}"};
             }
             @SuppressWarnings("unchecked") Map<String, Object> d = (Map<String, Object>) leerJson(dentro);
             String nombre = String.valueOf(d.getOrDefault("nombre", "MÓVIL"));
@@ -317,33 +355,33 @@ final class SyncWifi {
             LibroGuardiaUI.ConfigApp.put(k(id, "T"), "0");
             codigo = null;   // un código, un móvil
             String r = "{\"secreto\":" + js(Base64.getEncoder().encodeToString(secreto)) + ",\"op\":" + js(op) + ",\"equipo\":" + js(equipo()) + "}";
-            responder(h, 200, "{\"c\":" + js(cifrar(kc, r)) + "}");
             Runnable av = alEmparejar;
             if (av != null) SwingUtilities.invokeLater(av);
+            return new Object[]{200, "{\"c\":" + js(cifrar(kc, r)) + "}"};
         } catch (Exception e) {
-            responder(h, 400, "{\"error\":\"datos no válidos\"}");
+            return new Object[]{400, "{\"error\":\"datos no válidos\"}"};
         }
     }
 
-    private static void sync(HttpExchange h) {
+    private static Object[] sync(String cuerpo) {
         try {
-            @SuppressWarnings("unchecked") Map<String, Object> p = (Map<String, Object>) leerJson(leer(h));
+            @SuppressWarnings("unchecked") Map<String, Object> p = (Map<String, Object>) leerJson(cuerpo);
             String id = String.valueOf(p.get("id"));
-            if (!moviles().contains(id)) { responder(h, 403, "{\"error\":\"Este móvil no está emparejado con este PC\",\"desemparejado\":true}"); return; }
+            if (!moviles().contains(id)) { return new Object[]{403, "{\"error\":\"Este móvil no está emparejado con este PC\",\"desemparejado\":true}"}; }
             byte[] clave = Base64.getDecoder().decode(LibroGuardiaUI.ConfigApp.get(k(id, "CLAVE"), ""));
             String dentro;
-            try { dentro = descifrar(clave, String.valueOf(p.get("c"))); } catch (Exception e) { responder(h, 403, "{\"error\":\"no válido\"}"); return; }
+            try { dentro = descifrar(clave, String.valueOf(p.get("c"))); } catch (Exception e) { return new Object[]{403, "{\"error\":\"no válido\"}"}; }
             @SuppressWarnings("unchecked") Map<String, Object> d = (Map<String, Object>) leerJson(dentro);
             long t = ((Number) d.getOrDefault("t", 0L)).longValue();
             long ultimo;
             try { ultimo = Long.parseLong(LibroGuardiaUI.ConfigApp.get(k(id, "T"), "0")); } catch (Exception e) { ultimo = 0; }
-            if (t <= ultimo) { responder(h, 409, "{\"error\":\"petición repetida\"}"); return; }
+            if (t <= ultimo) { return new Object[]{409, "{\"error\":\"petición repetida\"}"}; }
             LibroGuardiaUI.ConfigApp.put(k(id, "T"), String.valueOf(t));
             String op = LibroGuardiaUI.ConfigApp.get(k(id, "OP"), "");
             String respuesta = atender(id, op, d);
-            responder(h, 200, "{\"c\":" + js(cifrar(clave, respuesta)) + "}");
+            return new Object[]{200, "{\"c\":" + js(cifrar(clave, respuesta)) + "}"};
         } catch (Exception e) {
-            responder(h, 500, "{\"error\":" + js(String.valueOf(e.getMessage())) + "}");
+            return new Object[]{500, "{\"error\":" + js(String.valueOf(e.getMessage())) + "}"};
         }
     }
 
@@ -548,7 +586,7 @@ final class SyncWifi {
     }
 
     static synchronized void apagar() {
-        if (servidor != null) { servidor.stop(0); servidor = null; }
+        if (servidor != null) { try { servidor.close(); } catch (Exception ignored) { } servidor = null; }
         if (buscador != null) { buscador.close(); buscador = null; }
     }
 }
