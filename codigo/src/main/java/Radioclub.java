@@ -85,7 +85,12 @@ class Radioclub {
     private volatile String horaUltimaSyncBuena = "";
     private static final int FALLOS_ANTES_DE_AVISAR = 3;
     private volatile boolean socioNuevoPorSync;
-    private java.security.KeyPair llaveDisp;
+    private volatile java.security.KeyPair llaveDisp;
+    /**
+     * Candados pequeños propios (6-dic-2026): antes estas partes usaban el mismo candado que la sincronización, y la
+     * ventana se quedaba congelada minutos esperando a que terminara la primera sincronización de un ordenador nuevo.
+     */
+    private final Object candadoLlave = new Object(), candadoArranques = new Object(), candadoPapeles = new Object();
     private final java.util.concurrent.atomic.AtomicBoolean syncEnCola = new java.util.concurrent.atomic.AtomicBoolean(false);
 
     boolean syncActivo() {
@@ -192,9 +197,11 @@ class Radioclub {
     private boolean periodicaArrancada;
 
     /** Mientras el programa está abierto, el radioclub se sincroniza solo cada 2 minutos. */
-    private synchronized void arrancarSyncPeriodica() {
-        if (periodicaArrancada) return;
-        periodicaArrancada = true;
+    private void arrancarSyncPeriodica() {
+        synchronized (candadoArranques) {
+            if (periodicaArrancada) return;
+            periodicaArrancada = true;
+        }
         Thread t = new Thread(() -> {
             while (true) {
                 try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
@@ -261,7 +268,13 @@ class Radioclub {
     }
 
     /** Llave de este ordenador (se crea la primera vez y no sale de él). */
-    synchronized java.security.KeyPair llaveDispositivo() throws Exception {
+    java.security.KeyPair llaveDispositivo() throws Exception {
+        java.security.KeyPair ya = llaveDisp;
+        if (ya != null) return ya;
+        synchronized (candadoLlave) { return llaveDispositivoCrear(); }
+    }
+
+    private java.security.KeyPair llaveDispositivoCrear() throws Exception {
         if (llaveDisp != null) return llaveDisp;
         java.security.KeyFactory kf = java.security.KeyFactory.getInstance("Ed25519");
         String pr = LibroGuardiaUI.ConfigApp.get("SYNC_DEV_PRIV", ""), pu = LibroGuardiaUI.ConfigApp.get("SYNC_DEV_PUB", "");
@@ -780,10 +793,15 @@ class Radioclub {
                 List<String> esperando = new ArrayList<>();
                 rechazadasAhora.clear();
                 motivosRechazo.clear();
+                conn.setAutoCommit(false);   // de 200 en 200: en un ordenador lento, aplicar todo el radioclub la primera vez es mucho más rápido
+                int enTanda = 0;
                 for (String l : porAplicar) {
                     vistas++;
                     progresoSync = 35 + Math.min(60, 60 * vistas / totalLineas);
+                    boolean listaCB = ("&" + l + "&").contains("&t=LISTACB&");   // la lista CB guarda en su propia tanda (puede deshacerse entera si falla)
+                    if (listaCB || ++enTanda >= 200) { conn.commit(); enTanda = 0; }
                     int r = aplicarLinea(conn, l, miPub, tocados);
+                    if (listaCB) conn.commit();
                     if (r == 1) { recibidos++; algunoAplicado = true; hayCambiosRecibidos = true; }
                     else if (r == 0) esperando.add(l);
                     else if (r == -1) {
@@ -793,6 +811,8 @@ class Radioclub {
                         motivosRechazo.merge(motivoRechazo + quien, 1, Integer::sum);
                     }
                 }
+                conn.commit();
+                conn.setAutoCommit(true);
                 porAplicar = esperando;
             }
             try (PreparedStatement ps = conn.prepareStatement("INSERT INTO sync_pend (linea) VALUES (?)")) {
@@ -2278,12 +2298,17 @@ class Radioclub {
             lineas.sort(java.util.Comparator.comparingLong(l -> { try { return Long.parseLong(decodificar(l).getOrDefault("f", "0")); } catch (Exception e) { return 0L; } }));
             Set<String> tocados = new java.util.LinkedHashSet<>();
             int totalOp = Math.max(1, lineas.size()), vistasOp = 0;
+            conn.setAutoCommit(false);   // de 200 en 200, mucho más rápido en un ordenador lento
+            int enTandaOp = 0;
             for (String l : lineas) {
                 vistasOp++;
                 progresoSync = 35 + Math.min(60, 60 * vistasOp / totalOp);
                 String t = aplicarLineaOp(conn, op, l, miMarca);
                 if (t != null) { tocados.add(t); recibidos++; }
+                if (++enTandaOp >= 200) { conn.commit(); enTandaOp = 0; }
             }
+            conn.commit();
+            conn.setAutoCommit(true);
             recibidosBz = lineasBz.size();
             if (!idsBz.isEmpty()) buzonBorrar(cuentaBz, idsBz);   // ya está guardado aquí: fuera del servidor
             for (Map.Entry<String, Long> e : nuevasPos.entrySet()) {
@@ -2695,7 +2720,11 @@ class Radioclub {
      * servidor, el PC Radioclub sube los que ya había (una sola vez). La primera vez que este ordenador pasa a usarlos,
      * vuelve a leer todo desde el principio: así se recupera lo que antes se rechazó por el fallo de los cargos por ordenador.
      */
-    synchronized void traerPapelesDelServidor() {
+    void traerPapelesDelServidor() {
+        synchronized (candadoPapeles) { traerPapelesDelServidorAhora(); }
+    }
+
+    private void traerPapelesDelServidorAhora() {
         try {
             if (!syncActivo() || !app.cuentaB26.hayCuenta()) return;
             String cuenta = cuentaParaRC(), club = LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", "");
@@ -7252,9 +7281,11 @@ class Radioclub {
     }
 
     /** Cada 10 minutos: si el radioclub le ha añadido, se une solo; si le ha quitado, deja de sincronizar. */
-    private synchronized void arrancarRevisionDeSocio() {
-        if (revisionDeSocioArrancada) return;
-        revisionDeSocioArrancada = true;
+    private void arrancarRevisionDeSocio() {
+        synchronized (candadoArranques) {
+            if (revisionDeSocioArrancada) return;
+            revisionDeSocioArrancada = true;
+        }
         Thread t = new Thread(() -> {
             while (true) {
                 try { Thread.sleep(10 * 60_000L); } catch (InterruptedException e) { return; }
