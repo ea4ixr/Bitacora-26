@@ -125,8 +125,9 @@ final class ConfigSincronizada {
      * Devuelve true si ha cambiado algo.
      */
     static boolean aplicar(String k, String valor, long f) {
-        if (!seSincroniza(k) || fecha(k) >= f) return false;
+        if (!seSincroniza(k)) return false;
         String antes = LibroGuardiaUI.ConfigApp.get(k, null);
+        if (!ganaLoQueLlega(antes, valor, fecha(k), f)) return false;
         if (valor == null || valor.isEmpty()) {
             if (antes == null || antes.isEmpty()) { anotar(k, f); return false; }
             LibroGuardiaUI.ConfigApp.quitarSinAnotar(k);
@@ -137,6 +138,24 @@ final class ConfigSincronizada {
         }
         anotar(k, f);
         return true;
+    }
+
+    /**
+     * ¿Se queda lo que llega? Gana el cambio más reciente. Pero si aquí esa opción está vacía (nunca se configuró en este
+     * ordenador) y lo que llega tiene valor, se queda siempre lo que llega: un ordenador sin configurar nunca puede
+     * impedir que le llegue la configuración de los otros (fallo de la 1.80: el portátil no recibía los servicios online).
+     */
+    static boolean ganaLoQueLlega(String aqui, String llega, long fechaAqui, long fechaLlega) {
+        boolean aquiVacio = aqui == null || aqui.isEmpty();
+        boolean llegaVacio = llega == null || llega.isEmpty();
+        if (aquiVacio && !llegaVacio) return true;
+        if (llegaVacio && !aquiVacio && fechaLlega <= 0) return false;   // vaciar solo cuenta si allí se vació de verdad
+        return fechaAqui < fechaLlega;
+    }
+
+    /** Huella de la lista de lo que viaja y de la regla para aplicarlo: si cambia en una versión nueva, se vuelve a leer todo lo recibido. */
+    static String marcaLista() {
+        return Integer.toHexString(java.util.Arrays.hashCode(SI) * 31 + java.util.Arrays.hashCode(NO_EXACTO)) + "-vacio";
     }
 
     private static void anotar(String k, long f) {
