@@ -4354,7 +4354,7 @@ class Radioclub {
             Object[] ops = cuenta.isEmpty() ? new Object[]{"Tengo mi código de recuperación", "Cancelar"}
                     : new Object[]{"Tengo mi código de recuperación", "Mandarme un código al correo", "Cancelar"};
             int r = JOptionPane.showOptionDialog(padre, "<html>¿Cómo quieres poner una contraseña nueva a <b>" + id + "</b>?<br><br>"
-                            + "• Con tu <b>código de recuperación</b> (el que apuntaste o te llegó al correo). Funciona también sin conexión.<br>"
+                            + "• Con tu <b>código de recuperación</b> (el del archivo que guardaste). Funciona también sin conexión.<br>"
                             + (cuenta.isEmpty() ? "" : "• Con un código que te mandamos ahora al correo de tu cuenta Bitácora 26.") + "</html>",
                     "He olvidado mi contraseña", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, ops, ops[0]);
             if (r == 0) return recuperarConCodigo(padre, id, cuenta);
@@ -4437,7 +4437,7 @@ class Radioclub {
             if (JOptionPane.showConfirmDialog(padre, form, "Código de recuperación", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return false;
             vieja = CodigoRecuperacion.abrir(id, txt.getText());
             if (vieja == null) JOptionPane.showMessageDialog(padre, "Ese no es el código de recuperación de " + id + ".\n\n"
-                    + "Mira que esté completo (12 letras y números). Si te llegó más de uno al correo, vale el más reciente.",
+                    + "Mira que esté completo (12 letras y números). Si tienes más de un archivo, vale el más reciente (mira la fecha «Creado»).",
                     "Código de recuperación", JOptionPane.WARNING_MESSAGE);
         }
         boolean conCuenta = !cuenta.isEmpty();
@@ -4533,7 +4533,7 @@ class Radioclub {
 
     /**
      * Si el operador actual tiene contraseña y aún no tiene código de recuperación, se crea, se enseña una vez y,
-     * si tiene cuenta, se le manda al correo. Con «mis ordenadores», después de sincronizar (puede que otro
+     * se guarda en un archivo (la ventana no se cierra hasta guardarlo). Con «mis ordenadores», después de sincronizar (puede que otro
      * ordenador suyo ya lo haya creado: entonces vale el mismo y no se hace otro).
      */
     void revisarCodigoRecuperacion(boolean trasSincronizar) {
@@ -4581,26 +4581,20 @@ class Radioclub {
         crearYEnsenarCodigo(padre, id, clave, () -> { });
     }
 
-    /** Crea el código (en segundo plano), lo manda al correo si tiene cuenta y lo enseña. */
+    /** Crea el código (en segundo plano) y lo enseña para guardarlo en un archivo. No va al servidor. */
     private void crearYEnsenarCodigo(Component padre, String op, char[] clave, Runnable alTerminar) {
         Cursor antes = app.getCursor();
         app.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
         new Thread(() -> {
-            String codigo = null, correo = null, fallo = null;
+            String codigo = null;
             try {
                 codigo = CodigoRecuperacion.crear(op, clave);
-                String cuenta = CuentaBitacora.cuentaB26DeOperador(op);
-                if (!cuenta.isEmpty()) {
-                    String[] r = app.cuentaB26.firmadoB26(cuenta, "rec_correo", "{\"codigo\":\"" + codigo + "\",\"op\":\"" + LibroGuardiaUI.jsonTexto(op) + "\"}");
-                    if ("200".equals(r[0])) correo = LibroGuardiaUI.campoJson(r[1], "correo");
-                    else fallo = "0".equals(r[0]) ? "sin conexión con bitacora26.es" : app.cuentaB26.errorJson(r);
-                }
             } catch (Exception e) {
                 System.out.println("[Recuperación] no se ha podido crear el código: " + e);
             } finally {
                 java.util.Arrays.fill(clave, ' ');
             }
-            final String cod = codigo, cor = correo, fal = fallo;
+            final String cod = codigo;
             SwingUtilities.invokeLater(() -> {
                 app.setCursor(antes);
                 try {
@@ -4609,7 +4603,7 @@ class Radioclub {
                                 "Código de recuperación", JOptionPane.WARNING_MESSAGE);
                         return;
                     }
-                    ventanaGuardarCodigo(padre, op, cod, cor, fal);
+                    ventanaGuardarCodigo(padre, op, cod);
                 } finally {
                     alTerminar.run();
                 }
@@ -4621,7 +4615,7 @@ class Radioclub {
      * Ventana del código de recuperación (8-dic-2026, idea de Javier): no se puede cerrar con la X; solo se cierra
      * cuando el código se ha guardado en un archivo de texto en el ordenador (así nadie se queda sin él).
      */
-    private void ventanaGuardarCodigo(Component padre, String op, String cod, String correo, String fallo) {
+    private void ventanaGuardarCodigo(Component padre, String op, String cod) {
         Window w = padre instanceof Window ? (Window) padre : SwingUtilities.getWindowAncestor(padre);
         if (w == null) w = app;
         JDialog d = new JDialog(w, "Código de recuperación de " + op, Dialog.ModalityType.APPLICATION_MODAL);
@@ -4642,8 +4636,6 @@ class Radioclub {
                 + "Pulsa el botón de abajo y guarda el archivo en tu ordenador (por ejemplo, en Documentos). "
                 + "Si un día olvidas tu contraseña: «He olvidado mi contraseña» → «Tengo mi código de recuperación». "
                 + "Funciona también sin conexión con bitacora26.es y no se pierden las claves de tus servicios online.<br><br>"
-                + (correo != null ? "Te lo hemos mandado también a tu correo (" + correo + ").<br><br>"
-                : fallo != null ? "No se ha podido mandar a tu correo (" + fallo + ").<br><br>" : "")
                 + "Vale en todos tus ordenadores. Si lo pierdes, saca otro en la ficha del operador (botón «Código de recuperación nuevo»).</div></html>");
         JButton guardar = new JButton("Guardar el código en un archivo…");
         guardar.setFont(guardar.getFont().deriveFont(Font.BOLD, 15f));
