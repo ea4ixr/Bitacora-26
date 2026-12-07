@@ -4822,23 +4822,36 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     /**
-     * Club Log solo acepta subidas de programas registrados, con la clave de PROGRAMA de Bitácora 26 (no la del usuario).
-     * Esa clave ya no va dentro de la aplicación (se podría sacar del programa): está solo en el servidor de
-     * bitacora26.es, que hace de pasarela y la añade a cada envío.
+     * Club Log: la aplicación sube cada contacto directamente a Club Log, con el correo, la contraseña de aplicación
+     * y la IP de cada usuario. La clave de programa va cifrada (AES-GCM) con una frase interna; la lee solo la aplicación.
+     * Cifrar aquí solo impide leerla a simple vista: quien desensamble el programa puede llegar a ella.
      */
-    static final String PASARELA_CLUBLOG = "https://bitacora26.es/api/clublog";
+    static final String CLUBLOG_URL = "https://clublog.org/realtime.php";
+    private static final String CLUBLOG_API_CIFRADA = "+62MOwd3E6QBXDYRF0h+D5FR8v+N9nuame2HV3UEZQ+/30JsPonaoB0LnppdWpawXqOA/SsGUugDFk19vW//mUFayUc=";
 
-    /** Club Log (subida en tiempo real) */
+    /** Descifra la clave de programa de Club Log (solo en memoria, nunca se guarda ni se muestra). */
+    private static String claveProgramaClubLog() throws Exception {
+        byte[] todo = java.util.Base64.getDecoder().decode(CLUBLOG_API_CIFRADA);
+        byte[] iv = java.util.Arrays.copyOfRange(todo, 0, 12), ct = java.util.Arrays.copyOfRange(todo, 12, todo.length);
+        javax.crypto.SecretKeyFactory f = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+        byte[] k = f.generateSecret(new javax.crypto.spec.PBEKeySpec("Bitacora26-ClubLog-2026".toCharArray(),
+                "b26-clublog-sal".getBytes("UTF-8"), 120000, 256)).getEncoded();
+        javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(javax.crypto.Cipher.DECRYPT_MODE, new javax.crypto.spec.SecretKeySpec(k, "AES"),
+                new javax.crypto.spec.GCMParameterSpec(128, iv));
+        return new String(c.doFinal(ct), "UTF-8");
+    }
+
+    /** Club Log (subida en tiempo real), directa desde este PC */
     private String subirClubLog(String[] q) throws Exception {
         String mail = servicio(operadorDe(q), "CLUBLOG_EMAIL", "").trim(), pwd = servicio(operadorDe(q), "CLUBLOG_PWD", "");
         String call = servicio(operadorDe(q), "CLUBLOG_CALL", "").trim();
         if (mail.isEmpty() || pwd.isEmpty()) return "faltan el e-mail o la contraseña";
         if (call.isEmpty()) call = estacionDe(q);
-        // Se envía a la pasarela de bitacora26.es, que añade la clave del programa y lo entrega a Club Log
-        // (el correo y la contraseña solo se usan para este envío: el servidor no los guarda)
-        String cuerpo = formulario("email", mail, "password", pwd, "callsign", call, "adif", registroAdif(q, call, null));
-        String[] r = enviarFormulario(PASARELA_CLUBLOG, cuerpo);
-        if (r[0].equals("503") || r[0].equals("502")) return "no se puede llegar a Club Log a través de bitacora26.es ahora mismo (pulsa Reintentar más tarde)";
+        String cuerpo = formulario("email", mail, "password", pwd, "callsign", call,
+                "api", claveProgramaClubLog(), "adif", registroAdif(q, call, null));
+        String[] r = enviarFormulario(CLUBLOG_URL, cuerpo);
+        if (r[0].equals("503") || r[0].equals("502")) return "Club Log no responde ahora mismo (pulsa Reintentar más tarde)";
         if (r[0].equals("200")) return null;   // "OK", "Dupe" o "Updated QSO"
         if (r[0].equals("403") || r[1].startsWith("Login rejected")) {
             // Club Log pide no insistir con datos rechazados: se desactiva la subida hasta que se revisen
