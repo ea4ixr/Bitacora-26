@@ -1364,6 +1364,15 @@ public class LibroGuardiaUI extends JFrame {
                     System.exit(0);
                 }
                 pedirClaveRC = false;
+                if ("INV".equals(modo)) {
+                    // Sin cuenta y sin servidor: con la clave de invitación que le ha dado su radioclub (7-dic-2026)
+                    java.util.SortedMap<String, String> inv = radioclub.pedirClaveInvitacion(this);
+                    if (inv == null) continue;
+                    invitacionInicial = inv;
+                    inicialesFicha = new String[]{inv.getOrDefault("shf", ""), inv.getOrDefault("scb", ""), inv.getOrDefault("snom", ""),
+                            inv.getOrDefault("sqth", ""), inv.getOrDefault("sgrid", "")};
+                    modo = "SIN";
+                }
                 if ("CLAVE".equals(modo)) {
                     // Primero la cuenta, luego la clave del radioclub
                     int r = CuentaBitacora.opcionesCuenta(this, "<html>Para unirte a tu radioclub hace falta una cuenta de Bitácora 26 (es gratuita).<br>"
@@ -2161,9 +2170,14 @@ public class LibroGuardiaUI extends JFrame {
         p.add(nota.apply("Gratuita. Con ella sincronizas tus ordenadores y tu móvil, te unes a tu radioclub y recibes QSL y diplomas."));
         // (Ya no hay apartado «Radioclub»: el socio no hace nada; su radioclub le añade por su indicativo y se une solo)
         p.add(titulo.apply("2. Sin cuenta"));
-        p.add(boton.apply("Usar sin cuenta", "SIN"));
-        p.add(nota.apply("Puedes usar Bitácora 26 sin cuenta, pero <b>no podrás sincronizar tus ordenadores ni con el radioclub</b>: "
-                + "esas opciones se verán en los menús pero estarán bloqueadas hasta que tengas cuenta."));
+        JPanel filaSin = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        filaSin.setAlignmentX(Component.LEFT_ALIGNMENT);
+        filaSin.add(boton.apply("Usar sin cuenta", "SIN"));
+        filaSin.add(Box.createHorizontalStrut(10));
+        filaSin.add(boton.apply("Tengo una clave de mi radioclub", "INV"));
+        p.add(filaSin);
+        p.add(nota.apply("Puedes usar Bitácora 26 sin cuenta: el LOG y la sincronización de tus ordenadores y con el radioclub funcionan igual. "
+                + "Si tu radioclub te ha dado una clave de invitación, pulsa «Tengo una clave de mi radioclub» y te unes al empezar."));
         d.setContentPane(p);
         d.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         d.pack();
@@ -2171,7 +2185,8 @@ public class LibroGuardiaUI extends JFrame {
         d.setVisible(true);
         if ("SIN".equals(eleccion[0])) {
             int r = JOptionPane.showConfirmDialog(this, "<html>Vas a usar Bitácora 26 <b>sin cuenta</b>.<br><br>"
-                            + "Funciona todo el LOG, pero <b>no podrás sincronizar tus ordenadores ni con el radioclub</b>.<br>"
+                            + "Funciona todo el LOG y la sincronización de tus ordenadores y con el radioclub.<br>"
+                            + "Sin cuenta no tendrás las QSL y diplomas entre usuarios ni el LOG en la web.<br>"
                             + "Podrás crear la cuenta (gratis) cuando quieras en Mi Estación → Operador.<br><br>¿Seguir sin cuenta?</html>",
                     "Sin cuenta", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
             if (r != JOptionPane.OK_OPTION) return bienvenida();
@@ -2662,7 +2677,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.92";
+    static final String VERSION_APP = "1.93";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,

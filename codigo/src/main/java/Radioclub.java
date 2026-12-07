@@ -2132,7 +2132,7 @@ class Radioclub {
 
     /** Cuenta de Bitácora 26 de este operador en este ordenador ("" si no tiene). */
     private static String cuentaBuzon(String op) {
-        return CuentaBitacora.cuentaDeIndicativo(CuentaBitacora.baseIndicativo(op), null);
+        return "";   // 7-dic-2026: el móvil va por el Wi-Fi de casa (SyncWifi); el buzón del servidor ya no se usa
     }
 
     static String comprimirB64(String s) throws Exception {
@@ -6134,9 +6134,9 @@ class Radioclub {
         });
         bClave.setEnabled(usarInvitacion != null);
         bClave.addActionListener(e -> {
-            if (!app.cuentaB26.exigirCuenta(d, "unirte a tu radioclub")) return;
-            java.util.SortedMap<String, String> inv = claveRCDesdeMiCuenta(d);   // el acceso que el radioclub ha dejado en su cuenta
-            if (inv == null) { explicarComoUnirse(d); return; }
+            java.util.SortedMap<String, String> inv = app.cuentaB26.hayCuenta() ? claveRCDesdeMiCuenta(d) : null;   // el acceso que el radioclub ha dejado en su cuenta
+            if (inv == null) inv = unirseConClaveOExplicar(d);   // sin cuenta o sin servidor: con la clave de invitación
+            if (inv == null) return;
             invitacionElegida = inv;
             r[0] = 2;
             d.dispose();
@@ -6472,10 +6472,9 @@ class Radioclub {
                 }
             };
             bUnirme.addActionListener(ev -> {
-                if (!app.cuentaB26.exigirCuenta(panel, "unirte a tu radioclub")) return;
-                java.util.SortedMap<String, String> guardada = claveRCDesdeMiCuenta(panel);
-                if (guardada != null) { LibroGuardiaUI.ConfigApp.put("RC_DEJADO_PUB", ""); usarInvitacion[0].accept(guardada, true); return; }
-                explicarComoUnirse(panel);
+                java.util.SortedMap<String, String> guardada = app.cuentaB26.hayCuenta() ? claveRCDesdeMiCuenta(panel) : null;
+                if (guardada == null) guardada = unirseConClaveOExplicar(panel);   // sin cuenta o sin servidor: con la clave
+                if (guardada != null) { LibroGuardiaUI.ConfigApp.put("RC_DEJADO_PUB", ""); usarInvitacion[0].accept(guardada, true); }
             });
             filaClave.add(bUnirme);
             filaClave.add(bDejar);
@@ -7156,16 +7155,31 @@ class Radioclub {
      * si no, se le explica qué darle al radioclub. Devuelve true si ha quedado unido.
      */
     boolean unirmeComoSocio(Component padre) {
-        if (!app.cuentaB26.exigirCuenta(padre, "unirte a tu radioclub")) return false;
-        java.util.SortedMap<String, String> inv = claveRCDesdeMiCuenta(padre);
-        if (inv == null) { explicarComoUnirse(padre); return false; }
+        java.util.SortedMap<String, String> inv = app.cuentaB26.hayCuenta() ? claveRCDesdeMiCuenta(padre) : null;
+        if (inv == null) inv = unirseConClaveOExplicar(padre);
+        if (inv == null) return false;
         LibroGuardiaUI.ConfigApp.put("RC_DEJADO_PUB", "");
         app.invitacionInicial = inv;
         abrirDialogoConfigRadioclub();
         return syncActivo();
     }
 
-    /** Lo que el socio tiene que darle a su radioclub para que le añada (sin claves). */
+    /**
+     * Unirse sin servidor (7-dic-2026): si el radioclub no le ha añadido por su cuenta, o no hay cuenta o el servidor no
+     * contesta, se une con la clave de invitación que le pasa su radioclub (va por WhatsApp, correo...).
+     */
+    java.util.SortedMap<String, String> unirseConClaveOExplicar(Component padre) {
+        Object[] op = {"Pegar la clave de invitación…", "¿Cómo me añade mi radioclub?", "Cancelar"};
+        int r = JOptionPane.showOptionDialog(padre, "<html>Tu radioclub todavía no te ha añadido por tu cuenta de Bitácora 26<br>"
+                        + "(o ahora no hay conexión con el servidor).<br><br>"
+                        + "Si tu radioclub te ha pasado una <b>clave de invitación</b>, pégala y te unes ahora mismo.</html>",
+                "Unirme a mi radioclub", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, op, op[0]);
+        if (r == 0) return pedirClaveInvitacion(padre);
+        if (r == 1) explicarComoUnirse(padre);
+        return null;
+    }
+
+    /** Lo que el socio tiene que darle a su radioclub para que le añada (o la clave de invitación, sin cuenta). */
     void explicarComoUnirse(Component padre) {
         String num = "";
         String cuenta = cuentaParaRC();
@@ -7180,7 +7194,9 @@ class Radioclub {
                         + "   • tu indicativo de radioaficionado, o\n"
                         + "   • si solo tienes indicativo de CB: tu indicativo de CB y tu número de usuario de Bitácora 26"
                         + (num.isEmpty() ? " (lo ves en Mi cuenta Bitácora 26)." : ": " + num + ".") + "\n\n"
-                        + "Cuando te añada, Bitácora 26 se unirá solo: al abrir el programa, o en unos minutos si ya está abierto.",
+                        + "Cuando te añada, Bitácora 26 se unirá solo: al abrir el programa, o en unos minutos si ya está abierto.\n\n"
+                        + "Sin cuenta, o si el servidor no funciona: pídele al radioclub tu clave de invitación\n"
+                        + "(Socios del radioclub → elige tu indicativo → «Clave de invitación…») y pégala al unirte.",
                 "Soy socio de un radioclub", JOptionPane.INFORMATION_MESSAGE);
     }
 
@@ -8059,6 +8075,7 @@ class Radioclub {
         if (tengoPermiso("CLAVETEMP")) bot2.add(bTemp);
         if (tengoPermiso("EXPULSAR")) { bot2.add(bExpulsar); bot2.add(bReadmitir); }
         if (soyRC || "SUPER".equals(miRol())) bot3.add(bPermisos);
+        if (tengoPermiso("INVITAR")) bot3.add(bClave);   // para unirse sin cuenta o sin servidor (7-dic-2026)
         if (soyRC) bot3.add(bCeder);
         if (!soyRC && miCargo() != null) bot3.add(bActivar);
         for (JPanel b : new JPanel[]{bot1, bot2, bot3}) if (b.getComponentCount() > 0) bot.add(b);
