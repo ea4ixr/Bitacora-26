@@ -428,6 +428,10 @@ final class SyncWifi {
                     String destino = CAMBIABLES_GENERAL.get(clave);
                     if (destino == null && CAMBIABLES_OPERADOR.contains(clave)) destino = preOp + clave;
                     if (destino == null) continue;   // lo demás (LoTW incluido) no se toca desde el móvil
+                    if (destino.startsWith(preOp)) {   // las claves de los servicios del operador van cifradas
+                        if (ClavesServicios.leer(op, clave, LibroGuardiaUI.ConfigApp.get(destino, "")).equals(valor)) continue;
+                        valor = ClavesServicios.paraGuardar(op, clave, valor);
+                    }
                     LibroGuardiaUI.ConfigApp.put(destino, valor);
                     ConfigSincronizada.apuntarCambio(destino);
                 }
@@ -466,7 +470,8 @@ final class SyncWifi {
             for (Map.Entry<String, String> e : ConfigSincronizada.estado().entrySet()) {
                 if (!e.getKey().startsWith(pre) || e.getKey().contains("LOTW")) continue;
                 if (!primero) r.append(',');
-                r.append(js(e.getKey().substring(pre.length()))).append(':').append(js(e.getValue()));
+                String dato = e.getKey().substring(pre.length());
+                r.append(js(dato)).append(':').append(js(ClavesServicios.leer(op, dato, e.getValue())));   // al móvil, descifrada (el Wi-Fi ya va cifrado)
                 primero = false;
             }
             // La cuenta de QRZ.com con la que el PC busca los indicativos (es la general, no la de cada operador) y la de HamQTH

@@ -1386,7 +1386,7 @@ class Radioclub {
 
     /** ¿Se muestra en este PC esta actividad? (las propias, siempre). */
     boolean actividadVisible(int radioclub, String uuid) {
-        if (radioclub != 1 || uuid == null || uuid.isBlank() || esOrdenadorRadioclub()) return true;
+        if (radioclub != 1 || uuid == null || uuid.isBlank() || esOrdenadorRadioclub() || soySuperRCRapido()) return true;
         inicializarActividadesRcVisibles();
         return actividadesRcVisibles().contains(uuid);
     }
@@ -1404,7 +1404,7 @@ class Radioclub {
     /** Al estrenar esta versión: si hay radioclub, se explica y se abre una vez la ventana para elegir actividades. */
     void preguntarActividadesTrasActualizar() {
         if ("1".equals(LibroGuardiaUI.ConfigApp.get("RC_ACT_PREGUNTADO", ""))) return;
-        if (!radioclubConfigurado() || esOrdenadorRadioclub()) { LibroGuardiaUI.ConfigApp.put("RC_ACT_PREGUNTADO", "1"); return; }
+        if (!radioclubConfigurado() || esOrdenadorRadioclub() || soySuperRCRapido()) { LibroGuardiaUI.ConfigApp.put("RC_ACT_PREGUNTADO", "1"); return; }
         int n = 0;
         try (Connection c = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = c.createStatement();
              ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM actividades WHERE COALESCE(radioclub,0) = 1 AND COALESCE(uuid,'') <> ''")) {
@@ -1449,7 +1449,7 @@ class Radioclub {
 
     /** Ventana para marcar qué actividades del radioclub se ven en este PC. */
     void elegirActividadesRadioclub() {
-        if (esOrdenadorRadioclub()) return;
+        if (esOrdenadorRadioclub() || soySuperRCRapido()) return;
         inicializarActividadesRcVisibles();
         java.util.List<Object[]> filas = new ArrayList<>();
         try (Connection c = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = c.createStatement();
@@ -2619,8 +2619,9 @@ class Radioclub {
     static boolean rolTiene(String rol, String permiso) {
         if ("RC".equals(rol)) return true;
         if (permiso == null) return true;
-        if (permiso.equals("RC")) return false;   // cosas que solo hace el PC Radioclub
-        if (permiso.equals("PERMISOS")) return "SUPER".equals(rol);   // gestionar permisos: el PC Radioclub y los Super Admin
+        if (permiso.equals("RC")) return false;   // cosas que solo hace el PC Radioclub (ser el PC Radioclub, cederlo)
+        if ("SUPER".equals(rol)) return true;     // el Super Admin tiene el mismo nivel que el PC Radioclub (7-dic-2026)
+        if (permiso.equals("PERMISOS")) return false;   // gestionar permisos: el PC Radioclub y los Super Admin
         for (String p : permisosDeRol(rol).split(",")) if (p.trim().equals(permiso)) return true;
         return false;
     }
@@ -3039,7 +3040,7 @@ class Radioclub {
         return 1;
     }
 
-    /** Ventana "Gestionar permisos" (solo en el PC Radioclub): qué puede hacer cada papel. */
+    /** Ventana "Gestionar permisos" (PC Radioclub y Super Admin): qué puede hacer cada papel. El Super Admin lo puede todo. */
     private void abrirGestionPermisos(Component padre) {
         if (!esOrdenadorRadioclub() && !"SUPER".equals(miRol())) {
             JOptionPane.showMessageDialog(padre, "Los permisos solo los gestionan el PC Radioclub y los Super Admin.", "Gestionar permisos", JOptionPane.INFORMATION_MESSAGE);
@@ -3047,7 +3048,7 @@ class Radioclub {
         }
         DefaultTableModel m = new DefaultTableModel(new Object[]{"Permiso", "Super Admin", "Admin", "Socio"}, 0) {
             @Override public Class<?> getColumnClass(int c) { return c == 0 ? String.class : Boolean.class; }
-            @Override public boolean isCellEditable(int r, int c) { return c > 0; }
+            @Override public boolean isCellEditable(int r, int c) { return c > 1; }   // el Super Admin lo puede todo: no se toca
         };
         for (String[] p : PERMISOS_RC) m.addRow(new Object[]{p[1], rolTiene("SUPER", p[0]), rolTiene("ADMIN", p[0]), rolTiene("SOCIO", p[0])});
         JTable t = new JTable(m);
@@ -3056,8 +3057,8 @@ class Radioclub {
         JScrollPane sp = new JScrollPane(t);
         sp.setPreferredSize(new Dimension(700, 300));
         JPanel p = new JPanel(new BorderLayout(0, 8));
-        p.add(new JLabel("<html>Marca lo que puede hacer cada papel. El <b>PC Radioclub</b> lo puede todo, y solo él puede: nombrar Super Admin,<br>"
-                + "cambiar la contraseña del radioclub y ceder el PC Radioclub. Los permisos los gestionan el PC Radioclub y los Super Admin.<br>"
+        p.add(new JLabel("<html>Marca lo que puede hacer cada papel. El <b>PC Radioclub</b> y los <b>Super Admin</b> lo pueden todo: nombrar Super Admin y Admin,<br>"
+                + "gestionar los permisos y cambiar la contraseña del radioclub (un Super Admin tiene que saber la actual). Los permisos marcados aquí son para los Admin y los socios.<br>"
                 + "Los permisos llegan a todos los ordenadores al sincronizar, y cada uno los comprueba.</html>"), BorderLayout.NORTH);
         p.add(sp, BorderLayout.CENTER);
         if (JOptionPane.showConfirmDialog(padre, p, "Gestionar permisos", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
@@ -3529,6 +3530,15 @@ class Radioclub {
             return false;
         }
     }
+
+    /** Lo mismo que soySuperRC, pero se recuerda 30 segundos (para usarlo en cada fila de una tabla). */
+    private boolean soySuperRCRapido() {
+        long ahora = System.currentTimeMillis();
+        if (ahora - superRapidoMs > 30_000) { superRapido = soySuperRC(); superRapidoMs = ahora; }
+        return superRapido;
+    }
+    private volatile boolean superRapido = false;
+    private volatile long superRapidoMs = 0;
 
     private boolean soySuperRC() {
         if (!syncActivo()) return false;
@@ -4226,6 +4236,7 @@ class Radioclub {
         String sal = nuevaSal();
         LibroGuardiaUI.ConfigApp.put("OPERADOR_FICHA_" + id + "_SAL", sal);
         LibroGuardiaUI.ConfigApp.put("OPERADOR_FICHA_" + id + "_CLAVE", cifrarClave(clave, sal));
+        ClavesServicios.cambioDeClave(id, clave);   // las claves de sus servicios, cifradas con la contraseña nueva
     }
 
     static boolean claveOperadorCorrecta(String id, char[] clave) {
@@ -4253,6 +4264,7 @@ class Radioclub {
             }
             if (Boolean.FALSE.equals(srv)) return false;
         }
+        if (aqui) ClavesServicios.aprender(id, clave);   // este ordenador recuerda la llave de sus claves de servicios
         return aqui;
     }
 
@@ -7230,7 +7242,9 @@ class Radioclub {
      */
     void repartirAccesosSocios() {
         try {
-            if (!esOrdenadorRadioclub() || !syncActivo() || !app.cuentaB26.hayCuenta()) return;
+            // El PC Radioclub o un Super Admin (mismo nivel, 7-dic-2026; el servidor comprueba que lo es)
+            boolean soyPc = esOrdenadorRadioclub();
+            if (!syncActivo() || !app.cuentaB26.hayCuenta() || !(soyPc || (papelesDelServidor() && soySuperRC()))) return;
             String yo = cuentaParaRC();
             if (yo.isEmpty()) return;
             StringBuilder lista = new StringBuilder();
@@ -7248,7 +7262,9 @@ class Radioclub {
                             .append(generarClaveInvitacion(ind, hf.isEmpty())).append("\"}");
                 }
             }
-            String json = "{\"nombre\":\"" + app.jsonTexto(nombreRadioclub()) + "\",\"socios\":[" + lista + "]}";
+            String json = "{\"nombre\":\"" + app.jsonTexto(nombreRadioclub()) + "\""
+                    + (soyPc ? "" : ",\"club\":\"" + app.jsonTexto(LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", "")) + "\"")
+                    + ",\"socios\":[" + lista + "]}";
             String h = huella(json);
             long ahora = System.currentTimeMillis();
             if (h.equals(LibroGuardiaUI.ConfigApp.get("RC_REPARTO_HUELLA", "")) && ahora - ultimoRepartoMs < 6 * 3600_000L) return;

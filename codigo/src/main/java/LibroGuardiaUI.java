@@ -605,6 +605,7 @@ public class LibroGuardiaUI extends JFrame {
         bdNuevaAlArrancar = !new File(DatabaseManager.obtenerRutaActiva()).exists();
         DatabaseManager.inicializarBaseDatos();
         cargarOperadorInicial();
+        pedirLlaveServiciosSiFalta(operadorActual);
         crearMenuSuperior();
 
         JPanel panelEntradaQSO = crearPanelEntradaQSO();
@@ -2664,7 +2665,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.90";
+    static final String VERSION_APP = "1.91";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -4329,6 +4330,15 @@ public class LibroGuardiaUI extends JFrame {
         ConfigApp.put("SERVICIOS_POR_OPERADOR", "1");
     }
 
+    /**
+     * Las claves de los servicios van cifradas con la contraseña del operador. Si este ordenador aún no tiene su llave
+     * (primera vez aquí, o la contraseña se cambió en otro ordenador), se pide la contraseña una vez.
+     */
+    void pedirLlaveServiciosSiFalta(String op) {
+        if (op == null || op.isBlank() || !Radioclub.operadorTieneClave(op) || !ClavesServicios.faltaLlave(op)) return;
+        radioclub.comprobarClaveOperador(this, op, "proteger y usar las claves de tus servicios online (solo se pide una vez en este ordenador)");
+    }
+
     /** Un dato de los servicios online del operador que está usando el programa (para los clusters). */
     static String datoServicioActual(String clave) {
         return servicio(operadorActual == null ? "" : operadorActual.trim().toUpperCase(), clave, "");
@@ -4340,7 +4350,7 @@ public class LibroGuardiaUI extends JFrame {
     /** Un dato de los servicios online de un operador concreto. */
     private static String servicio(String op, String clave, String def) {
         pasarServiciosAOperador();
-        String v = ConfigApp.get(claveServicio(op, clave), "");
+        String v = ClavesServicios.leer(op, clave, ConfigApp.get(claveServicio(op, clave), ""));   // las claves van cifradas
         return v == null || v.isEmpty() ? def : v;
     }
 
@@ -5424,8 +5434,13 @@ public class LibroGuardiaUI extends JFrame {
             }
             for (Map.Entry<String, Map<String, String>> op : borrador.entrySet()) {
                 if (op.getKey().isEmpty()) continue;
-                for (Map.Entry<String, String> d : op.getValue().entrySet())
-                    ConfigApp.put(claveServicio(op.getKey(), d.getKey()), d.getValue() == null ? "" : d.getValue());
+                for (Map.Entry<String, String> d : op.getValue().entrySet()) {
+                    String k = claveServicio(op.getKey(), d.getKey()), nuevo = d.getValue() == null ? "" : d.getValue();
+                    String guardado = ConfigApp.get(k, "");
+                    // Lo que no ha cambiado no se toca (una clave cifrada que aquí no se puede leer tampoco se borra)
+                    if (ClavesServicios.leer(op.getKey(), d.getKey(), guardado).equals(nuevo)) continue;
+                    ConfigApp.put(k, ClavesServicios.paraGuardar(op.getKey(), d.getKey(), nuevo));
+                }
             }
             qrzSessionKey = null;
             if (lblQrzIcon != null) lblQrzIcon.setVisible(false);
