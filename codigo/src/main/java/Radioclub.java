@@ -4609,25 +4609,121 @@ class Radioclub {
                                 "Código de recuperación", JOptionPane.WARNING_MESSAGE);
                         return;
                     }
-                    JTextField t = new JTextField(cod);
-                    t.setEditable(false);
-                    t.setHorizontalAlignment(JTextField.CENTER);
-                    t.setFont(new Font(Font.MONOSPACED, Font.BOLD, 22));
-                    Object[] msg = {"<html>Este es el <b>código de recuperación</b> de <b>" + op + "</b>:</html>", t,
-                            "<html><div style='width:440px'>Apúntalo y guárdalo en un sitio seguro (en papel o en una foto). "
-                                    + "Si un día olvidas tu contraseña, con él pones una nueva, también sin conexión con bitacora26.es: "
-                                    + "en la ventana de la contraseña, «He olvidado mi contraseña» → «Tengo mi código de recuperación».<br><br>"
-                                    + (cor != null ? "Te lo hemos mandado también a tu correo (" + cor + ").<br><br>"
-                                    : fal != null ? "<b>No se ha podido mandar a tu correo</b> (" + fal + "): apúntalo bien.<br><br>" : "")
-                                    + "Vale en todos tus ordenadores. Si lo pierdes, saca otro en la ficha del operador (Editar operador → "
-                                    + "«Código de recuperación nuevo»).</div></html>"};
-                    Object[] ok = {"Ya lo he apuntado"};
-                    JOptionPane.showOptionDialog(padre, msg, "Código de recuperación", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, ok, ok[0]);
+                    ventanaGuardarCodigo(padre, op, cod, cor, fal);
                 } finally {
                     alTerminar.run();
                 }
             });
         }, "CodigoRecuperacion").start();
+    }
+
+    /**
+     * Ventana del código de recuperación (8-dic-2026, idea de Javier): no se puede cerrar con la X; solo se cierra
+     * cuando el código se ha guardado en un archivo de texto en el ordenador (así nadie se queda sin él).
+     */
+    private void ventanaGuardarCodigo(Component padre, String op, String cod, String correo, String fallo) {
+        Window w = padre instanceof Window ? (Window) padre : SwingUtilities.getWindowAncestor(padre);
+        if (w == null) w = app;
+        JDialog d = new JDialog(w, "Código de recuperación de " + op, Dialog.ModalityType.APPLICATION_MODAL);
+        d.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);   // no se cierra con la X ni con Alt+F4
+        JPanel p = new JPanel();
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+        p.setBorder(BorderFactory.createEmptyBorder(16, 22, 16, 22));
+        JLabel titulo = new JLabel("<html><div style='width:460px;text-align:center'>GUARDA ESTE CÓDIGO DE RECUPERACIÓN<br>"
+                + "<font size='4'>Si se te olvida la contraseña, con él podrás ponerte una nueva</font></div></html>");
+        titulo.setFont(titulo.getFont().deriveFont(Font.BOLD, 17f));
+        titulo.setForeground(new Color(230, 90, 60));
+        JTextField t = new JTextField(cod);
+        t.setEditable(false);
+        t.setHorizontalAlignment(JTextField.CENTER);
+        t.setFont(new Font(Font.MONOSPACED, Font.BOLD, 26));
+        t.setMaximumSize(new Dimension(420, 52));
+        JLabel texto = new JLabel("<html><div style='width:460px'>Operador: <b>" + op + "</b><br><br>"
+                + "Pulsa el botón de abajo y guarda el archivo en tu ordenador (por ejemplo, en Documentos). "
+                + "Si un día olvidas tu contraseña: «He olvidado mi contraseña» → «Tengo mi código de recuperación». "
+                + "Funciona también sin conexión con bitacora26.es y no se pierden las claves de tus servicios online.<br><br>"
+                + (correo != null ? "Te lo hemos mandado también a tu correo (" + correo + ").<br><br>"
+                : fallo != null ? "No se ha podido mandar a tu correo (" + fallo + ").<br><br>" : "")
+                + "Vale en todos tus ordenadores. Si lo pierdes, saca otro en la ficha del operador (botón «Código de recuperación nuevo»).</div></html>");
+        JButton guardar = new JButton("Guardar el código en un archivo…");
+        guardar.setFont(guardar.getFont().deriveFont(Font.BOLD, 15f));
+        JLabel nota = new JLabel("<html><font size='2' color='#8796ad'>Esta ventana se cerrará cuando hayas guardado el archivo.</font></html>");
+        for (JComponent c : new JComponent[]{titulo, t, texto, guardar, nota}) c.setAlignmentX(Component.CENTER_ALIGNMENT);
+        p.add(titulo);
+        p.add(Box.createVerticalStrut(14));
+        p.add(t);
+        p.add(Box.createVerticalStrut(14));
+        p.add(texto);
+        p.add(Box.createVerticalStrut(16));
+        p.add(guardar);
+        p.add(Box.createVerticalStrut(6));
+        p.add(nota);
+        guardar.addActionListener(e -> {
+            File f = elegirArchivoCodigo(d, op);
+            if (f == null) return;   // ha cancelado: la ventana sigue abierta
+            String hecho = guardarArchivoCodigo(f, op, cod);
+            if (hecho != null) {
+                JOptionPane.showMessageDialog(d, "No se ha podido guardar ahí (" + hecho + ").\nElige otra carpeta, por ejemplo Documentos o el Escritorio.",
+                        "Guardar el código", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            JOptionPane.showMessageDialog(d, "Guardado en:\n" + f.getAbsolutePath() + "\n\nNo lo borres. Si puedes, guarda también una copia fuera del ordenador\n"
+                    + "(en un pendrive, en tu correo o impreso en papel).", "Código guardado", JOptionPane.INFORMATION_MESSAGE);
+            d.dispose();
+        });
+        d.setContentPane(p);
+        d.getRootPane().setDefaultButton(guardar);
+        d.pack();
+        d.setResizable(false);
+        d.setLocationRelativeTo(w);
+        d.setVisible(true);
+    }
+
+    /** El usuario elige dónde guardar el archivo (por defecto, Documentos). null si cancela. */
+    private static File elegirArchivoCodigo(Component padre, String op) {
+        JFileChooser fc = new JFileChooser();
+        fc.setDialogTitle("Guardar el código de recuperación");
+        fc.setFileFilter(new FileNameExtensionFilter("Archivo de texto (*.txt)", "txt"));
+        fc.setSelectedFile(new File(fc.getCurrentDirectory(), "Codigo de recuperacion Bitacora 26 - " + op.replaceAll("[^A-Za-z0-9]", "-") + ".txt"));
+        while (true) {
+            if (fc.showSaveDialog(padre) != JFileChooser.APPROVE_OPTION) return null;
+            File f = fc.getSelectedFile();
+            if (f == null) return null;
+            if (!f.getName().toLowerCase().endsWith(".txt")) f = new File(f.getParentFile(), f.getName() + ".txt");
+            if (f.exists() && JOptionPane.showConfirmDialog(padre, "Ya hay un archivo con ese nombre:\n" + f.getName() + "\n\n¿Lo cambio por el código nuevo?",
+                    "Guardar el código", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.YES_OPTION) continue;
+            return f;
+        }
+    }
+
+    /** Escribe el archivo y comprueba que se ha guardado de verdad. null si todo bien, o el motivo del fallo. */
+    private static String guardarArchivoCodigo(File f, String op, String cod) {
+        String fecha = new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm").format(new java.util.Date());
+        String txt = String.join("\r\n",
+                "BITÁCORA 26 - CÓDIGO DE RECUPERACIÓN DE LA CONTRASEÑA",
+                "",
+                "Operador: " + op,
+                "Código:   " + cod,
+                "Creado:   " + fecha,
+                "",
+                "Si se te olvida la contraseña de este operador:",
+                "  1. En la ventana de la contraseña, pulsa «He olvidado mi contraseña».",
+                "  2. Pulsa «Tengo mi código de recuperación».",
+                "  3. Escribe este código y pon una contraseña nueva.",
+                "",
+                "Funciona también sin conexión con bitacora26.es y no se pierden las claves de tus servicios online.",
+                "Vale en todos tus ordenadores. Si sacas un código nuevo, este deja de valer.",
+                "Guarda este archivo en un sitio seguro y no se lo des a nadie.", "");
+        try {
+            java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+            b.write(new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF});   // para que el Bloc de notas vea bien las tildes
+            b.write(txt.getBytes(StandardCharsets.UTF_8));
+            java.nio.file.Files.write(f.toPath(), b.toByteArray());
+            String leido = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            return leido.contains(cod) ? null : "el archivo no ha quedado bien";
+        } catch (Exception ex) {
+            return ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+        }
     }
 
     /** Contraseña cifrada (PBKDF2, no se puede leer). */
