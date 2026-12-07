@@ -148,6 +148,17 @@ final class ClavesServicios {
         }
     }
 
+    /** Algo cifrado con la llave del operador (la de su contraseña). null si este ordenador no la tiene. */
+    static String cifrarConLlave(String op, String texto) {
+        SecretKey k = op == null || op.isBlank() ? null : llave(op);
+        return k == null ? null : cifrar(k, texto);
+    }
+
+    /** Lo contrario: null si este ordenador no tiene la llave del operador o no es la buena. */
+    static String descifrarConLlave(String op, String v) {
+        return op == null || op.isBlank() ? null : descifrar(llave(op), v);
+    }
+
     // ------------------------------------------------------------------ lo que usa el programa
 
     /** El valor que se usa de verdad: si está cifrado se descifra (sin la llave de este operador, vacío). */

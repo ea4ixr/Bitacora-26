@@ -606,6 +606,7 @@ public class LibroGuardiaUI extends JFrame {
         DatabaseManager.inicializarBaseDatos();
         cargarOperadorInicial();
         pedirLlaveServiciosSiFalta(operadorActual);
+        revisarCodigoRecuperacionEnUnRato();
         crearMenuSuperior();
 
         JPanel panelEntradaQSO = crearPanelEntradaQSO();
@@ -1456,7 +1457,10 @@ public class LibroGuardiaUI extends JFrame {
         operadorEsSocioPedido = null;
         char[] clave = operadorClavePedida;
         operadorClavePedida = null;
+        char[][] pend = claveCuentaPendiente;
+        claveCuentaPendiente = null;
         if (clave != null) radioclub.guardarClaveOperador(id, clave);
+        if (clave != null && pend != null) Radioclub.dejarCambioDeCuentaPendiente(id, pend[0], pend[1]);
         String k = "OPERADOR_FICHA_" + id + "_";
         ConfigApp.put(k + "HF", datos[0].trim().toUpperCase());
         ConfigApp.put(k + "CB", datos[1].trim().toUpperCase());
@@ -2126,6 +2130,8 @@ public class LibroGuardiaUI extends JFrame {
     private Boolean operadorEsSocioPedido;
     /** Contraseña escrita en la última ficha de operador (null = no se cambia). */
     private char[] operadorClavePedida;
+    /** {anterior, nueva}: contraseña cambiada sin conexión; la de la cuenta Bitácora 26 se cambia sola después (1.93). */
+    private char[][] claveCuentaPendiente;
 
     /** Cómo se empieza en el primer arranque: TENGO / CREAR (cuenta), CLAVE (del radioclub) o SIN (sin cuenta). */
     private String modoInicio;
@@ -2252,6 +2258,7 @@ public class LibroGuardiaUI extends JFrame {
         }
         operadorEsSocioPedido = null;
         operadorClavePedida = null;
+        claveCuentaPendiente = null;
         // Contraseña del operador (al crearlo es obligatoria; al editarlo, vacía = no se cambia)
         boolean nuevoOperador = iniciales == null || idOperador(iniciales).isEmpty() || !radioclub.operadorTieneClave(idOperador(iniciales));
         JPasswordField pfClave = new JPasswordField(16), pfClave2 = new JPasswordField(16);
@@ -2289,6 +2296,11 @@ public class LibroGuardiaUI extends JFrame {
             JPanel filaCambiar = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
             filaCambiar.setOpaque(false);
             filaCambiar.add(btnCambiarClave);
+            JButton btnCodigoRec = new JButton("Código de recuperación nuevo…");
+            btnCodigoRec.setToolTipText("Para poner una contraseña nueva si se te olvida, también sin conexión (el anterior deja de valer)");
+            btnCodigoRec.addActionListener(ev -> radioclub.codigoRecuperacionNuevo(panel, idOperador(iniciales)));
+            filaCambiar.add(Box.createHorizontalStrut(10));
+            filaCambiar.add(btnCodigoRec);
             gbc.gridy = 10; gbc.gridx = 0; gbc.gridwidth = 3;
             gbc.insets = new Insets(8, 4, 4, 4);
             panel.add(filaCambiar, gbc);
@@ -2339,9 +2351,14 @@ public class LibroGuardiaUI extends JFrame {
             String[] datos = new String[5];
             for (int i = 0; i < 5; i++) datos[i] = campos[i].getText().trim().toUpperCase();
             if ("CREAR".equals(modoInicio) && !cuentaB26.hayCuenta()) {
-                JOptionPane.showMessageDialog(padre, "Rellena tus datos y la contraseña, y pulsa «Crear cuenta» (abajo) antes de Aceptar.",
-                        "Crear cuenta", JOptionPane.INFORMATION_MESSAGE);
-                continue;
+                // Sin servidor no se puede crear la cuenta, pero el programa no se queda parado: se sigue sin cuenta (1.93)
+                Object[] ops = {"Volver para crear la cuenta", "Seguir sin cuenta"};
+                int r = JOptionPane.showOptionDialog(padre, "<html>Rellena tus datos y la contraseña, y pulsa «Crear cuenta» (abajo) antes de Aceptar.<br><br>"
+                                + "Si ahora no se puede crear (por ejemplo, porque no hay conexión con bitacora26.es), sigue sin cuenta:<br>"
+                                + "todo el LOG funciona igual, y la cuenta la puedes crear más tarde en Mi Estación → Operador.</html>",
+                        "Crear cuenta", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, ops, ops[0]);
+                if (r != 1) continue;
+                modoInicio = "SIN";
             }
             if (datos[0].isEmpty() && datos[1].isEmpty()) {
                 JOptionPane.showMessageDialog(padre,
@@ -2378,6 +2395,10 @@ public class LibroGuardiaUI extends JFrame {
                 if ("200".equals(r[0])) {
                     ConfigApp.put("B26_CLAVE_CAMBIO_" + cuentaOp, String.valueOf(System.currentTimeMillis() / 1000 + 5));
                     String vieja = new String(pfAnt.getPassword()), nueva = new String(c1);
+                } else if ("0".equals(r[0]) && JOptionPane.showConfirmDialog(padre, "No hay conexión con bitacora26.es.\n\n"
+                                + "¿La cambio solo en este programa? La de tu cuenta Bitácora 26 (la web) se cambiará sola\n"
+                                + "cuando vuelva a haber conexión.", "Cambiar la contraseña", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE) == JOptionPane.YES_OPTION) {
+                    claveCuentaPendiente = new char[][]{pfAnt.getPassword(), c1.clone()};   // se apunta al guardar (con la llave de la nueva)
                 } else {
                     JOptionPane.showMessageDialog(padre, ("0".equals(r[0]) ? "Sin conexión con bitacora26.es" : cuentaB26.errorJson(r))
                             + ".\nNo se ha cambiado la contraseña (ni aquí ni en la cuenta).", "Cambiar la contraseña", JOptionPane.WARNING_MESSAGE);
@@ -2442,6 +2463,7 @@ public class LibroGuardiaUI extends JFrame {
             actualizarBotonOperador();
             cargarQSOsDesdeBaseDatos();
             lblEstado.setText("Operador activo: " + operadorActual);
+            revisarCodigoRecuperacionEnUnRato();
 
             dialogo.dispose();
         };
@@ -4345,6 +4367,13 @@ public class LibroGuardiaUI extends JFrame {
      * Las claves de los servicios van cifradas con la contraseña del operador. Si este ordenador aún no tiene su llave
      * (primera vez aquí, o la contraseña se cambió en otro ordenador), se pide la contraseña una vez.
      */
+    /** Código de recuperación de la contraseña (1.93): si el operador aún no lo tiene, se crea al poco de abrir. */
+    void revisarCodigoRecuperacionEnUnRato() {
+        javax.swing.Timer t = new javax.swing.Timer(15_000, e -> radioclub.revisarCodigoRecuperacion(false));
+        t.setRepeats(false);
+        t.start();
+    }
+
     void pedirLlaveServiciosSiFalta(String op) {
         if (op == null || op.isBlank() || !Radioclub.operadorTieneClave(op) || !ClavesServicios.faltaLlave(op)) return;
         radioclub.comprobarClaveOperador(this, op, "proteger y usar las claves de tus servicios online (solo se pide una vez en este ordenador)");

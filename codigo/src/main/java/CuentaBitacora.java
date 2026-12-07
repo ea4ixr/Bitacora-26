@@ -420,6 +420,7 @@ class CuentaBitacora {
             int diplomasNuevos = descargarDiplomasNuevos(cuentas);
             if (qslNuevas + diplomasNuevos > 0) avisarLlegadas(qslNuevas, diplomasNuevos);
             java.util.List<String> sinCondiciones = new java.util.ArrayList<>();
+            Radioclub.reintentarCambiosDeCuentaPendientes(this);   // contraseñas cambiadas sin conexión (1.93)
             for (String cuenta : cuentas) {
                 String[] r = firmadoB26(cuenta, "estado", "{}");
                 if ("200".equals(r[0]) && r[1].contains("\"condiciones_al_dia\"") && !verdadJson(r[1], "condiciones_al_dia")) sinCondiciones.add(cuenta);
