@@ -320,6 +320,14 @@ final class SyncWifi {
         }
     }
 
+    /** Lo que se puede cambiar desde el móvil: las cuentas de los servicios de cada operador (sin LoTW)... */
+    private static final java.util.Set<String> CAMBIABLES_OPERADOR = java.util.Set.of(
+            "QRZ_API_KEY", "QRZ_FORZAR_INDICATIVO", "QRZ_SUBIR_AUTO", "EQSL_USER", "EQSL_PWD", "EQSL_QTH_NICK", "EQSL_SUBIR_AUTO",
+            "CLUBLOG_EMAIL", "CLUBLOG_PWD", "CLUBLOG_CALL", "CLUBLOG_SUBIR_AUTO", "HRDLOG_USER", "HRDLOG_CODE", "HRDLOG_SUBIR_AUTO",
+            "HAMQTH_USER", "HAMQTH_PWD", "HAMQTH_CALL", "HAMQTH_SUBIR_AUTO");
+    /** ...y la cuenta general de QRZ.com con la que se buscan los indicativos. */
+    private static final Map<String, String> CAMBIABLES_GENERAL = Map.of("BUSCAR_QRZ_USER", "QRZ_USER", "BUSCAR_QRZ_PWD", "QRZ_PWD");
+
     // ------------------------------------------------------------------ peticiones del móvil
 
     /** Para que el móvil compruebe que al otro lado hay un Bitácora 26 (no da ningún dato). */
@@ -409,6 +417,19 @@ final class SyncWifi {
                         ps.setString(1, op); ps.setString(2, id); ps.setString(3, l); ps.executeUpdate();
                         llegadas++;
                     }
+                }
+            }
+            // 2b. Cuentas de los servicios cambiadas en el móvil o la tablet (menos LoTW): aquí, y de aquí a mis otros ordenadores
+            Object cam = d.get("cambios");
+            if (cam instanceof Map) {
+                String preOp = "SERVICIOS_" + op.toUpperCase() + "_";
+                for (Map.Entry<String, Object> e : ((Map<String, Object>) cam).entrySet()) {
+                    String clave = e.getKey(), valor = e.getValue() == null ? "" : String.valueOf(e.getValue());
+                    String destino = CAMBIABLES_GENERAL.get(clave);
+                    if (destino == null && CAMBIABLES_OPERADOR.contains(clave)) destino = preOp + clave;
+                    if (destino == null) continue;   // lo demás (LoTW incluido) no se toca desde el móvil
+                    LibroGuardiaUI.ConfigApp.put(destino, valor);
+                    ConfigSincronizada.apuntarCambio(destino);
                 }
             }
             // 3. Lo que tiene que llevarse el móvil
