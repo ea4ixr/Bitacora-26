@@ -148,6 +148,33 @@ final class ClavesServicios {
         }
     }
 
+    /**
+     * La llave que este ordenador recuerda para el operador, si todavía vale (abre todas sus claves cifradas).
+     * null si no la recuerda o es de una contraseña anterior. (Para crear el código de recuperación sin pedir la contraseña.)
+     */
+    static SecretKey llaveValida(String op) {
+        if (op == null || op.isBlank()) return null;
+        SecretKey k = llave(op);
+        if (k == null) return null;
+        for (String d : SECRETAS.keySet()) {
+            String v = LibroGuardiaUI.ConfigApp.get(nombre(op, d), "");
+            if (cifrado(v) && descifrar(k, v) == null) return null;
+        }
+        return k;
+    }
+
+    /** Recuperación con el código: se usa esta llave si abre todas las claves cifradas (y este ordenador la recuerda). */
+    static boolean usarLlave(String op, byte[] b) {
+        if (op == null || op.isBlank() || b == null || b.length != 32) return false;
+        SecretKey k = new SecretKeySpec(b.clone(), "AES");
+        for (String d : SECRETAS.keySet()) {
+            String v = LibroGuardiaUI.ConfigApp.get(nombre(op, d), "");
+            if (cifrado(v) && descifrar(k, v) == null) return false;
+        }
+        recordar(op, k);
+        return true;
+    }
+
     /** Algo cifrado con la llave del operador (la de su contraseña). null si este ordenador no la tiene. */
     static String cifrarConLlave(String op, String texto) {
         SecretKey k = op == null || op.isBlank() ? null : llave(op);

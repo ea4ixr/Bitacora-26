@@ -4246,7 +4246,7 @@ class Radioclub {
         LibroGuardiaUI.ConfigApp.put("OPERADOR_FICHA_" + id + "_SAL", sal);
         LibroGuardiaUI.ConfigApp.put("OPERADOR_FICHA_" + id + "_CLAVE", cifrarClave(clave, sal));
         ClavesServicios.cambioDeClave(id, clave);   // las claves de sus servicios, cifradas con la contraseña nueva
-        CodigoRecuperacion.claveCambiada(id, clave);   // para poder recuperarla con el código de recuperación (1.93)
+        CodigoRecuperacion.claveConocida(id, clave);   // para poder recuperarla con el código de recuperación (1.93)
     }
 
     static boolean claveOperadorCorrecta(String id, char[] clave) {
@@ -4276,7 +4276,7 @@ class Radioclub {
         }
         if (aqui) {
             ClavesServicios.aprender(id, clave);   // este ordenador recuerda la llave de sus claves de servicios
-            CodigoRecuperacion.sesion(id, clave);   // para crear el código de recuperación sin volver a pedirla
+            CodigoRecuperacion.claveConocida(id, clave);   // el código de recuperación la guarda (cerrada) si aún no la tenía
         }
         return aqui;
     }
@@ -4430,13 +4430,13 @@ class Radioclub {
     /** Contraseña nueva con el código de recuperación: sin servidor y sin perder las claves de los servicios online. */
     private boolean recuperarConCodigo(Component padre, String id, String cuenta) {
         JTextField txt = new JTextField(16);
-        char[] vieja = null;
-        while (vieja == null) {
+        CodigoRecuperacion.Abierto ab = null;
+        while (ab == null) {
             Object[] form = {"Escribe tu código de recuperación de " + id + ":", txt,
                     "<html><font size='2' color='#8796ad'>Es como ABCD-EFGH-JKLM. Da igual con o sin guiones, en mayúsculas o minúsculas.</font></html>"};
             if (JOptionPane.showConfirmDialog(padre, form, "Código de recuperación", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return false;
-            vieja = CodigoRecuperacion.abrir(id, txt.getText());
-            if (vieja == null) JOptionPane.showMessageDialog(padre, "Ese no es el código de recuperación de " + id + ".\n\n"
+            ab = CodigoRecuperacion.abrir(id, txt.getText());
+            if (ab == null) JOptionPane.showMessageDialog(padre, "Ese no es el código de recuperación de " + id + ".\n\n"
                     + "Mira que esté completo (12 letras y números). Si tienes más de un archivo, vale el más reciente (mira la fecha «Creado»).",
                     "Código de recuperación", JOptionPane.WARNING_MESSAGE);
         }
@@ -4453,18 +4453,25 @@ class Radioclub {
             }
             break;
         }
-        ClavesServicios.aprender(id, vieja);   // la llave de la contraseña anterior: así no se pierden las claves de los servicios
+        char[] vieja = ab.clave;
+        // La llave de la contraseña anterior: así no se pierden las claves de los servicios
+        if (vieja != null) ClavesServicios.aprender(id, vieja);
+        else if (ab.llave != null) ClavesServicios.usarLlave(id, ab.llave);
         guardarClaveOperador(id, nueva);       // aquí y en «mis ordenadores»; las claves de los servicios pasan a la nueva
         LibroGuardiaUI.ConfigApp.put("OPERADOR_FICHA_" + id + "_CLAVE_OBSOLETA", "0");
         String extra = "";
-        if (conCuenta) {
+        if (conCuenta && vieja != null) {
             String r = cambiarClaveDeCuenta(cuenta, id, vieja, nueva);
             extra = r == null ? "\nTambién en tu cuenta Bitácora 26 y en la web."
                     : "PENDIENTE".equals(r) ? "\n\nTu cuenta Bitácora 26 (la web) se cambiará sola cuando haya conexión con bitacora26.es."
                     : "\n\nLa contraseña de tu cuenta Bitácora 26 (la web) no se ha podido cambiar (" + r + ").\n"
                       + "Cámbiala en la web con «He olvidado mi contraseña».";
+        } else if (conCuenta) {
+            extra = "\n\nLa contraseña de tu cuenta Bitácora 26 (la web) sigue siendo la anterior.\n"
+                    + "Si quieres cambiarla también, hazlo en la web con «He olvidado mi contraseña».";
         }
-        java.util.Arrays.fill(vieja, ' ');
+        if (vieja != null) java.util.Arrays.fill(vieja, ' ');
+        if (ab.llave != null) java.util.Arrays.fill(ab.llave, (byte) 0);
         JOptionPane.showMessageDialog(padre, "Hecho: ya tienes tu contraseña nueva." + extra, "Contraseña nueva", JOptionPane.INFORMATION_MESSAGE);
         return true;
     }
@@ -4529,38 +4536,24 @@ class Radioclub {
     }
 
     private final java.util.concurrent.atomic.AtomicBoolean revisandoRecuperacion = new java.util.concurrent.atomic.AtomicBoolean();
-    private final Set<String> recuperacionMasTarde = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /**
-     * Si el operador actual tiene contraseña y aún no tiene código de recuperación, se crea, se enseña una vez y,
-     * se guarda en un archivo (la ventana no se cierra hasta guardarlo). Con «mis ordenadores», después de sincronizar (puede que otro
+     * Si el operador actual tiene contraseña y aún no tiene código de recuperación, se crea y sale directamente la ventana
+     * «GUARDA ESTE CÓDIGO…», que no se cierra hasta guardarlo en un archivo. Con «mis ordenadores», después de sincronizar (puede que otro
      * ordenador suyo ya lo haya creado: entonces vale el mismo y no se hace otro).
      */
     void revisarCodigoRecuperacion(boolean trasSincronizar) {
         if (!SwingUtilities.isEventDispatchThread()) { SwingUtilities.invokeLater(() -> revisarCodigoRecuperacion(trasSincronizar)); return; }
         String op = app.operadorActual == null ? "" : app.operadorActual.trim().toUpperCase();
-        if (op.isEmpty() || !app.isVisible() || !operadorTieneClave(op) || CodigoRecuperacion.tiene(op) || recuperacionMasTarde.contains(op)) return;
+        if (op.isEmpty() || !app.isVisible() || !operadorTieneClave(op) || CodigoRecuperacion.tiene(op)) return;
         if (syncOpActivo(op) && !trasSincronizar) return;
+        // Sin preguntar nada: con la contraseña de esta sesión o con la llave de los servicios que este ordenador ya recuerda.
+        // Si no tiene ninguna de las dos, se crea la próxima vez que escriba su contraseña (al abrir, se vuelve a mirar).
+        char[] clave = CodigoRecuperacion.claveDeSesion(op);
+        javax.crypto.SecretKey llave = clave == null ? ClavesServicios.llaveValida(op) : null;
+        if (clave == null && llave == null) return;
         if (!revisandoRecuperacion.compareAndSet(false, true)) return;
-        boolean enMarcha = false;
-        try {
-            char[] clave = CodigoRecuperacion.claveDeSesion(op);
-            if (clave == null) {
-                Object[] ops = {"Crearlo ahora", "Más tarde"};
-                int r = JOptionPane.showOptionDialog(app, "<html><b>Nuevo: código de recuperación</b><br><br>"
-                                + "Con él podrás poner una contraseña nueva a <b>" + op + "</b> si un día se te olvida,<br>"
-                                + "aunque no haya conexión con bitacora26.es, y sin perder las claves de tus servicios online.<br><br>"
-                                + "Para crearlo hace falta tu contraseña (solo esta vez).</html>",
-                        "Código de recuperación", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, ops, ops[0]);
-                if (r != 0 || !comprobarClaveOperador(app, op, "crear tu código de recuperación")) { recuperacionMasTarde.add(op); return; }
-                clave = CodigoRecuperacion.claveDeSesion(op);
-                if (clave == null || CodigoRecuperacion.tiene(op)) { recuperacionMasTarde.add(op); return; }   // (entró con una contraseña temporal)
-            }
-            enMarcha = true;
-            crearYEnsenarCodigo(app, op, clave, () -> revisandoRecuperacion.set(false));
-        } finally {
-            if (!enMarcha) revisandoRecuperacion.set(false);
-        }
+        crearYEnsenarCodigo(app, op, clave, llave, () -> revisandoRecuperacion.set(false));
     }
 
     /** Desde la ficha del operador: un código nuevo (el anterior deja de valer). */
@@ -4578,21 +4571,21 @@ class Radioclub {
                 return;
             }
         }
-        crearYEnsenarCodigo(padre, id, clave, () -> { });
+        crearYEnsenarCodigo(padre, id, clave, null, () -> { });
     }
 
     /** Crea el código (en segundo plano) y lo enseña para guardarlo en un archivo. No va al servidor. */
-    private void crearYEnsenarCodigo(Component padre, String op, char[] clave, Runnable alTerminar) {
+    private void crearYEnsenarCodigo(Component padre, String op, char[] clave, javax.crypto.SecretKey llave, Runnable alTerminar) {
         Cursor antes = app.getCursor();
         app.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
         new Thread(() -> {
             String codigo = null;
             try {
-                codigo = CodigoRecuperacion.crear(op, clave);
+                codigo = CodigoRecuperacion.crear(op, clave, llave);
             } catch (Exception e) {
                 System.out.println("[Recuperación] no se ha podido crear el código: " + e);
             } finally {
-                java.util.Arrays.fill(clave, ' ');
+                if (clave != null) java.util.Arrays.fill(clave, ' ');
             }
             final String cod = codigo;
             SwingUtilities.invokeLater(() -> {
