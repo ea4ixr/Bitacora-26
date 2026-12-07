@@ -845,10 +845,9 @@ class CuentaBitacora {
      * Devuelve true si se puede sincronizar ahora.
      */
     boolean sincronizarPermitido() {
-        if (hayCuenta()) return true;
-        long desde = 0;
-        try { desde = Long.parseLong(LibroGuardiaUI.ConfigApp.get("SIN_CUENTA_AVISO_DESDE", "0")); } catch (Exception ignored) { }
-        return desde > 0 && System.currentTimeMillis() - desde < DIAS_SIN_CUENTA * 86_400_000L;
+        // 7-dic-2026: sincronizar (mis ordenadores por Drive, radioclub por Drive o FTP) ya NO depende de tener cuenta
+        // ni del servidor: si bitacora26.es falta, la aplicación sigue sincronizando igual.
+        return true;
     }
 
     /** Días que le quedan a quien sincronizaba sin cuenta (empieza a contar en el primer aviso). */
@@ -901,6 +900,7 @@ class CuentaBitacora {
 
     /** Al abrir: a quien ya sincronizaba sin cuenta se le avisa de los días que le quedan (y luego de que está parado). */
     void avisarSincronizarSinCuenta() {
+        if (sincronizarPermitido()) return;   // ya no hace falta cuenta para sincronizar (7-dic-2026)
         if (hayCuenta() || !(app.radioclub.syncActivo() || app.radioclub.syncOpActivo())) return;
         int dias = diasSinCuentaRestantes();
         String txt = dias > 0

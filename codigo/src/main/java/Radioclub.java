@@ -943,7 +943,7 @@ class Radioclub {
         fallosSeguidosFtp = 0;          // ha ido bien: el aviso rojo desaparece solo
         horaUltimaSyncBuena = hora;
         // Si todavía no tiene cuenta, se le recuerda con tiempo en vez de pararse de golpe un día
-        int diasCuenta = app.cuentaB26.hayCuenta() ? -1 : app.cuentaB26.diasSinCuentaRestantes();
+        int diasCuenta = -1;   // ya no hace falta cuenta para sincronizar (7-dic-2026)
         String txt = "Radioclub: sincronizado " + hora
                 + (recibidos > 0 ? " · recibidos " + recibidos : "") + (enviados > 0 ? " · enviados " + enviados : "")
                 + (pendientes > 0 ? " · " + pendientes + " pendientes" : "") + (rechazados > 0 ? " · " + rechazados + " rechazados" : "")
@@ -2467,7 +2467,6 @@ class Radioclub {
 
     /** Ventana "Sincronizar mis ordenadores" del operador (desde Editar operador). */
     void configurarSyncMisOrdenadores(Component padre, String op) {
-        if (!app.cuentaB26.exigirCuenta(padre, "sincronizar tus ordenadores")) return;
         JCheckBox chk = new JCheckBox("Sincronizar los contactos y actividades de " + op + " entre mis ordenadores",
                 "1".equals(LibroGuardiaUI.ConfigApp.get(claveSyncOp(op, "ACTIVO"), "0")));
         JTextField txtCarpeta = new JTextField(LibroGuardiaUI.ConfigApp.get(claveSyncOp(op, "CARPETA"), ""), 26);
@@ -6296,9 +6295,6 @@ class Radioclub {
             btnMapaGridRC.setEnabled(false);
         }
         JCheckBox chkCompartir = new JCheckBox("Compartir con el radioclub", "1".equals(LibroGuardiaUI.ConfigApp.get("RC_SYNC_ACTIVO", "0")));
-        chkCompartir.addActionListener(ev -> {   // compartir con el radioclub solo con cuenta
-            if (chkCompartir.isSelected() && !app.cuentaB26.exigirCuenta(chkCompartir, "compartir con el radioclub")) chkCompartir.setSelected(false);
-        });
         JCheckBox chkEsRC = new JCheckBox("Este es el ordenador del radioclub (el que administra socios, cuotas y datos)", esOrdenadorRadioclub());
         chkEsRC.setEnabled(!esOrdenadorRadioclub() && LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", "").isEmpty());   // el PC Radioclub es fijo
         JTextField txtCarpeta = new JTextField(syncPorFtp() ? carpetaDriveRadioclub() : LibroGuardiaUI.ConfigApp.get("RC_SYNC_CARPETA", ""), 24);

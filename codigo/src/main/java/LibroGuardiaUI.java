@@ -1113,10 +1113,7 @@ public class LibroGuardiaUI extends JFrame {
         btnSyncRC.setToolTipText("Envía tus contactos nuevos al radioclub y recoge los de los demás socios (también se hace solo cada 2 minutos)");
         btnSyncRC.setMargin(new Insets(2, 10, 2, 10));
         btnSyncRC.setVisible(false);
-        btnSyncRC.addActionListener(e -> {
-            if (!cuentaB26.exigirCuenta(this, "sincronizar con el radioclub")) return;
-            radioclub.sincronizarRadioclubConVentana();
-        });
+        btnSyncRC.addActionListener(e -> radioclub.sincronizarRadioclubConVentana());   // sin cuenta también (7-dic-2026)
         filaBuscar.add(btnSyncRC);
         // Ver todos los contactos, solo los de HF o solo los de CB (no borra nada: solo filtra lo que se ve)
         ButtonGroup grupoVerBanda = new ButtonGroup();
@@ -2665,7 +2662,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.91";
+    static final String VERSION_APP = "1.92";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -3665,12 +3662,11 @@ public class LibroGuardiaUI extends JFrame {
         JMenu menuArchivo = new JMenu("Archivo");
         JMenuItem itemSyncContactos = new JMenuItem("Sincronizar ordenadores");
         itemSyncContactos.setToolTipText("Contactos, actividades, QSL y diplomas recibidos: los pone igual en todos tus ordenadores");
-        itemSyncContactos.addActionListener(e -> { if (cuentaB26.exigirCuenta(this, "sincronizar tus ordenadores")) sincronizarContactosDesdeMenu(); });
+        itemSyncContactos.addActionListener(e -> sincronizarContactosDesdeMenu());   // sin cuenta también (7-dic-2026)
         menuArchivo.add(itemSyncContactos);
         JMenuItem itemSyncRadioclub = new JMenuItem("Sincronizar Datos del Radioclub");
         itemSyncRadioclub.setToolTipText("Datos del radioclub, socios, actividades, contactos y directorio CB: envía lo nuevo y recoge lo de los demás socios");
         itemSyncRadioclub.addActionListener(e -> {
-            if (!cuentaB26.exigirCuenta(this, "sincronizar con el radioclub")) return;
             if (!radioclub.syncActivo()) { sincronizarDesdeBoton(); return; }
             radioclub.sincronizarRadioclubConVentana();
         });
