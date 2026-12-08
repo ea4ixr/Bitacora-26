@@ -80,9 +80,39 @@ final class ClustersDX {
      * Espera unos segundos a que el clúster lo devuelva. Devuelve null si lo ha aceptado, o el motivo si no.
      * No llamar desde la pantalla (espera).
      */
+    // ---------------------------------------------------------------- reporte de anuncios (1.96)
+    /** Archivo «Documentos\Libro de Guardia\reporte_on_air.txt»: qué hace ON AIR y qué contesta el clúster. */
+    static File archivoReporte() {
+        return new File(System.getProperty("user.home"), "Documents" + File.separator + CarpetaDatos.NOMBRE + File.separator + "reporte_on_air.txt");
+    }
+
+    /** Apunta una línea con la hora. Si el archivo pasa de 300 KB se empieza de nuevo. */
+    static synchronized void reportar(String texto) {
+        try {
+            File f = archivoReporte();
+            if (f.length() > 300_000) f.delete();
+            String hora = new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss").format(new Date());
+            Files.writeString(f.toPath(), hora + "  " + texto + System.lineSeparator(), StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (Exception ignored) { }
+    }
+
     String anunciar(String fuenteId, double khz, String indicativoDx, String comentario) {
+        String r = anunciarSinReporte(fuenteId, khz, indicativoDx, comentario);
         Conexion c = conexiones.get(fuenteId);
-        if (c == null || !c.dentro || c.salida == null) return "no estás conectado a este clúster";
+        List<String> lineas = c == null ? List.of() : c.copiaEco();
+        reportar("ANUNCIO en " + fuenteId + ": " + String.format(Locale.ROOT, "DX %.1f %s %s", khz, indicativoDx, comentario == null ? "" : comentario)
+                + " → " + (r == null ? "aceptado (o sin queja en 8 s)" : "NO: " + r));
+        if (lineas.isEmpty()) reportar("   el clúster no ha contestado nada en 8 s");
+        for (String l : lineas) reportar("   el clúster contesta: " + l);
+        return r;
+    }
+
+    private String anunciarSinReporte(String fuenteId, double khz, String indicativoDx, String comentario) {
+        Conexion c = conexiones.get(fuenteId);
+        if (c == null) return "no hay conexión con este clúster";
+        if (!c.dentro || c.salida == null) return "no estás conectado a este clúster (conectando o cortado)";
+        c.empezarEco();
         String orden = String.format(Locale.ROOT, "DX %.1f %s %s", khz, indicativoDx.trim().toUpperCase(Locale.ROOT),
                 comentario == null ? "" : comentario.trim()).trim();
         // Solo caracteres normales (los clústeres no admiten acentos)
@@ -118,6 +148,10 @@ final class ClustersDX {
         volatile OutputStream salida;          // para anunciar
         volatile boolean dentro;               // ya ha entrado con el indicativo
         volatile String esperaDx, respuesta;   // anuncio enviado y lo que ha contestado el clúster
+        private final List<String> eco = Collections.synchronizedList(new ArrayList<>());   // todo lo que llega tras un anuncio (reporte)
+        private volatile boolean apuntandoEco;
+        void empezarEco() { eco.clear(); apuntandoEco = true; }
+        List<String> copiaEco() { apuntandoEco = false; synchronized (eco) { return new ArrayList<>(eco); } }
 
         Conexion(Fuente f, String indicativo) {
             super("ClusterDX-" + f.id());
@@ -192,6 +226,7 @@ final class ClustersDX {
                     String l = linea.toString();
                     linea.setLength(0);
                     if (l.isBlank()) continue;
+                    if (apuntandoEco && eco.size() < 40) eco.add(l.trim());
                     if (!entrado && pidePorIndicativo(l)) { mandar(out); entrado = true; continue; }
                     if (entrado && pideContrasena(l)) { mandarContrasena(out); continue; }
                     if (entrado && !historial && esPrompt(l)) { pedirHistorial(out); continue; }

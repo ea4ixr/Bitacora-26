@@ -195,6 +195,8 @@ class Cluster {
         if (!onAir && !pedirComentarioOnAir()) return;   // Cancelar: no se sale al aire
         onAir = !onAir;
         cartelOnAir.setEncendido(onAir);
+        ultimoMotivoReporte = "";
+        ClustersDX.reportar(onAir ? "===== ON AIR ENCENDIDO (versión " + LibroGuardiaUI.VERSION_APP + ") =====" : "===== ON AIR APAGADO =====");
         if (onAir) {
             ultimoEnvioOnAir = "";
             reiniciarAnunciosExternos();
@@ -358,11 +360,20 @@ class Cluster {
         if (dxOnAir != null) { ClustersDX d = dxOnAir; dxOnAir = null; app.cat.hiloCluster.submit(d::pararTodo); }
     }
 
+    private String ultimoMotivoReporte = "";
+    /** Reporte de ON AIR (1.96): apunta el motivo solo cuando cambia (se mira cada 2 s). */
+    private void motivo(String m) {
+        if (m.equals(ultimoMotivoReporte)) return;
+        ultimoMotivoReporte = m;
+        ClustersDX.reportar("ON AIR: " + m);
+    }
+
     /** Se mira cada 2 segundos mientras ON AIR esté encendido. */
     private void anunciosExternos() {
-        if (!onAir || anuncioExternoEnCurso) return;
+        if (!onAir) return;
+        if (anuncioExternoEnCurso) { motivo("esperando a que termine el anuncio anterior"); return; }
         long hz = Math.max(0, app.cat.herciosDeTexto(app.txtFreqTx.getText()));
-        if (hz <= 0) return;   // sin frecuencia no se anuncia fuera
+        if (hz <= 0) { motivo("no hay frecuencia (texto TX: «" + app.txtFreqTx.getText() + "»)"); return; }
         String banda = app.cbBanda.getSelectedItem() == null ? "" : app.cbBanda.getSelectedItem().toString();
         String modo = app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString();
         boolean cb = "CB".equalsIgnoreCase(banda);
@@ -377,9 +388,10 @@ class Cluster {
         // Al salir de CB con ON AIR encendido, se quita el anuncio del Cluster CB
         if (!cb && anunciadoEnCb) { anunciadoEnCb = false; ultimoCbClave = ""; app.cat.hiloCluster.submit(this::quitarMiAnuncioCb); }
         String clave = (hz / 1000) + "|" + modo;
-        if (!clave.equals(claveVista)) { claveVista = clave; claveVistaDesdeMs = ahora; return; }
+        if (!clave.equals(claveVista)) { claveVista = clave; claveVistaDesdeMs = ahora; motivo("frecuencia/modo nuevos: " + clave + " · actividad " + num + (actRC ? " (del radioclub: " + nombreActividadVista + ")" : " (NO es del radioclub)") + " · banda " + banda); return; }
         long quieto = ahora - claveVistaDesdeMs;
         String actividad = actRC ? nombreActividadVista : "";
+        if (!cb && !actRC) motivo("la actividad elegida no es del radioclub: en DX Fun solo se anuncian las actividades del radioclub");
         if (cb) {
             boolean cambio = !clave.equals(ultimoCbClave);
             if ((cambio && quieto >= CB_QUIETO_MS) || (!cambio && ahora - ultimoCbMs >= CB_RENOVAR_MS)) {
@@ -408,15 +420,22 @@ class Cluster {
             boolean cambio = !clave.equals(ultimoDxFunClave);
             boolean toca = ahora - ultimoDxFunMs >= DXFUN_MINIMO_MS
                     && ((cambio && quieto >= DXFUN_QUIETO_MS) || ahora - ultimoDxFunMs >= DXFUN_RENOVAR_MS);
-            if (!toca) return;
+            if (!toca) {
+                motivo(!cambio ? "DX Fun: ya anunciado en " + clave + "; se renueva a los 30 min"
+                        : quieto < DXFUN_QUIETO_MS ? "DX Fun: esperando 20 s con la frecuencia quieta"
+                        : "DX Fun: esperando (mínimo 5 min entre anuncios)");
+                return;
+            }
             String dx = app.radioclub.indicativoRcEnUso();
             String[] d = app.leerDatosOperador(app.operadorActual == null ? "" : app.operadorActual);
             String yo = d == null || d[0] == null ? "" : d[0].trim().toUpperCase(java.util.Locale.ROOT);   // quien anuncia: el operador
-            if (dx.isEmpty() || yo.isEmpty()) return;
+            if (dx.isEmpty() || yo.isEmpty()) { motivo("DX Fun: falta el indicativo del radioclub («" + dx + "») o el del operador («" + yo + "»)"); return; }
             String comentario = (actividad.isEmpty() ? comentarioOnAir : actividad);
             if (!modo.isEmpty() && (comentario + " " + modo).length() <= 30) comentario = comentario + " " + modo;
             if (comentario.length() > 30) comentario = comentario.substring(0, 30);
             ClustersDX conexion = conexionDxFun(yo);
+            motivo("DX Fun: toca anunciar " + dx + " (" + comentario + ") · conexión: "
+                    + (conexion == null ? "todavía conectando, se mira en 1 minuto" : conexion == dxOnAir ? "propia de ON AIR" : "la de la ventana Cluster o la del mapa"));
             if (conexion == null) {   // conectando: se vuelve a mirar en 1 minuto
                 ultimoDxFunMs = ahora - DXFUN_MINIMO_MS + 60_000;
                 return;
@@ -426,6 +445,7 @@ class Cluster {
             anuncioExternoEnCurso = true;
             app.cat.hiloCluster.submit(() -> {
                 try {
+                    ultimoMotivoReporte = "";
                     String r = conexion.anunciar("DXFUN", hz / 1000.0, dx, fcom);
                     boolean repetido = r != null && r.toLowerCase(java.util.Locale.ROOT).contains("dup");
                     if (r != null && !repetido) {   // no ha salido: se vuelve a probar en 1 minuto (no en 5)
