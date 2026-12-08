@@ -9203,7 +9203,7 @@ public class LibroGuardiaUI extends JFrame {
              Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery(sql)) {
             while (rs.next()) {
-                if (!radioclub.actividadVisible(rs.getInt("rc"), rs.getString("uuid"))) continue;   // no elegida para este PC
+                if (!radioclub.actividadEnDesplegable(rs.getInt("rc"), rs.getString("uuid"))) continue;   // no elegida para este PC
                 String nombreInterno = rs.getString("nombre");
                 String nombreVisible = nombreInterno;
                 int idx = nombreInterno.lastIndexOf(" #");

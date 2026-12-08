@@ -1400,6 +1400,16 @@ class Radioclub {
         return actividadesRcVisibles().contains(uuid);
     }
 
+    /**
+     * Desplegable «Actividad»: aquí cada uno ve solo las del radioclub que tiene encendidas, también el PC Radioclub y los
+     * Super Admin (8-dic-2026, Javier: «eso lo podía ver y elegir todo el mundo»). Las demás listas no cambian.
+     */
+    boolean actividadEnDesplegable(int radioclub, String uuid) {
+        if (radioclub != 1 || uuid == null || uuid.isBlank()) return true;
+        inicializarActividadesRcVisibles();
+        return actividadesRcVisibles().contains(uuid);
+    }
+
     /** Quita de la vista de este PC una actividad del radioclub (no se borra de ningún sitio). */
     void ocultarActividadRc(String uuid) {
         inicializarActividadesRcVisibles();
@@ -1457,8 +1467,7 @@ class Radioclub {
     }
 
     /** Ventana para marcar qué actividades del radioclub se ven en este PC. */
-    void elegirActividadesRadioclub() {
-        if (esOrdenadorRadioclub() || soySuperRCRapido()) return;
+    void elegirActividadesRadioclub() {   // para todos, también el PC Radioclub y los Super Admin (8-dic-2026)
         inicializarActividadesRcVisibles();
         java.util.List<Object[]> filas = new ArrayList<>();
         try (Connection c = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = c.createStatement();
