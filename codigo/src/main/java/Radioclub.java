@@ -5697,13 +5697,16 @@ class Radioclub {
             } else {
                 lblCuentaB26.setText("<html><font color='#ff7a6b'>" + r[1] + "</font></html>");
             }
+            // La ventana se ajusta al texto nuevo (antes la respuesta quedaba escondida: 8-dic-2026)
+            Window w = SwingUtilities.getWindowAncestor(lblCuentaB26);
+            if (w != null) w.pack();
         });
         JPanel filaB26 = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         filaB26.add(tUsuarioB26);
         filaB26.add(bComprobar);
-        filaB26.add(lblCuentaB26);
-        String[] et = {"Nº socio:", "Indicativo Amateur:", "Indicativo CB:", "Nombre y apellidos:", "QTH:", "Nº usuario Bitácora 26:", "Cuota:"};
-        JComponent[] cs = {tNum, tHf, tCb, tNom, tQth, filaB26, filaCuota};
+        // La respuesta va en su propia línea, debajo: así se ve siempre
+        String[] et = {"Nº socio:", "Indicativo Amateur:", "Indicativo CB:", "Nombre y apellidos:", "QTH:", "Nº usuario Bitácora 26:", "Cuenta Bitácora 26:", "Cuota:"};
+        JComponent[] cs = {tNum, tHf, tCb, tNom, tQth, filaB26, lblCuentaB26, filaCuota};
         for (int i = 0; i < et.length; i++) {
             g.gridy = i; g.gridx = 0; panel.add(new JLabel(et[i]), g);
             g.gridx = 1; panel.add(cs[i], g);
@@ -7920,6 +7923,42 @@ class Radioclub {
 
     // ===================== RADIOCLUB POR CUENTA (sin clave de invitación) =====================
     private volatile long ultimoRepartoMs;
+    /** Cuándo se buscó por última vez la cuenta de cada socio sin cuenta (para no preguntar al servidor en cada sincronización). */
+    private final Map<String, Long> cuentaBuscadaMs = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * PC Radioclub o Super Admin (8-dic-2026): los socios con indicativo de radioaficionado que aún no tienen su cuenta de
+     * Bitácora 26 apuntada (por ejemplo, la crearon después de darles de alta) se buscan solos en el servidor, como mucho
+     * cada 30 minutos cada uno. Si se encuentra, se apunta y el socio entra solo en el radioclub. Los que se dejaron «sin
+     * cuenta» a propósito («-») no se tocan, y los de solo CB necesitan su número de usuario (en CB el indicativo se repite).
+     */
+    private void completarCuentasDeSocios() {
+        List<Object[]> sinCuenta = new ArrayList<>();
+        try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT id, UPPER(TRIM(COALESCE(ind_hf,''))) FROM socios WHERE TRIM(COALESCE(cuenta,'')) = '' AND TRIM(COALESCE(ind_hf,'')) <> ''")) {
+            while (rs.next()) sinCuenta.add(new Object[]{rs.getInt(1), rs.getString(2)});
+        } catch (Exception e) {
+            return;
+        }
+        long ahora = System.currentTimeMillis();
+        boolean alguna = false;
+        for (Object[] s : sinCuenta) {
+            String hf = (String) s[1];
+            if (esIndicativoDelRadioclub(hf) || ahora - cuentaBuscadaMs.getOrDefault(hf, 0L) < 30 * 60_000L) continue;
+            cuentaBuscadaMs.put(hf, ahora);
+            String[] r = buscarCuentaSocio(hf, "", "");
+            if (r[0] == null) continue;   // aún no tiene cuenta (o no hay conexión): se vuelve a mirar más tarde
+            try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar();
+                 PreparedStatement ps = conn.prepareStatement("UPDATE socios SET cuenta = ? WHERE id = ? AND TRIM(COALESCE(cuenta,'')) = ''")) {
+                ps.setString(1, r[0]); ps.setInt(2, (Integer) s[0]);
+                if (ps.executeUpdate() > 0) {
+                    alguna = true;
+                    System.out.println("[Radioclub] cuenta de Bitácora 26 encontrada para el socio " + hf + ": " + r[0]);
+                }
+            } catch (Exception ignored) { }
+        }
+        if (alguna) sincronizarPronto();   // así los demás ordenadores también la tienen
+    }
     private volatile long ultimaRevisionSocioMs;
     private volatile boolean revisionDeSocioArrancada;
 
@@ -7935,6 +7974,7 @@ class Radioclub {
             if (!syncActivo() || !app.cuentaB26.hayCuenta() || !(soyPc || ((papelesDelServidor() || papelesEnCarpeta()) && soySuperRC()))) return;
             String yo = cuentaParaRC();
             if (yo.isEmpty()) return;
+            completarCuentasDeSocios();
             StringBuilder lista = new StringBuilder();
             int n = 0;
             try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = conn.createStatement();
