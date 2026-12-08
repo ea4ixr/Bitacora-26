@@ -511,27 +511,33 @@ final class VentanaClusters extends JFrame {
             case "15 min" -> 15; case "60 min" -> 60; case "2 horas" -> 120; case "Todo" -> 100_000; default -> 30; };
         long desde = System.currentTimeMillis() - limite * 60_000;
         List<ClustersDX.Aviso> todos = todosLosAvisos();
+        // Los operadores con ON AIR encendido están en el aire AHORA: no les afecta el filtro «Últimos» (8-dic-2026;
+        // antes, con «2 horas», desaparecían si habían encendido ON AIR hacía más tiempo)
+        Set<String> enElAire = new HashSet<>();
+        for (ClustersDX.Aviso a : cluster.avisosBitacora26()) enElAire.add(claveEnElAire(a));
+        propiosEqsl = propiosCon("EQSL_USER");
+        propiosLotw = propiosCon("LOTW_USER");
         visibles.clear();
         Set<String> vistos = new HashSet<>();
         // Los clústeres están unidos entre sí y repiten los mismos avisos: en «Todos» cada estación sale una vez
         // y en la columna Clúster se ven todos los clústeres que la han avisado
         Map<String, Set<String>> quienAvisa = new HashMap<>();
-        for (ClustersDX.Aviso a : todos) if (a.ms() >= desde) quienAvisa.computeIfAbsent(a.dx() + "|" + a.banda(), k -> new TreeSet<>()).add(a.fuente());
+        for (ClustersDX.Aviso a : todos) if (a.ms() >= desde || enElAire.contains(claveEnElAire(a))) quienAvisa.computeIfAbsent(a.dx() + "|" + a.banda(), k -> new TreeSet<>()).add(a.fuente());
         int total = 0;
         Set<String> contados = new HashSet<>();
         for (ClustersDX.Aviso a : todos) {
             if (fuentePest != null && !a.fuente().equals(fuentePest)) continue;
             if (fuentePest != null || !contados.contains(a.dx() + "|" + a.banda())) total++;
             if (fuentePest == null) contados.add(a.dx() + "|" + a.banda());
-            if (a.ms() < desde) continue;
+            if (a.ms() < desde && !enElAire.contains(claveEnElAire(a))) continue;
             if (!bandas.isEmpty() && !bandas.contains(a.banda())) continue;
             if (!modos.isEmpty() && !(modos.contains(a.modo()) || modos.contains("Fonía") && ClustersDX.esFonia(a.modo()))) continue;
             if (!conts.isEmpty() && !conts.contains(a.continente())) continue;
             if (khzBuscada > 0) { if (Math.abs(a.hz() / 1000.0 - khzBuscada) > MARGEN_KHZ) continue; }
             else if (!q.isEmpty() && !a.dx().contains(q) && !nombrePais(a).toUpperCase(Locale.ROOT).contains(q) && !a.pais().toUpperCase(Locale.ROOT).contains(q)) continue;
             if (soloNuevos.isSelected() && !esNuevo(a)) continue;
-            if (conEqsl.isSelected() && !ClustersDX.usaEqsl(a.dx())) continue;
-            if (conLotw.isSelected() && !ClustersDX.usaLotw(a.dx())) continue;
+            if (conEqsl.isSelected() && !conEqsl(a.dx())) continue;
+            if (conLotw.isSelected() && !conLotw(a.dx())) continue;
             if (soloB26.isSelected() && !a.fuente().equals("Bitácora 26")) continue;
             // En "Todos" no se repite la misma estación en la misma banda: se queda el aviso más reciente
             if (fuentePest == null && !vistos.add(a.dx() + "|" + a.banda())) continue;
@@ -543,7 +549,7 @@ final class VentanaClusters extends JFrame {
         for (ClustersDX.Aviso a : visibles) {
             modelo.addRow(new Object[]{hhmm.format(Instant.ofEpochMilli(a.ms())), frecuencia(a.hz()),
                     a.dx(), a.modo(), "", qsl(a), a.comentario(), a.avisa(),
-                    fuentePest == null ? String.join("|", quienAvisa.getOrDefault(a.dx() + "|" + a.banda(), Set.of(a.fuente()))) : a.fuente()});
+                    String.join("|", quienAvisa.getOrDefault(a.dx() + "|" + a.banda(), Set.of(a.fuente())))});   // en todas las pestañas, todos los clústeres
         }
         pie.setText("Mostrando " + visibles.size() + " de " + total + " avisos · clic en un aviso: prepara el contacto (y con CAT, la emisora) · doble clic: lo abre en QRZ.com");
         conectadoComo.setText(indicativoHf().isEmpty() ? "" : "<html>Conectado como <b><font color='#ffbe3c'>" + esc(indicativoHf()) + "</font></b></html>");
@@ -586,10 +592,40 @@ final class VentanaClusters extends JFrame {
     private String qsl(ClustersDX.Aviso a) {
         StringBuilder s = new StringBuilder();
         if (a.fuente().equals("Bitácora 26")) s.append("B26 ");
-        if (ClustersDX.usaEqsl(a.dx())) s.append("eQSL ");
-        if (ClustersDX.usaLotw(a.dx())) s.append("LoTW ");
+        if (conEqsl(a.dx())) s.append("eQSL ");
+        if (conLotw(a.dx())) s.append("LoTW ");
         return s.toString().trim();
     }
+
+    /**
+     * Indicativos de los operadores de este ordenador que tienen ese servicio (eQSL o LoTW) puesto en Servicios online.
+     * (8-dic-2026: las listas públicas tardan en recoger a quien acaba de empezar, y de eQSL solo hay la de los socios AG.)
+     */
+    private volatile Set<String> propiosEqsl = Set.of(), propiosLotw = Set.of();
+
+    private Set<String> propiosCon(String servicio) {
+        Set<String> r = new HashSet<>();
+        try {
+            for (String op : app.obtenerListaOperadores()) {
+                if (LibroGuardiaUI.datoServicio(op, servicio).isBlank()) continue;
+                String[] f = app.leerDatosOperador(op);
+                for (int i = 0; f != null && i < 2 && i < f.length; i++) if (f[i] != null && !f[i].isBlank()) r.add(f[i].trim().toUpperCase(Locale.ROOT));
+            }
+        } catch (Exception ignored) { }
+        return r;
+    }
+
+    /** ¿El indicativo (o su parte principal, p. ej. EA4IXR/P) es de uno de esos operadores? */
+    private static boolean esPropio(Set<String> propios, String dx) {
+        if (propios.isEmpty() || dx == null) return false;
+        for (String p : dx.trim().toUpperCase(Locale.ROOT).split("/")) if (propios.contains(p)) return true;
+        return false;
+    }
+
+    private static String claveEnElAire(ClustersDX.Aviso a) { return a.fuente() + "|" + a.dx() + "|" + a.hz() + "|" + a.avisa(); }
+
+    private boolean conEqsl(String dx) { return ClustersDX.usaEqsl(dx) || esPropio(propiosEqsl, dx); }
+    private boolean conLotw(String dx) { return ClustersDX.usaLotw(dx) || esPropio(propiosLotw, dx); }
 
     private String nombrePais(ClustersDX.Aviso a) {
         if (a.iso().isEmpty()) return a.pais();

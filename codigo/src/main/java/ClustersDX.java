@@ -464,7 +464,7 @@ final class ClustersDX {
 
     // ---------------------------------------------------------------------------------------------------------
     // Listas públicas de quién usa eQSL (AG) y LoTW. Se descargan como mucho una vez a la semana y se guardan en
-    // Documentos\Libro de Guardia\listas. Solo sirven para enseñar la etiqueta eQSL / LoTW en el clúster.
+    // Documentos\Libro de Guardia\listas (la de LoTW, cada día). Solo sirven para enseñar la etiqueta eQSL / LoTW en el clúster.
     private static volatile Set<String> eqsl = Set.of(), lotw = Set.of();
     private static volatile boolean listasPedidas = false;
 
@@ -509,7 +509,9 @@ final class ClustersDX {
 
     private static void bajarSiViejo(String url, Path destino) {
         try {
-            if (Files.exists(destino) && System.currentTimeMillis() - Files.getLastModifiedTime(destino).toMillis() < 7L * 86_400_000) return;
+            // LoTW la actualiza a diario: se baja cada día (8-dic-2026); la de eQSL (socios AG), cada semana como antes
+            long cada = url.contains("lotw") ? 86_400_000L : 7L * 86_400_000;
+            if (Files.exists(destino) && System.currentTimeMillis() - Files.getLastModifiedTime(destino).toMillis() < cada) return;
             java.net.http.HttpClient h = java.net.http.HttpClient.newBuilder().followRedirects(java.net.http.HttpClient.Redirect.NORMAL)
                     .connectTimeout(java.time.Duration.ofSeconds(15)).build();
             Path tmp = destino.resolveSibling(destino.getFileName() + ".tmp");
