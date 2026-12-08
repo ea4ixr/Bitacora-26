@@ -2699,7 +2699,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.94";
+    static final String VERSION_APP = "1.95";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -2960,8 +2960,14 @@ public class LibroGuardiaUI extends JFrame {
                 VersionNueva ultima = consultarUltimaVersion();
                 String minima = versionMinimaDe(ultima);
                 versionMinimaComprobada = true;
+                VersionNueva nueva = ultima == null || ultima.url().isEmpty() || compararVersiones(ultima.version(), instalada) <= 0 ? null : ultima;
                 if (minima != null && compararVersiones(instalada, minima) < 0) {
                     versionMinimaExigida = minima;
+                    if (nueva != null) {
+                        // 1.95 (8-dic-2026, Javier): por debajo de la versión mínima, sin actualizar no se puede usar el programa
+                        SwingUtilities.invokeLater(() -> actualizacionObligatoria(nueva, minima));
+                        return;
+                    }
                     SwingUtilities.invokeLater(() -> {
                         radioclub.actualizarEstadoSync("Radioclub: sin sincronizar. Actualiza el programa (hace falta la versión " + minima + ")", new Color(255, 110, 90));
                         JOptionPane.showMessageDialog(this, "Esta actualización es obligatoria para seguir compartiendo con el radioclub.\n\n"
@@ -2970,7 +2976,6 @@ public class LibroGuardiaUI extends JFrame {
                                 "Actualización obligatoria", JOptionPane.WARNING_MESSAGE);
                     });
                 }
-                VersionNueva nueva = ultima == null || ultima.url().isEmpty() || compararVersiones(ultima.version(), instalada) <= 0 ? null : ultima;
                 if (nueva != null) SwingUtilities.invokeLater(() -> preguntarActualizar(nueva));
             } catch (Exception ex) {
                 System.err.println("[ACTUALIZAR] No se ha podido comprobar si hay versión nueva: " + ex.getMessage());
@@ -3016,9 +3021,29 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     /** Pregunta si se quiere actualizar y, si se acepta, descarga e instala la versión nueva. */
-    private void preguntarActualizar(VersionNueva nueva) {
+    /**
+     * Actualización obligatoria (1.95): la versión instalada es más antigua que la mínima. La ventana no se puede cerrar:
+     * o se actualiza (el programa se cierra y se vuelve a abrir solo) o se sale. Si la actualización no sale bien, se vuelve a pedir.
+     * Sin internet no se llega aquí: el programa se puede usar (por ejemplo, en una activación portable sin cobertura).
+     */
+    private void actualizacionObligatoria(VersionNueva nueva, String minima) {
+        radioclub.actualizarEstadoSync("Radioclub: sin sincronizar. Actualiza el programa (hace falta la versión " + minima + ")", new Color(255, 110, 90));
+        while (true) preguntarActualizar(nueva, minima);
+    }
+
+    private void preguntarActualizar(VersionNueva nueva) { preguntarActualizar(nueva, null); }
+
+    /** @param minima si no es null, la actualización es obligatoria: «Salir» en vez de «Ahora no», y la ventana no se cierra con la X. */
+    private void preguntarActualizar(VersionNueva nueva, String minima) {
+        boolean obligatoria = minima != null;
         JPanel panel = new JPanel(new BorderLayout(0, 10));
-        JLabel arriba = new JLabel("<html><b>Hay una versión nueva de Bitácora 26.</b><br><br>"
+        JLabel arriba = new JLabel(obligatoria
+                ? "<html><b><font color='#e65a3c'>ACTUALIZACIÓN OBLIGATORIA</font></b><br><br>"
+                + "Para seguir usando Bitácora 26 hace falta la versión " + minima + " o una más nueva.<br>"
+                + "Sin actualizar, el programa no se puede usar.<br><br>"
+                + "Versión instalada: " + versionInstalada() + "<br>"
+                + "Versión nueva: <b>" + nueva.version() + "</b></html>"
+                : "<html><b>Hay una versión nueva de Bitácora 26.</b><br><br>"
                 + "Versión instalada: " + versionInstalada() + "<br>"
                 + "Versión nueva: <b>" + nueva.version() + "</b></html>");
         panel.add(arriba, BorderLayout.NORTH);
@@ -3034,7 +3059,7 @@ public class LibroGuardiaUI extends JFrame {
         }
         // Para actualizar hay que aceptar las condiciones de uso y la política de privacidad (como cualquier aplicación)
         JPanel abajo = new JPanel(new BorderLayout(0, 6));
-        abajo.add(new JLabel("<html>¿Quieres actualizar ahora?<br>"
+        abajo.add(new JLabel("<html>" + (obligatoria ? "" : "¿Quieres actualizar ahora?<br>")
                 + "El programa se cerrará, se actualizará y se volverá a abrir solo.<br>"
                 + "Tus contactos y tu configuración no se tocan.<br>"
                 + "Si estás anotando un contacto, guárdalo antes.</html>"), BorderLayout.NORTH);
@@ -3048,10 +3073,12 @@ public class LibroGuardiaUI extends JFrame {
         abajo.add(leer, BorderLayout.CENTER);
         abajo.add(chkCondiciones, BorderLayout.SOUTH);
         panel.add(abajo, BorderLayout.SOUTH);
-        Object[] opciones = {"Actualizar ahora", "Ahora no"};
+        Object[] opciones = {"Actualizar ahora", obligatoria ? "Salir" : "Ahora no"};
         while (true) {
-            int r = JOptionPane.showOptionDialog(this, panel, "Actualización disponible",
-                    JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE, null, opciones, opciones[0]);
+            int r = JOptionPane.showOptionDialog(this, panel, obligatoria ? "Actualización obligatoria" : "Actualización disponible",
+                    JOptionPane.YES_NO_OPTION, obligatoria ? JOptionPane.WARNING_MESSAGE : JOptionPane.QUESTION_MESSAGE, null, opciones, opciones[0]);
+            if (obligatoria && r == 1) System.exit(0);   // «Salir»: sin actualizar no se usa
+            if (obligatoria && r != 0) continue;          // la X no la cierra
             if (r != 0) return;
             if (chkCondiciones.isSelected()) break;
             JOptionPane.showMessageDialog(this, "Para actualizar tienes que aceptar las condiciones de uso y la política de privacidad.\n"
@@ -5158,6 +5185,125 @@ public class LibroGuardiaUI extends JFrame {
         dlg.setVisible(true);
     }
 
+    /**
+     * «Subir todo a LoTW» (1.95): todos los contactos del operador (menos CB y los hechos con otro indicativo, p. ej. el del
+     * radioclub) en un solo archivo que firma TQSL. TQSL no repite los que ya están en LoTW.
+     */
+    private void subirTodoLotw(Window padre, String op, String ruta, String ubic) {
+        String titulo = "Subir todo a LoTW";
+        String fallo = comprobarTqsl(ruta, ubic);
+        if (fallo != null) { JOptionPane.showMessageDialog(padre, "No se puede subir: " + fallo, titulo, JOptionPane.WARNING_MESSAGE); return; }
+        String indCert = indicativoUbicacionTqsl(ubic.trim());
+        StringBuilder adif = new StringBuilder("Bitacora 26 <ADIF_VER:5>3.1.4 <PROGRAMID:10>Bitacora26 <EOH>\n");
+        int n = 0, otros = 0;
+        try (Connection conn = DatabaseManager.conectar();
+             PreparedStatement ps = conn.prepareStatement("SELECT COALESCE(uuid,''), id FROM qsos WHERE UPPER(COALESCE(operador,'')) = ? "
+                     + "AND UPPER(COALESCE(banda,'')) <> 'CB' ORDER BY id")) {
+            ps.setString(1, op.trim().toUpperCase());
+            List<String[]> lista = new ArrayList<>();
+            try (ResultSet rs = ps.executeQuery()) { while (rs.next()) lista.add(new String[]{rs.getString(1), String.valueOf(rs.getInt(2))}); }
+            for (String[] e : lista) {
+                String uuid = e[0];
+                if (uuid.isEmpty()) {
+                    uuid = java.util.UUID.randomUUID().toString();
+                    try (PreparedStatement pu = conn.prepareStatement("UPDATE qsos SET uuid = ? WHERE id = ?")) {
+                        pu.setString(1, uuid); pu.setInt(2, Integer.parseInt(e[1])); pu.executeUpdate();
+                    }
+                }
+                String[] q = leerQsoParaSubir(uuid);
+                if (q == null) continue;
+                if (indCert != null && !indCert.equalsIgnoreCase(estacionDe(q).trim())) { otros++; continue; }
+                adif.append(registroAdif(q, estacionDe(q), null).replaceAll("<MY_GRIDSQUARE:\\d+>[^<]*", "")).append('\n');
+                n++;
+            }
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(padre, "No se ha podido leer el LOG: " + ex.getMessage(), titulo, JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        if (n == 0) {
+            JOptionPane.showMessageDialog(padre, op + " no tiene contactos para subir a LoTW (los de CB no se suben"
+                    + (otros > 0 ? ", ni los " + otros + " hechos con otro indicativo" : "") + ").", titulo, JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        if (JOptionPane.showConfirmDialog(padre, "Se van a firmar con TQSL y mandar a LoTW los " + n + " contactos de " + op + " (los de CB no"
+                        + (otros > 0 ? ", ni los " + otros + " hechos con otro indicativo" : "") + ").\n\n"
+                        + "Los que ya están en LoTW no se repiten. Si TQSL te pide la contraseña del certificado, escríbela en su ventana.\n\n¿Empezamos?",
+                titulo, JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.YES_OPTION) return;
+        JDialog dlg = new JDialog(padre, titulo, Dialog.ModalityType.APPLICATION_MODAL);
+        JProgressBar barra = new JProgressBar();
+        barra.setIndeterminate(true);
+        JLabel lbl = new JLabel("TQSL está firmando y mandando " + n + " contactos…");
+        JButton bParar = new JButton("Parar");
+        final Process[] proceso = new Process[1];
+        final boolean[] parado = {false};
+        bParar.addActionListener(e -> { parado[0] = true; bParar.setEnabled(false); Process p = proceso[0]; if (p != null) p.destroyForcibly(); });
+        JPanel pp = new JPanel(new BorderLayout(8, 8));
+        pp.setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
+        pp.add(lbl, BorderLayout.NORTH);
+        pp.add(barra, BorderLayout.CENTER);
+        JPanel abajo = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        abajo.add(bParar);
+        pp.add(abajo, BorderLayout.SOUTH);
+        dlg.setContentPane(pp);
+        dlg.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+        dlg.setSize(460, 150);
+        dlg.setLocationRelativeTo(padre);
+        final int total = n;
+        final String texto = adif.toString();
+        new Thread(() -> {
+            String resultado;
+            File tmp = null;
+            try {
+                File tqsl = buscarTqsl(ruta);
+                tmp = File.createTempFile("b26-lotw-todo-", ".adi");
+                java.nio.file.Files.writeString(tmp.toPath(), texto, StandardCharsets.UTF_8);
+                ProcessBuilder pb = new ProcessBuilder(tqsl.getPath(), "-d", "-u", "-a", "compliant", "-x", "-l", ubic.trim(), tmp.getPath());
+                pb.redirectErrorStream(true);
+                synchronized (CANDADO_TQSL) {   // TQSL de uno en uno (también con las subidas de cada contacto)
+                    Process pr = pb.start();
+                    proceso[0] = pr;
+                    StringBuilder salida = new StringBuilder();
+                    Thread lector = new Thread(() -> {
+                        try (BufferedReader br = new BufferedReader(new java.io.InputStreamReader(pr.getInputStream(), StandardCharsets.UTF_8))) {
+                            String l;
+                            while ((l = br.readLine()) != null) synchronized (salida) { salida.append(l).append('\n'); }
+                        } catch (Exception ignored) { }
+                    }, "TQSL-salida");
+                    lector.setDaemon(true);
+                    lector.start();
+                    boolean acabado = pr.waitFor(30, java.util.concurrent.TimeUnit.MINUTES);
+                    if (!acabado) pr.destroyForcibly();
+                    lector.join(2000);
+                    int cod = acabado ? pr.exitValue() : -1;
+                    String ult;
+                    synchronized (salida) { String t = salida.toString().trim(); ult = t.isEmpty() ? "" : t.substring(t.lastIndexOf('\n') + 1); }
+                    resultado = parado[0] ? "Lo has parado. Lo que TQSL ya hubiera mandado se queda en LoTW."
+                            : !acabado ? "TQSL no ha terminado en 30 minutos (¿está esperando a que escribas la contraseña del certificado?)."
+                            : switch (cod) {
+                                case 0 -> "Hecho: " + total + " contactos firmados y mandados a LoTW.";
+                                case 8 -> "Todos los contactos ya estaban en LoTW: no había nada nuevo que mandar.";
+                                case 9 -> "Hecho: se han mandado a LoTW los que faltaban (los que ya estaban no se repiten).";
+                                case 1 -> "Se ha cancelado en TQSL.";
+                                case 2 -> "LoTW ha rechazado el envío.";
+                                case 11 -> "No se puede conectar con LoTW (¿hay internet?).";
+                                default -> "TQSL ha dado un error (código " + cod + ")" + (ult.isEmpty() ? "." : ": " + recorta(ult));
+                            };
+                }
+            } catch (Exception ex) {
+                resultado = "No se ha podido lanzar TQSL: " + ex.getMessage();
+            } finally {
+                if (tmp != null) //noinspection ResultOfMethodCallIgnored
+                    tmp.delete();
+            }
+            final String fin = resultado;
+            SwingUtilities.invokeLater(() -> {
+                dlg.dispose();
+                JOptionPane.showMessageDialog(padre, fin, titulo, fin.startsWith("Hecho") || fin.startsWith("Todos") ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.WARNING_MESSAGE);
+            });
+        }, "SubirTodoLoTW").start();
+        dlg.setVisible(true);
+    }
+
     /** Mi Estación → Servicios online: una pestaña por servicio (QRZ, eQSL, Club Log, HRDLog, HamQTH). */
     private void abrirDialogoServiciosOnline() {
         JDialog dialogo = new JDialog(this, "Servicios online", true);
@@ -5212,6 +5358,21 @@ public class LibroGuardiaUI extends JFrame {
                     avanzadas.add(new JLabel(f[0]), ga);
                     ga.gridx = 1; ga.weightx = 1;
                     avanzadas.add(t, ga);
+                    if ("LOTW_TQSL".equals(f[1])) {   // 1.95: buscar tqsl.exe si no está en su sitio de siempre
+                        JButton bBuscar = new JButton("Buscar…");
+                        bBuscar.addActionListener(ev -> {
+                            JFileChooser fc = new JFileChooser();
+                            fc.setDialogTitle("¿Dónde está TQSL (tqsl.exe)?");
+                            File actual = new File(t.getText().trim());
+                            File porDefecto = new File(System.getenv().getOrDefault("ProgramFiles(x86)", "C:\\Program Files (x86)"), "TrustedQSL");
+                            if (actual.isFile()) fc.setSelectedFile(actual);
+                            else if (porDefecto.isDirectory()) fc.setCurrentDirectory(porDefecto);
+                            fc.setFileFilter(new FileNameExtensionFilter("TQSL (tqsl.exe)", "exe"));
+                            if (fc.showOpenDialog(pnl) == JFileChooser.APPROVE_OPTION) t.setText(fc.getSelectedFile().getAbsolutePath());
+                        });
+                        ga.gridx = 2; ga.weightx = 0;
+                        avanzadas.add(bBuscar, ga);
+                    }
                     campos.put(f[1], t);
                     continue;
                 }
@@ -5360,6 +5521,9 @@ public class LibroGuardiaUI extends JFrame {
                         : sube ? " · sube cada contacto" : " · no sube contactos") + "</html>");
             }
         };
+        JButton btnSubirTodoLotw = new JButton("Subir todo a LoTW");
+        btnSubirTodoLotw.setToolTipText("Firma con TQSL y manda a LoTW todos tus contactos (menos CB); los que ya están en LoTW no se repiten");
+        btnSubirTodoLotw.setVisible(false);
         JButton btnResubirQrz = new JButton("Volver a subir todo");
         btnResubirQrz.setToolTipText("Manda otra vez todos tus contactos a QRZ.com y sustituye los que ya estaban (para corregirlos)");
         btnResubirQrz.setVisible(false);
@@ -5410,6 +5574,7 @@ public class LibroGuardiaUI extends JFrame {
             cartas.show(tarjetas, nombre.isEmpty() ? "LISTA" : nombre);
             btnProbar.setVisible(!nombre.isEmpty());
             btnResubirQrz.setVisible("QRZ.COM".equals(nombre));
+            btnSubirTodoLotw.setVisible("LoTW".equalsIgnoreCase(nombre));
             if (nombre.isEmpty()) pintarEstados.run();
         };
         JPanel lista = new JPanel(new GridBagLayout());
@@ -5533,6 +5698,12 @@ public class LibroGuardiaUI extends JFrame {
             String forz = campos.containsKey("QRZ_FORZAR_INDICATIVO") ? leerCampo.apply(campos.get("QRZ_FORZAR_INDICATIVO")) : "";
             resubirTodoQrz(dialogo, opVisible[0], key, forz);
         });
+        btnSubirTodoLotw.addActionListener(e -> {
+            String ruta = campos.containsKey("LOTW_TQSL") ? leerCampo.apply(campos.get("LOTW_TQSL")) : "";
+            String ubic = campos.containsKey("LOTW_UBICACION") ? leerCampo.apply(campos.get("LOTW_UBICACION")) : "";
+            subirTodoLotw(dialogo, opVisible[0], ruta, ubic);
+        });
+        bot.add(btnSubirTodoLotw);
         bot.add(btnResubirQrz);
         bot.add(btnProbar);
         bot.add(btnCancelar);

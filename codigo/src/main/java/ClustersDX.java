@@ -149,6 +149,9 @@ final class ClustersDX {
                     motivo = "sin conexión (" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()) + ")";
                     oyente.estado(f.id(), false, motivo);
                 } finally {
+                    // Conexión cortada: ya no se puede anunciar por ella (antes seguía «dentro» y daba «Socket closed»)
+                    dentro = false;
+                    salida = null;
                     try { if (so != null) so.close(); } catch (Exception ignored) { }
                 }
                 if (!seguir) break;

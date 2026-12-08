@@ -336,8 +336,8 @@ class Cluster {
     private static final long DXFUN_QUIETO_MS = 20_000, DXFUN_MINIMO_MS = 5 * 60_000L, DXFUN_RENOVAR_MS = 30 * 60_000L;
     private String claveVista = "";            // frecuencia (kHz) y modo que se ven ahora
     private long claveVistaDesdeMs;            // desde cuándo están quietos
-    private String ultimoCbClave = "", ultimoDxFunClave = "";
-    private long ultimoCbMs, ultimoDxFunMs;
+    private volatile String ultimoCbClave = "", ultimoDxFunClave = "";
+    private volatile long ultimoCbMs, ultimoDxFunMs;
     private volatile boolean anuncioExternoEnCurso;
     private volatile boolean anunciadoEnCb;
     private volatile long idCbOnAir = -1;     // número del anuncio que ha puesto ON AIR en el Cluster CB
@@ -428,6 +428,10 @@ class Cluster {
                 try {
                     String r = conexion.anunciar("DXFUN", hz / 1000.0, dx, fcom);
                     boolean repetido = r != null && r.toLowerCase(java.util.Locale.ROOT).contains("dup");
+                    if (r != null && !repetido) {   // no ha salido: se vuelve a probar en 1 minuto (no en 5)
+                        ultimoDxFunClave = "";
+                        ultimoDxFunMs = System.currentTimeMillis() - DXFUN_MINIMO_MS + 60_000;
+                    }
                     SwingUtilities.invokeLater(() -> {
                         if (!onAir) return;
                         app.lblEstado.setText(r == null || repetido
@@ -441,8 +445,14 @@ class Cluster {
 
     /** Conexión con DX Fun ya abierta con el indicativo del operador: la de la ventana Cluster, la de debajo del mapa o una propia. null si aún se está conectando. */
     private ClustersDX conexionDxFun(String yo) {
-        if (ventanaClusters != null && ventanaClusters.isShowing() && ventanaClusters.conexiones().conectado("DXFUN")) return ventanaClusters.conexiones();
-        if (dxMini != null && miniConectado && dxMini.conectado("DXFUN")) return dxMini;
+        // Una sola conexión con DX Fun: si entran dos con el mismo indicativo, el clúster echa a una y se quitan el sitio
+        ClustersDX otra = null;
+        if (ventanaClusters != null && ventanaClusters.isShowing() && ventanaClusters.conexiones().tiene("DXFUN")) otra = ventanaClusters.conexiones();
+        else if (dxMini != null && miniConectado && dxMini.tiene("DXFUN")) otra = dxMini;
+        if (otra != null) {
+            if (dxOnAir != null) { ClustersDX d = dxOnAir; dxOnAir = null; app.cat.hiloCluster.submit(d::pararTodo); }
+            return otra.conectado("DXFUN") ? otra : null;   // conectando: se vuelve a mirar en 1 minuto
+        }
         if (dxOnAir == null) dxOnAir = new ClustersDX(new ClustersDX.Oyente() {
             @Override public void aviso(ClustersDX.Aviso a) { }
             @Override public void estado(String id, boolean ok, String texto) { }

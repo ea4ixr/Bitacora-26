@@ -4347,82 +4347,33 @@ class Radioclub {
      * «He olvidado mi contraseña»: con cuenta Bitácora 26, un código al correo de la cuenta y se pone una nueva
      * (aquí y en la cuenta, que es la misma). Sin cuenta: la contraseña temporal del radioclub.
      */
+    /**
+     * «He olvidado mi contraseña» (1.95, 8-dic-2026): solo con el código de recuperación que se guardó en un archivo.
+     * Sin correo ni servidor: así funciona igual aunque un día no haya servidor.
+     */
     private boolean recuperarClaveOperador(Component padre, String id) {
         String cuenta = app.cuentaB26.cuentaB26DeOperador(id);
-        boolean correoElegido = false;
-        if (CodigoRecuperacion.tiene(id)) {
-            Object[] ops = cuenta.isEmpty() ? new Object[]{"Tengo mi código de recuperación", "Cancelar"}
-                    : new Object[]{"Tengo mi código de recuperación", "Mandarme un código al correo", "Cancelar"};
-            int r = JOptionPane.showOptionDialog(padre, "<html>¿Cómo quieres poner una contraseña nueva a <b>" + id + "</b>?<br><br>"
-                            + "• Con tu <b>código de recuperación</b> (el del archivo que guardaste). Funciona también sin conexión.<br>"
-                            + (cuenta.isEmpty() ? "" : "• Con un código que te mandamos ahora al correo de tu cuenta Bitácora 26.") + "</html>",
-                    "He olvidado mi contraseña", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, ops, ops[0]);
-            if (r == 0) return recuperarConCodigo(padre, id, cuenta);
-            if (cuenta.isEmpty() || r != 1) return false;
-            correoElegido = true;
-        }
-        if (cuenta.isEmpty()) {
-            boolean hayRc = radioclubConfigurado() || !LibroGuardiaUI.ConfigApp.get("RADIOCLUB_NOMBRE", "").trim().isEmpty();
-            // Si el operador ES el propio radioclub, no tiene sentido decirle que le pida la contraseña al radioclub
-            if (esIndicativoDelRadioclub(id)) {
-                JOptionPane.showMessageDialog(padre,
-                        "El indicativo " + id + " es el del propio radioclub, y no tiene cuenta Bitácora 26,\n"
-                      + "así que no hay ningún correo al que mandar un código.\n\n"
-                      + "Puedes hacer esto:\n"
-                      + "  • Si eres superadministrador, entra con tu indicativo de operador y cambia ahí la contraseña\n"
-                      + "    del radioclub: Mi Estación → Radioclub → Datos del radioclub.\n"
-                      + "  • O crea una cuenta Bitácora 26 para el radioclub (Mi Estación → Operador), y la próxima vez\n"
-                      + "    se podrá recuperar con el correo.",
-                        "He olvidado mi contraseña", JOptionPane.INFORMATION_MESSAGE);
-                return false;
-            }
-            JOptionPane.showMessageDialog(padre, hayRc
-                    ? "El operador " + id + " no tiene cuenta Bitácora 26, así que no se le puede mandar un código al correo.\n\n"
-                      + "Pide a " + nombreRadioclub() + " (o a un superadministrador) una contraseña temporal:\n"
-                      + "Mi Estación → Radioclub → Socios del radioclub… → Contraseña temporal.\n"
-                      + "Con ella entras una vez y pones una contraseña nueva."
-                    : "El operador " + id + " no tiene cuenta Bitácora 26, así que no se le puede mandar un código al correo.\n\n"
-                      + "Por seguridad, sin la contraseña no se pueden cambiar sus datos.\n"
-                      + "Si creas una cuenta Bitácora 26 (Mi Estación → Operador), la próxima vez podrás recuperarla con tu correo.",
+        if (CodigoRecuperacion.tiene(id)) return recuperarConCodigo(padre, id, cuenta);
+        // Todavía sin código (no se ha llegado a crear en ningún ordenador suyo)
+        if (esIndicativoDelRadioclub(id)) {
+            JOptionPane.showMessageDialog(padre,
+                    "El indicativo " + id + " es el del propio radioclub y todavía no tiene código de recuperación.\n\n"
+                  + "Si eres superadministrador, entra con tu indicativo de operador y cambia ahí la contraseña\n"
+                  + "del radioclub: Mi Estación → Radioclub → Datos del radioclub.",
                     "He olvidado mi contraseña", JOptionPane.INFORMATION_MESSAGE);
             return false;
         }
-        String ind = app.cuentaB26.indDeCuenta(cuenta);
-        if (!correoElegido && JOptionPane.showConfirmDialog(padre, "Te mandamos un código al correo de tu cuenta Bitácora 26 (" + ind + ")\n"
-                + "para poner una contraseña nueva. ¿Seguimos?", "He olvidado mi contraseña", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return false;
-        String[] r = app.cuentaB26.postCuentas("/clave_olvidada", "{\"ind\":\"" + app.jsonTexto(ind) + "\"}");
-        if (!"200".equals(r[0])) {
-            JOptionPane.showMessageDialog(padre, ("0".equals(r[0]) ? "Sin conexión con bitacora26.es" : app.cuentaB26.errorJson(r)) + ".",
-                    "He olvidado mi contraseña", JOptionPane.WARNING_MESSAGE);
-            return false;
-        }
-        String pruebas = app.campoJson(r[1], "codigo_pruebas");   // solo en el servidor de pruebas
-        JTextField txtCodigo = new JTextField(pruebas, 10);
-        JPasswordField pf1 = new JPasswordField(16), pf2 = new JPasswordField(16);
-        while (true) {
-            Object[] form = {"Escribe el código que te ha llegado al correo:", txtCodigo, " ", "Contraseña nueva (al menos 8 caracteres):", pf1, "Repítela:", pf2,
-                    "<html><font size='2' color='#8796ad'>Será también la de tu cuenta Bitácora 26 y la de la web.</font></html>"};
-            if (JOptionPane.showConfirmDialog(padre, form, "Contraseña nueva", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return false;
-            char[] c1 = pf1.getPassword(), c2 = pf2.getPassword();
-            String falta = txtCodigo.getText().trim().isEmpty() ? "Escribe el código del correo."
-                    : c1.length < 8 ? "La contraseña tiene que tener al menos 8 caracteres."
-                    : !java.util.Arrays.equals(c1, c2) ? "Las dos contraseñas no coinciden." : null;
-            if (falta != null) { JOptionPane.showMessageDialog(padre, falta, "Contraseña nueva", JOptionPane.WARNING_MESSAGE); continue; }
-            String[] rn = app.cuentaB26.postCuentas("/clave_nueva", "{\"ind\":\"" + app.jsonTexto(ind) + "\",\"codigo\":\"" + app.jsonTexto(txtCodigo.getText().trim())
-                    + "\",\"clave\":\"" + app.jsonTexto(new String(c1)) + "\"}");
-            if (!"200".equals(rn[0])) {
-                JOptionPane.showMessageDialog(padre, ("0".equals(rn[0]) ? "Sin conexión con bitacora26.es" : app.cuentaB26.errorJson(rn)) + ".",
-                        "Contraseña nueva", JOptionPane.WARNING_MESSAGE);
-                if ("0".equals(rn[0])) return false;
-                continue;
-            }
-            guardarClaveOperador(id, c1);
-            LibroGuardiaUI.ConfigApp.put("B26_CLAVE_CAMBIO_" + cuenta, String.valueOf(System.currentTimeMillis() / 1000 + 5));
-            LibroGuardiaUI.ConfigApp.put("OPERADOR_FICHA_" + id + "_CLAVE_OBSOLETA", "0");
-            JOptionPane.showMessageDialog(padre, "Hecho: ya tienes tu contraseña nueva (aquí y en tu cuenta Bitácora 26).",
-                    "Contraseña nueva", JOptionPane.INFORMATION_MESSAGE);
-            return true;
-        }
+        boolean hayRc = radioclubConfigurado() || !LibroGuardiaUI.ConfigApp.get("RADIOCLUB_NOMBRE", "").trim().isEmpty();
+        JOptionPane.showMessageDialog(padre, hayRc
+                ? "El operador " + id + " todavía no tiene código de recuperación.\n\n"
+                  + "Pide a " + nombreRadioclub() + " (o a un superadministrador) una contraseña temporal:\n"
+                  + "Mi Estación → Radioclub → Socios del radioclub… → Contraseña temporal.\n"
+                  + "Con ella entras una vez y pones una contraseña nueva."
+                : "El operador " + id + " todavía no tiene código de recuperación.\n\n"
+                  + "Por seguridad, sin la contraseña no se pueden cambiar sus datos.\n"
+                  + "En cuanto entres con tu contraseña, Bitácora 26 te dará tu código para guardarlo.",
+                "He olvidado mi contraseña", JOptionPane.INFORMATION_MESSAGE);
+        return false;
     }
 
     // ===================== CÓDIGO DE RECUPERACIÓN (7-dic-2026, versión 1.93) =====================
@@ -4432,8 +4383,9 @@ class Radioclub {
         JTextField txt = new JTextField(16);
         CodigoRecuperacion.Abierto ab = null;
         while (ab == null) {
-            Object[] form = {"Escribe tu código de recuperación de " + id + ":", txt,
-                    "<html><font size='2' color='#8796ad'>Es como ABCD-EFGH-JKLM. Da igual con o sin guiones, en mayúsculas o minúsculas.</font></html>"};
+            Object[] form = {"<html>Escribe tu <b>código de recuperación</b> de " + id + ":</html>", txt,
+                    "<html><font size='2' color='#8796ad'>Está en el archivo «Codigo de recuperacion Bitacora 26 - " + id.replaceAll("[^A-Za-z0-9]", "-")
+                            + ".txt» que guardaste<br>(por ejemplo en Documentos). Es como ABCD-EFGH-JKLM; da igual con o sin guiones.</font></html>"};
             if (JOptionPane.showConfirmDialog(padre, form, "Código de recuperación", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return false;
             ab = CodigoRecuperacion.abrir(id, txt.getText());
             if (ab == null) JOptionPane.showMessageDialog(padre, "Ese no es el código de recuperación de " + id + ".\n\n"
