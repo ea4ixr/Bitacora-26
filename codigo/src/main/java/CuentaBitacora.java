@@ -1455,10 +1455,14 @@ class CuentaBitacora {
             {"{CB}", "\"BANDA CIUDADANA\" (solo en CB)"}, {"{CONFIRMADO}", "\"Confirmado en Bitácora 26\" (solo si lo está)"}};
 
     static File carpetaDisenoQsl(String cuenta) {
-        File f = new File(System.getProperty("user.home"), "Documents" + File.separator + CarpetaDatos.NOMBRE + File.separator + "QSL_diseno"
-                + File.separator + cuenta.replaceAll("[^A-Z0-9]", "_"));
+        File f = new File(carpetaDisenosQsl(), cuenta.replaceAll("[^A-Z0-9]", "_"));
         f.mkdirs();
         return f;
+    }
+
+    /** La carpeta con los diseños de QSL de todas las cuentas (una subcarpeta por cuenta). */
+    static File carpetaDisenosQsl() {
+        return new File(System.getProperty("user.home"), "Documents" + File.separator + CarpetaDatos.NOMBRE + File.separator + "QSL_diseno");
     }
 
     private DisenoQsl disenoQsl(String cuenta) {

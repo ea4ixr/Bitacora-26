@@ -2699,7 +2699,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.99";
+    static final String VERSION_APP = "2.00";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -3765,6 +3765,10 @@ public class LibroGuardiaUI extends JFrame {
         JMenuItem itemEmisoras = new JMenuItem("Mis emisoras");
         itemEmisoras.addActionListener(e -> cat.abrirDialogoEmisoras());
         menuEstacion.add(itemEmisoras);
+        JMenuItem itemAntenas = new JMenuItem("Mis antenas");
+        itemAntenas.setToolTipText("Tus antenas, su acoplador y los ajustes por banda");
+        itemAntenas.addActionListener(e -> MisAntenas.abrir(this));
+        menuEstacion.add(itemAntenas);
         JMenuItem itemCascada = new JMenuItem("Cascada (RTL-SDR)");
         itemCascada.addActionListener(e -> cat.abrirDialogoCascada());
         menuEstacion.add(itemCascada);
@@ -3808,6 +3812,8 @@ public class LibroGuardiaUI extends JFrame {
             }
         });
         barraMenu.add(menuCluster);
+
+        barraMenu.add(Utilidades.crearMenu(this));   // canales de CB, bandas, código Q, alfabeto, dipolo, hora, unidades
 
         JMenu menuAcercaDe = new JMenu("Ayuda");
         JMenuItem itemAprenderCw = new JMenuItem("Aprender CW…");

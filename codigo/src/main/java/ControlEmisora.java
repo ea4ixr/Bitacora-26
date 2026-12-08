@@ -205,6 +205,13 @@ public class ControlEmisora {
         return lista;
     }
 
+    /** Los nombres de mis emisoras (para «Mis antenas»). */
+    static java.util.List<String> nombresEmisoras() {
+        java.util.List<String> r = new ArrayList<>();
+        for (EmisoraConfig e : cargarEmisoras()) r.add(e.nombre);
+        return r;
+    }
+
     private static void guardarEmisoras(java.util.List<EmisoraConfig> lista) {
         StringBuilder sb = new StringBuilder();
         for (EmisoraConfig e : lista) {
@@ -1074,18 +1081,50 @@ public class ControlEmisora {
             t.start();
         });
 
-        String[] etiquetas = {"Nombre:", "Modelo:", "Conexión:"};
-        JComponent[] campos = {txtNombre, cbModelo, filaCon};
-        for (int i = 0; i < 3; i++) {
+        // ---- Antena (2.00): la de «Mis antenas» que lleva esta emisora
+        JComboBox<Object> cbAntena = new JComboBox<>();
+        final String SIN_ANTENA = "(Ninguna)", ABRIR_ANTENAS = "Mis antenas…";
+        Runnable llenarAntenas = () -> {
+            Object antes = cbAntena.getSelectedItem();
+            String idAntes = antes instanceof MisAntenas.Antena a ? a.id : actual == null ? "" : MisAntenas.antenaDeEmisora(actual.nombre);
+            cbAntena.removeAllItems();
+            cbAntena.addItem(SIN_ANTENA);
+            Object elegir = SIN_ANTENA;
+            for (MisAntenas.Antena a : MisAntenas.cargar()) {
+                cbAntena.addItem(a);
+                if (a.id.equals(idAntes)) elegir = a;
+            }
+            cbAntena.addItem(ABRIR_ANTENAS);
+            cbAntena.setSelectedItem(elegir);
+        };
+        llenarAntenas.run();
+        Object[] antenaElegida = {cbAntena.getSelectedItem()};
+        cbAntena.addActionListener(ev -> {
+            if (ABRIR_ANTENAS.equals(cbAntena.getSelectedItem())) {
+                cbAntena.setSelectedItem(antenaElegida[0]);
+                SwingUtilities.invokeLater(() -> {
+                    MisAntenas.abrir(app, SwingUtilities.getWindowAncestor(cbAntena));
+                    llenarAntenas.run();
+                    antenaElegida[0] = cbAntena.getSelectedItem();
+                });
+                return;
+            }
+            antenaElegida[0] = cbAntena.getSelectedItem();
+        });
+        cbAntena.setToolTipText("La antena que tienes conectada a esta emisora (Mi Estación → Mis antenas)");
+
+        String[] etiquetas = {"Nombre:", "Modelo:", "Antena:", "Conexión:"};
+        JComponent[] campos = {txtNombre, cbModelo, cbAntena, filaCon};
+        for (int i = 0; i < 4; i++) {
             g.gridy = i; g.gridx = 0; g.weightx = 0;
             p.add(new JLabel(etiquetas[i]), g);
             g.gridx = 1; g.weightx = 1;
             p.add(campos[i], g);
         }
-        g.gridy = 3; g.gridx = 1;
+        g.gridy = 4; g.gridx = 1;
         p.add(huecoCon, g);
         JCheckBox chkActiva = new JCheckBox("Activa (con su propia pestaña junto al MAPA)", actual == null || actual.activa);
-        g.gridy = 4; g.gridx = 0; g.gridwidth = 2;
+        g.gridy = 5; g.gridx = 0; g.gridwidth = 2;
         p.add(chkActiva, g);
         g.gridwidth = 1;
         JLabel nota = new JLabel(" ");
@@ -1123,7 +1162,7 @@ public class ControlEmisora {
         tgDirecta.addActionListener(e -> ponerNota.run());
         tgOmni.addActionListener(e -> ponerNota.run());
         ponerNota.run();
-        g.gridy = 5; g.gridx = 0; g.gridwidth = 2;
+        g.gridy = 6; g.gridx = 0; g.gridwidth = 2;
         p.add(nota, g);
         while (true) {
             int r = JOptionPane.showConfirmDialog(padre, p, actual == null ? "Añadir emisora" : "Editar emisora",
@@ -1144,6 +1183,10 @@ public class ControlEmisora {
             nueva.conexion = directa ? "D" : "O";
             nueva.puerto = cbPuerto.getSelectedItem() == null ? "" : cbPuerto.getSelectedItem().toString();
             nueva.baudios = cbBaud.getSelectedItem() == null ? 0 : (Integer) cbBaud.getSelectedItem();
+            // La antena se apunta aparte (EMISORA_ANTENA_<nombre>), así la lista de emisoras no cambia de forma
+            Object an = cbAntena.getSelectedItem();
+            if (actual != null && !actual.nombre.equals(nombre)) MisAntenas.ponerAntenaDeEmisora(actual.nombre, "");
+            MisAntenas.ponerAntenaDeEmisora(nombre, an instanceof MisAntenas.Antena a ? a.id : "");
             return nueva;
         }
     }
@@ -3385,6 +3428,19 @@ public class ControlEmisora {
             colEstado.add(c);
             colEstado.add(Box.createVerticalStrut(3));
         }
+        // El ajuste del acoplador manual (Mis antenas, 2.00): solo se ve si hay un ajuste guardado para esta banda
+        lblAcoplador = new JLabel(" ", SwingConstants.RIGHT);
+        lblAcoplador.setFont(new Font("Consolas", Font.BOLD, LibroGuardiaUI.PANTALLA_PEQUENA ? 13 : 14));
+        lblAcoplador.setForeground(app.TEMA_AMBAR);
+        lblAcoplador.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(app.TEMA_AMBAR),
+                BorderFactory.createEmptyBorder(0, 6, 0, 6)));
+        lblAcoplador.setAlignmentX(Component.RIGHT_ALIGNMENT);
+        lblAcoplador.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        lblAcoplador.setVisible(false);
+        lblAcoplador.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) { if (SwingUtilities.isLeftMouseButton(e)) MisAntenas.abrir(app); }
+        });
+        colEstado.add(lblAcoplador);
         // Cartel ON AIR (cluster): dentro del display, a la derecha de banda y modo
         app.cluster.cartelOnAir = new Cluster.CartelOnAir();
         app.cluster.cartelOnAir.setToolTipText("ON AIR: avisa al Cluster de Bitácora 26 de que estás en el aire");
@@ -3633,9 +3689,31 @@ public class ControlEmisora {
     private boolean actualizandoOffsetDesdeEmisora = false;
     private volatile long ultimoCambioOffsetMs = 0;
 
+    private JLabel lblAcoplador;
+
+    /** La línea del acoplador: el ajuste guardado más cercano a la frecuencia de TX (o nada). */
+    private void refrescarLineaAcoplador() {
+        if (lblAcoplador == null) return;
+        String[] t = null;
+        try { t = MisAntenas.lineaPantalla(app, herciosDeCampo(app.txtFreqTx)); } catch (Exception ignored) { }
+        boolean ver = t != null;
+        if (ver && !t[0].equals(lblAcoplador.getText())) { lblAcoplador.setText(t[0]); lblAcoplador.setToolTipText(t[1]); }
+        if (ver != lblAcoplador.isVisible()) {
+            lblAcoplador.setVisible(ver);
+            if (lblAcoplador.getParent() != null) lblAcoplador.getParent().revalidate();
+        }
+    }
+
+    /** Utilidades (canales de CB, bandas): pone esa frecuencia en el contacto y, con CAT, en la emisora. */
+    void irAFrecuencia(long hz) {
+        irAFrecuenciaDesdeCascada(hz);
+        ajustarBandaYModo(hz, true);
+    }
+
     void refrescarFrontal() {
         if (app.cbBanda == null || app.cbModo == null) return;
         refrescarCanalesCB();
+        refrescarLineaAcoplador();
         if (lblModeloEmisora != null) {
             String m = !app.catConectado ? "" : (modeloRig == null || modeloRig.isEmpty() || "NONE".equalsIgnoreCase(modeloRig.trim()) ? "" : modeloRig);
             if (m.startsWith("TS") || m.startsWith("TH")) m = "Kenwood " + m;

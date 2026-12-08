@@ -1104,6 +1104,11 @@ class Radioclub {
     }
 
     private int[] sincronizarArchivosMisOrdenadores(String op, java.util.function.Consumer<String> aviso) throws Exception {
+        return sincronizarArchivosMisOrdenadores(op, aviso, false);
+    }
+
+    /** soloDisenosQsl: solo las imágenes de «Diseñar mi QSL» (se hace sola en cada sincronización de mis ordenadores). */
+    private int[] sincronizarArchivosMisOrdenadores(String op, java.util.function.Consumer<String> aviso, boolean soloDisenosQsl) throws Exception {
         exigirVersionAlDia();
         LibroGuardiaUI.FtpSimple ftp = null;
         try {
@@ -1131,10 +1136,26 @@ class Radioclub {
             }
             Map<String, Long> remoto = al.lista();
             int env = 0, rec = 0;
-            Object[][] carpetas = {{"dip", CuentaBitacora.carpetaDiplomasRecibidos(), "diplomas"}, {"qsl", CuentaBitacora.carpetaQslRecibidas(), "QSL"}};
+            java.util.List<Object[]> carpetas = new ArrayList<>();
+            if (!soloDisenosQsl) {
+                carpetas.add(new Object[]{"dip", CuentaBitacora.carpetaDiplomasRecibidos(), "diplomas"});
+                carpetas.add(new Object[]{"qsl", CuentaBitacora.carpetaQslRecibidas(), "QSL"});
+            }
+            // Las imágenes de «Diseñar mi QSL» (una subcarpeta por cuenta): el diseño en sí ya viaja con la configuración
+            Set<String> subDiseno = new java.util.TreeSet<>();
+            File baseDiseno = CuentaBitacora.carpetaDisenosQsl();
+            File[] subs = baseDiseno.listFiles(File::isDirectory);
+            if (subs != null) for (File x : subs) if (x.getName().matches("[A-Z0-9_]{1,40}")) subDiseno.add(x.getName());
+            for (String n : remoto.keySet()) {
+                if (!n.startsWith("arch_qsld_")) continue;
+                int k = n.indexOf("__", 10);
+                if (k > 10 && n.substring(10, k).matches("[A-Z0-9_]{1,40}")) subDiseno.add(n.substring(10, k));
+            }
+            for (String sub : subDiseno) carpetas.add(new Object[]{"qsld_" + sub, new File(baseDiseno, sub), "diseño de QSL"});
             for (Object[] c : carpetas) {
                 String pre = "arch_" + c[0] + "__";
                 File loc = (File) c[1];
+                if (!loc.isDirectory() && !loc.mkdirs()) continue;
                 File[] fs = loc.listFiles(File::isFile);
                 Set<String> locales = new HashSet<>();
                 if (fs != null) for (File x : fs) locales.add(x.getName());
@@ -1815,17 +1836,49 @@ class Radioclub {
             return;
         }
         if (!syncOpPorFtp(op)) {
-            if (sincronizarMisOrdenadoresEnCarpeta(op, new File(carpetaBaseSyncOp(LibroGuardiaUI.ConfigApp.get(claveSyncOp(op, "CARPETA"), ""), op))))
+            if (sincronizarMisOrdenadoresEnCarpeta(op, new File(carpetaBaseSyncOp(LibroGuardiaUI.ConfigApp.get(claveSyncOp(op, "CARPETA"), ""), op)))) {
                 revisarCodigoRecuperacionEnUnRato();
+                disenosQslAMisOrdenadores(op);
+            }
             return;
         }
+        boolean bien = false;
         try (LibroGuardiaUI.FtpSimple ftp = abrirFtpOp(op)) {
             File espejo = carpetaEspejoFtpOp(op);
             File dir = new File(espejo, nombreCarpetaSyncOp(op));
             traerDelFtpA(ftp, dir);
-            if (sincronizarMisOrdenadoresEnCarpeta(op, espejo)) { llevarAlFtpDesde(ftp, dir); revisarCodigoRecuperacionEnUnRato(); }
+            if (sincronizarMisOrdenadoresEnCarpeta(op, espejo)) { llevarAlFtpDesde(ftp, dir); revisarCodigoRecuperacionEnUnRato(); bien = true; }
         } catch (Exception ex) {
             actualizarEstadoSyncOp("Mis ordenadores (FTP): " + (ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage()), new Color(255, 110, 90));
+        }
+        if (bien) disenosQslAMisOrdenadores(op);
+    }
+
+    private static long ultimosDisenosQslMs = 0;
+    private static long ultimaFechaDisenosQsl = -1;
+
+    /**
+     * Las imágenes de «Diseñar mi QSL» (fondos, logos) van solas a mis otros ordenadores (versión 2.00):
+     * antes solo viajaba el diseño (textos y posiciones) y en el portátil faltaba el fondo. Se mira como mucho cada
+     * 10 minutos, o en seguida si en este ordenador ha cambiado algo de la carpeta. Si falla, no molesta.
+     */
+    private void disenosQslAMisOrdenadores(String op) {
+        long fecha = 0;
+        File[] subs = CuentaBitacora.carpetaDisenosQsl().listFiles(File::isDirectory);
+        if (subs != null) for (File d : subs) {
+            fecha = Math.max(fecha, d.lastModified());
+            File[] fs = d.listFiles(File::isFile);
+            if (fs != null) for (File x : fs) fecha = Math.max(fecha, x.lastModified() + x.length());
+        }
+        long ahora = System.currentTimeMillis();
+        if (fecha == ultimaFechaDisenosQsl && ahora - ultimosDisenosQslMs < 10 * 60_000L) return;
+        try {
+            int[] r = sincronizarArchivosMisOrdenadores(op, t -> { }, true);
+            ultimosDisenosQslMs = ahora;
+            ultimaFechaDisenosQsl = fecha;
+            if (r[1] > 0) System.out.println("Mis ordenadores: " + r[1] + " imágenes de diseño de QSL recibidas");
+        } catch (Exception ex) {
+            System.err.println("Mis ordenadores: imágenes de diseño de QSL: " + ex.getMessage());
         }
     }
 
