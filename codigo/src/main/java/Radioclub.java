@@ -1194,29 +1194,35 @@ class Radioclub {
     /** Los datos de una QSL recibida (su fila en la base de datos), en texto, para llevarla a otro ordenador. */
     private static String datosQslRecibida(String fichero) {
         try (Connection c = LibroGuardiaUI.DatabaseManager.conectar(); PreparedStatement ps = c.prepareStatement(
-                "SELECT de, cuenta, minuto, banda, modo, COALESCE(uuid_contacto,''), llegada FROM qsl_recibidas WHERE fichero = ? OR fichero LIKE ? LIMIT 1")) {
-            ps.setString(1, fichero); ps.setString(2, "%" + fichero);
+                "SELECT de, cuenta, minuto, banda, modo, COALESCE(uuid_contacto,''), llegada, COALESCE(origen,'') FROM qsl_recibidas "
+                + "WHERE LOWER(fichero) = LOWER(?) OR fichero LIKE ? OR fichero LIKE ? LIMIT 1")) {
+            ps.setString(1, fichero); ps.setString(2, "%\\" + fichero); ps.setString(3, "%/" + fichero);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) return null;
                 java.util.SortedMap<String, String> m = new java.util.TreeMap<>();
                 m.put("de", rs.getString(1)); m.put("cuenta", rs.getString(2)); m.put("minuto", String.valueOf(rs.getLong(3)));
                 m.put("banda", rs.getString(4)); m.put("modo", rs.getString(5)); m.put("uuid", rs.getString(6)); m.put("llegada", String.valueOf(rs.getLong(7)));
+                if (!rs.getString(8).isEmpty()) m.put("origen", rs.getString(8));   // eQSL o Carpeta: que no pase por una de Bitácora 26
                 return codificar(m);
             }
         } catch (Exception e) { return null; }
     }
 
-    /** Apunta en la base de datos una QSL que ha llegado de otro ordenador (si no estaba ya). */
+    /**
+     * Apunta en la base de datos una QSL que ha llegado de otro ordenador (si no estaba ya). Solo con el nombre del
+     * fichero, como todas las demás (2.01: antes se apuntaba la ruta entera y la QSL no se podía ver).
+     */
     private static void ponerQslRecibida(String fichero, String datos) {
         try (Connection c = LibroGuardiaUI.DatabaseManager.conectar()) {
-            String ruta = new File(CuentaBitacora.carpetaQslRecibidas(), fichero).getAbsolutePath();
-            try (PreparedStatement ps = c.prepareStatement("SELECT 1 FROM qsl_recibidas WHERE fichero = ? OR fichero LIKE ?")) {
-                ps.setString(1, ruta); ps.setString(2, "%" + fichero);
+            try (PreparedStatement ps = c.prepareStatement("SELECT 1 FROM qsl_recibidas WHERE LOWER(fichero) = LOWER(?) OR fichero LIKE ? OR fichero LIKE ?")) {
+                ps.setString(1, fichero); ps.setString(2, "%\\" + fichero); ps.setString(3, "%/" + fichero);
                 try (ResultSet rs = ps.executeQuery()) { if (rs.next()) return; }
             }
             Map<String, String> m = decodificar(datos.trim());
-            try (PreparedStatement ps = c.prepareStatement("INSERT INTO qsl_recibidas (fichero, de, cuenta, minuto, banda, modo, uuid_contacto, llegada, vista) VALUES (?,?,?,?,?,?,?,?,1)")) {
-                ps.setString(1, ruta); ps.setString(2, m.getOrDefault("de", "")); ps.setString(3, m.getOrDefault("cuenta", ""));
+            String origen = m.getOrDefault("origen", "");
+            if (origen.isEmpty() && fichero.startsWith("eQSL_")) origen = "eQSL";
+            try (PreparedStatement ps = c.prepareStatement("INSERT INTO qsl_recibidas (fichero, de, cuenta, minuto, banda, modo, uuid_contacto, llegada, vista, origen) VALUES (?,?,?,?,?,?,?,?,1,?)")) {
+                ps.setString(1, fichero); ps.setString(9, origen); ps.setString(2, m.getOrDefault("de", "")); ps.setString(3, m.getOrDefault("cuenta", ""));
                 ps.setLong(4, Long.parseLong(m.getOrDefault("minuto", "0"))); ps.setString(5, m.getOrDefault("banda", "")); ps.setString(6, m.getOrDefault("modo", ""));
                 ps.setString(7, m.getOrDefault("uuid", "")); ps.setLong(8, Long.parseLong(m.getOrDefault("llegada", String.valueOf(System.currentTimeMillis()))));
                 ps.executeUpdate();
@@ -1858,14 +1864,19 @@ class Radioclub {
     private static long ultimaFechaDisenosQsl = -1;
 
     /**
-     * Las imágenes de «Diseñar mi QSL» (fondos, logos) van solas a mis otros ordenadores (versión 2.00):
-     * antes solo viajaba el diseño (textos y posiciones) y en el portátil faltaba el fondo. Se mira como mucho cada
-     * 10 minutos, o en seguida si en este ordenador ha cambiado algo de la carpeta. Si falla, no molesta.
+     * Los archivos van solos a mis otros ordenadores: las imágenes de «Diseñar mi QSL» (2.00) y, desde la 2.01, también
+     * las QSL y los diplomas recibidos (antes solo con Archivo → Sincronizar ordenadores, y si no se pulsaba, una QSL
+     * de Bitácora 26 solo estaba en el ordenador que la bajó). Solo añade, nunca borra. Se mira como mucho cada
+     * 10 minutos, o en seguida si en este ordenador ha cambiado algo de esas carpetas. Si falla, no molesta.
      */
     private void disenosQslAMisOrdenadores(String op) {
         long fecha = 0;
+        java.util.List<File> carpetas = new ArrayList<>();
         File[] subs = CuentaBitacora.carpetaDisenosQsl().listFiles(File::isDirectory);
-        if (subs != null) for (File d : subs) {
+        if (subs != null) carpetas.addAll(java.util.Arrays.asList(subs));
+        carpetas.add(CuentaBitacora.carpetaQslRecibidas());
+        carpetas.add(CuentaBitacora.carpetaDiplomasRecibidos());
+        for (File d : carpetas) {
             fecha = Math.max(fecha, d.lastModified());
             File[] fs = d.listFiles(File::isFile);
             if (fs != null) for (File x : fs) fecha = Math.max(fecha, x.lastModified() + x.length());
@@ -1873,12 +1884,12 @@ class Radioclub {
         long ahora = System.currentTimeMillis();
         if (fecha == ultimaFechaDisenosQsl && ahora - ultimosDisenosQslMs < 10 * 60_000L) return;
         try {
-            int[] r = sincronizarArchivosMisOrdenadores(op, t -> { }, true);
+            int[] r = sincronizarArchivosMisOrdenadores(op, t -> { }, false);
             ultimosDisenosQslMs = ahora;
             ultimaFechaDisenosQsl = fecha;
-            if (r[1] > 0) System.out.println("Mis ordenadores: " + r[1] + " imágenes de diseño de QSL recibidas");
+            if (r[1] > 0) System.out.println("Mis ordenadores: " + r[1] + " archivos recibidos (QSL, diplomas, diseños de QSL)");
         } catch (Exception ex) {
-            System.err.println("Mis ordenadores: imágenes de diseño de QSL: " + ex.getMessage());
+            System.err.println("Mis ordenadores: archivos: " + ex.getMessage());
         }
     }
 

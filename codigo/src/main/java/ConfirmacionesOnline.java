@@ -270,7 +270,8 @@ final class ConfirmacionesOnline {
     }
 
     private static boolean yaTengoImagen(Connection conn, Qso q) {
-        try (PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM qsl_recibidas WHERE origen = 'eQSL' AND de = ? AND minuto = ? AND LOWER(banda) = ?")) {
+        // 2.01: también las que llegaron de mis otros ordenadores (fichero eQSL_...), así no se baja la misma dos veces
+        try (PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM qsl_recibidas WHERE (origen = 'eQSL' OR fichero LIKE 'eQSL%') AND de = ? AND minuto = ? AND LOWER(banda) = ?")) {
             ps.setString(1, q.call); ps.setLong(2, q.minuto); ps.setString(3, q.banda.toLowerCase());
             try (ResultSet rs = ps.executeQuery()) { return rs.next() && rs.getInt(1) > 0; }
         } catch (Exception e) {

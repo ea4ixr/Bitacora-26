@@ -2699,7 +2699,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.00";
+    static final String VERSION_APP = "2.01";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -14297,6 +14297,7 @@ public class LibroGuardiaUI extends JFrame {
                         + "minuto INTEGER, banda TEXT, modo TEXT, uuid_contacto TEXT DEFAULT '', llegada INTEGER, vista INTEGER DEFAULT 0)"); } catch (Exception ignored) {}
                 // De dónde vino la QSL: '' = Bitácora 26, 'eQSL' = bajada de eQSL.cc
                 try { stmt.execute("ALTER TABLE qsl_recibidas ADD COLUMN origen TEXT DEFAULT ''"); } catch (Exception ignored) {}
+                CuentaBitacora.arreglarQslApuntadas(conn);   // 2.01: rutas enteras de otro ordenador y eQSL sin su origen
                 // Al borrar un contacto ya subido, se apunta para quitarlo también del servidor
                 try { stmt.execute("CREATE TRIGGER IF NOT EXISTS b26_al_borrar AFTER DELETE ON qsos WHEN COALESCE(OLD.b26_sub,0) = 1 AND COALESCE(OLD.uuid,'') <> '' "
                         + "BEGIN INSERT OR REPLACE INTO b26_borrados (uuid, cuenta) VALUES (OLD.uuid, COALESCE(OLD.b26_cuenta,'')); END"); } catch (Exception ignored) {}

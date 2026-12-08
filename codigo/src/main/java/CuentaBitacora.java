@@ -2324,6 +2324,43 @@ class CuentaBitacora {
     }
 
     /** Carpeta donde se guardan las QSL que llegan: Documentos\Libro de Guardia\QSL */
+    /**
+     * El fichero de una QSL recibida. En la base de datos va solo el nombre; hasta la 2.01, las que llegaban de mis otros
+     * ordenadores se apuntaban con la ruta entera (C:\\Users\\...): así también se encuentran, y si la ruta era la de otro
+     * ordenador (otro usuario de Windows), se busca el mismo nombre en la carpeta QSL de este.
+     */
+    static File ficheroQsl(String fichero) {
+        String f = fichero == null ? "" : fichero.trim();
+        File tal = new File(f);
+        if (tal.isAbsolute() && tal.isFile()) return tal;
+        return new File(carpetaQslRecibidas(), soloNombre(f));
+    }
+
+    /** El nombre del fichero sin la carpeta (vale para rutas de Windows aunque se mire desde otro sistema). */
+    static String soloNombre(String ruta) {
+        String r = ruta == null ? "" : ruta;
+        int k = Math.max(r.lastIndexOf('\\'), r.lastIndexOf('/'));
+        return k >= 0 ? r.substring(k + 1) : r;
+    }
+
+    /**
+     * Arreglo de la 2.01 (al abrir el programa, no borra nada): las QSL que llegaron de mis otros ordenadores se apuntaron
+     * con la ruta entera y no se veían; se dejan con solo el nombre. Y las de eQSL que llegaron así se marcan como eQSL,
+     * para no volver a bajarlas (de ahí venían las repetidas «_2», «_3»).
+     */
+    static void arreglarQslApuntadas(Connection conn) {
+        try (Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT id, fichero FROM qsl_recibidas WHERE fichero LIKE '%\\%' OR fichero LIKE '%/%'");
+             PreparedStatement up = conn.prepareStatement("UPDATE qsl_recibidas SET fichero = ? WHERE id = ?")) {
+            List<Object[]> l = new ArrayList<>();
+            while (rs.next()) l.add(new Object[]{rs.getInt(1), soloNombre(rs.getString(2))});
+            for (Object[] x : l) { up.setString(1, (String) x[1]); up.setInt(2, (Integer) x[0]); up.executeUpdate(); }
+        } catch (Exception ignored) { }
+        try (Statement st = conn.createStatement()) {
+            st.executeUpdate("UPDATE qsl_recibidas SET origen = 'eQSL' WHERE COALESCE(origen,'') = '' AND fichero LIKE 'eQSL\\_%' ESCAPE '\\'");
+        } catch (Exception ignored) { }
+    }
+
     static File carpetaQslRecibidas() {
         File f = new File(System.getProperty("user.home"), "Documents" + File.separator + CarpetaDatos.NOMBRE + File.separator + "QSL");
         f.mkdirs();
@@ -2729,6 +2766,27 @@ class CuentaBitacora {
                         rs.getString(10), String.valueOf(rs.getLong(4)), rs.getString(11)});
             }
         } catch (Exception ignored) { }
+        // 2.01: la misma QSL repetida (misma estación, minuto, banda y origen, por ejemplo «_2» y «_3» de eQSL) sale una
+        // sola vez: la primera cuyo fichero se puede abrir. No se borra nada: los ficheros siguen en la carpeta.
+        java.util.Set<String> todasConocidas = new java.util.HashSet<>();
+        for (String[] f : filas) todasConocidas.add(soloNombre(f[1]).toLowerCase(java.util.Locale.ROOT));
+        {
+            Map<String, String[]> una = new java.util.LinkedHashMap<>();
+            List<String[]> sinClave = new ArrayList<>();
+            for (String[] f : filas) {
+                if (f[10] == null || "0".equals(f[10])) { sinClave.add(f); continue; }
+                String k = f[2] + "|" + f[10] + "|" + String.valueOf(f[4]).toLowerCase(java.util.Locale.ROOT) + "|" + (f.length > 11 ? f[11] : "");
+                String[] ya = una.get(k);
+                if (ya == null || (!ficheroQsl(ya[1]).isFile() && ficheroQsl(f[1]).isFile())) una.put(k, f);
+            }
+            java.util.Set<String[]> quedan = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            quedan.addAll(una.values());
+            quedan.addAll(sinClave);
+            List<String[]> ordenadas = new ArrayList<>();
+            for (String[] f : filas) if (quedan.contains(f)) ordenadas.add(f);   // mismo orden (las más nuevas arriba)
+            filas.clear();
+            filas.addAll(ordenadas);
+        }
         if (soloDe != null) {
             String[] encontrada = null;
             for (String[] f : filas) if (f[9].equals(soloDe)) { encontrada = f; break; }
@@ -2755,7 +2813,7 @@ class CuentaBitacora {
         }
         // Además de las que llegan por Bitácora 26, cualquier imagen que pongas tú en la carpeta (por ejemplo las de eQSL)
         java.util.Set<String> conocidas = new java.util.HashSet<>();
-        for (String[] f : filas) conocidas.add(f[1].toLowerCase(java.util.Locale.ROOT));
+        conocidas.addAll(todasConocidas);
         File[] sueltas = carpetaQslRecibidas().listFiles((dir, n) -> {
             String x = n.toLowerCase(java.util.Locale.ROOT);
             return (x.endsWith(".jpg") || x.endsWith(".jpeg") || x.endsWith(".png") || x.endsWith(".gif") || x.endsWith(".pdf")) && !conocidas.contains(x);
@@ -2790,7 +2848,7 @@ class CuentaBitacora {
         bVer.addActionListener(e -> {
             String[] f = elegida.get();
             if (f == null) return;
-            File fich = new File(carpetaQslRecibidas(), f[1]);
+            File fich = ficheroQsl(f[1]);
             try { Desktop.getDesktop().open(fich); } catch (Exception ex) { verQslRecibida(d, f); }
         });
         t.addMouseListener(new MouseAdapter() {
@@ -2810,7 +2868,7 @@ class CuentaBitacora {
         t.getSelectionModel().addListSelectionListener(ev -> {
             if (ev.getValueIsAdjusting() || t.getSelectedRow() < 0) return;
             String[] f = filas.get(t.convertRowIndexToModel(t.getSelectedRow()));
-            File fich = new File(carpetaQslRecibidas(), f[1]);
+            File fich = ficheroQsl(f[1]);
             int yo = ++pedido[0];
             vista.setIcon(null);
             vista.setText("Cargando…");
@@ -2826,7 +2884,7 @@ class CuentaBitacora {
         bBorrar.addActionListener(e -> {
             String[] f = elegida.get();
             if (f == null || JOptionPane.showConfirmDialog(d, "¿Borrar de tu ordenador la QSL de " + f[2] + "?", "QSL recibidas", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
-            new File(carpetaQslRecibidas(), f[1]).delete();
+            ficheroQsl(f[1]).delete();
             try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar(); PreparedStatement ps = conn.prepareStatement("DELETE FROM qsl_recibidas WHERE LOWER(fichero) = ?")) {
                 ps.setString(1, f[1].toLowerCase(java.util.Locale.ROOT)); ps.executeUpdate();
             } catch (Exception ignored) { }
@@ -2859,7 +2917,7 @@ class CuentaBitacora {
                         "Asociar al contacto", JOptionPane.QUESTION_MESSAGE, null, opciones, opciones[0]);
                 if (el == null) return;
                 int k = java.util.Arrays.asList(opciones).indexOf(el);
-                asociarFichero(conn, new File(carpetaQslRecibidas(), f[1]), ind, qs.get(k));
+                asociarFichero(conn, ficheroQsl(f[1]), ind, qs.get(k));
                 if (!"-1".equals(f[0]) && !"Carpeta".equals(f.length > 11 ? f[11] : "")) {   // una de Bitácora 26 o eQSL sin contacto: se une sin duplicarla
                     try (PreparedStatement ps = conn.prepareStatement("DELETE FROM qsl_recibidas WHERE LOWER(fichero) = ? AND origen = 'Carpeta'");
                          PreparedStatement up = conn.prepareStatement("UPDATE qsl_recibidas SET uuid_contacto = ? WHERE id = ?")) {
@@ -2904,7 +2962,7 @@ class CuentaBitacora {
 
     private void verQslRecibida(Component padre, String[] f) {
         try {
-            BufferedImage b = ImageIO.read(new File(carpetaQslRecibidas(), f[1]));
+            BufferedImage b = ImageIO.read(ficheroQsl(f[1]));
             if (b == null) throw new Exception();
             int factor = b.getWidth() < 500 ? 2 : 1;   // las de 72 ppp (pequeñas) se ven al doble
             JLabel l = new JLabel(new ImageIcon(b.getScaledInstance(b.getWidth() * factor, b.getHeight() * factor, Image.SCALE_SMOOTH)));
