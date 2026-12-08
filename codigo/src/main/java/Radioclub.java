@@ -2746,12 +2746,22 @@ class Radioclub {
     //    siempre aunque el servidor desaparezca.
 
     /** Llave pública del notario (la del servidor de Bitácora 26). */
-    static final String NOTARIO_PUB = "";
+    static final String NOTARIO_PUB = "MCowBQYDK2VwAyEAUyG7dzCOMNBuXKcwdBuwI3UbX9n1yY/v/XU5/gDqatE=";
     private static final Set<String> TIPOS_CARGOS = Set.of("PERS", "LLAVE", "PAPEL", "NOTARIO");
+
+    /**
+     * Decisión de Javier (8-dic-2026): CHARLIE SIERRA 26 (y cualquier radioclub cuya carpeta está en bitacora26.es, el
+     * servidor que él paga) sigue con los cargos en el servidor, como siempre: va mejor. Los cargos en la carpeta son para
+     * los DEMÁS radioclubs, que no deben depender del servidor.
+     */
+    static boolean cargosPorServidorB26() {
+        if (!syncPorFtp()) return false;
+        return LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", "").trim().toLowerCase().contains("bitacora26.es");
+    }
 
     /** ¿Los cargos de este radioclub ya van en su carpeta (y no en el servidor)? */
     static boolean papelesEnCarpeta() {
-        return "1".equals(LibroGuardiaUI.ConfigApp.get("RC_PAPELES_CARPETA", ""));
+        return !cargosPorServidorB26() && "1".equals(LibroGuardiaUI.ConfigApp.get("RC_PAPELES_CARPETA", ""));
     }
 
     private static long desdeCargosEnCarpeta() {
@@ -2759,7 +2769,7 @@ class Radioclub {
     }
 
     private static void pasarACargosEnCarpeta() {
-        if (papelesEnCarpeta()) return;
+        if (papelesEnCarpeta() || cargosPorServidorB26()) return;
         LibroGuardiaUI.ConfigApp.put("RC_PAPELES_CARPETA_DESDE", String.valueOf(System.currentTimeMillis()));
         LibroGuardiaUI.ConfigApp.put("RC_PAPELES_CARPETA", "1");
         System.out.println("[Radioclub] los cargos ya van en la carpeta del radioclub (sin servidor)");
@@ -2862,7 +2872,7 @@ class Radioclub {
 
     /** Lo que llega de la carpeta: notas de cargos. 1 = aplicada, 0 = falta algo, -1 = no vale, 2 = ya estaba. */
     private int aplicarLineaCargos(Connection conn, String tipo, String clave, boolean borrar, String d, String dev, long f) throws Exception {
-        if (borrar) return 2;
+        if (borrar || cargosPorServidorB26()) return 2;   // en CHARLIE SIERRA 26 los cargos los dice el servidor: estas notas no cuentan
         java.util.SortedMap<String, String> x = decodificar(d);
         if (tipo.equals("PAPEL")) {
             if (LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", "").isEmpty()) return 0;   // aún no sé cuál es el PC Radioclub
@@ -2979,8 +2989,20 @@ class Radioclub {
     private static String papelEnCarpeta(Connection conn, String dev, long f) {
         String p = papelDeLlave(conn, llaveDeOrdenador(conn, dev, f), f);
         // Lo firmado antes de pasar a la carpeta sigue valiendo como lo decía el servidor (copia guardada aquí)
-        if ("SOCIO".equals(p) && papelesDelServidor() && f < desdeCargosEnCarpeta()) p = papelEnServidor(conn, dev, f);
+        if ("SOCIO".equals(p) && f < desdeCargosEnCarpeta()) p = papelesDelServidor() ? papelEnServidor(conn, dev, f) : papelAntiguo(conn, dev, f);
         return p;
+    }
+
+    /** Papel con los cargos antiguos por ordenador (los de la contraseña del cargo), para lo firmado antes de pasar a la carpeta. */
+    private static String papelAntiguo(Connection conn, String dev, long f) {
+        String r = "SOCIO";
+        try (PreparedStatement ps = conn.prepareStatement("SELECT COALESCE(rol,'ADMIN') FROM rc_admins WHERE dev = ? AND desde <= ? AND (hasta = 0 OR hasta >= ?)")) {
+            ps.setString(1, dev); ps.setLong(2, f); ps.setLong(3, f);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) { if ("SUPER".equals(rs.getString(1))) return "SUPER"; r = "ADMIN"; }
+            }
+        } catch (Exception ignored) { }
+        return r;
     }
 
     /** Papel actual de cada persona según la carpeta: indicativo o cuenta (sin el «-número» de CB) -> SUPER / ADMIN. */
@@ -3040,7 +3062,14 @@ class Radioclub {
      */
     void prepararCargos() {
         synchronized (candadoPapeles) {
-            if (!papelesEnCarpeta()) traerPapelesDelServidorAhora();
+            // CHARLIE SIERRA 26 (carpeta en bitacora26.es): los cargos, por el servidor, como siempre
+            if (cargosPorServidorB26()) { traerPapelesDelServidorAhora(); return; }
+            // Los demás radioclubs: sin servidor. Si ya tenían cargos en el servidor, se siguen pidiendo hasta tener la nota
+            // de notario; si no, van directamente en la carpeta (los nombra el PC Radioclub)
+            if (!papelesEnCarpeta()) {
+                if (papelesDelServidor()) traerPapelesDelServidorAhora();
+                else pasarACargosEnCarpeta();
+            }
             if (!syncActivo() || esOrdenadorRadioclub()) return;   // el PC Radioclub es la raíz: no necesita cargo
             java.security.KeyPair pk = llavePersonal();
             if (pk == null) return;
