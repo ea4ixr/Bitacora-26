@@ -2699,7 +2699,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "1.96";
+    static final String VERSION_APP = "1.97";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -14307,6 +14307,11 @@ public class LibroGuardiaUI extends JFrame {
                 // Admin en cualquiera de sus ordenadores (rc_disp_srv: llave del ordenador -> persona)
                 try { stmt.execute("CREATE TABLE IF NOT EXISTS rc_papeles_srv (pid INTEGER, cuenta TEXT, papel TEXT, desde INTEGER, hasta INTEGER)"); } catch (Exception ignored) {}
                 try { stmt.execute("CREATE TABLE IF NOT EXISTS rc_disp_srv (pub TEXT, pid INTEGER, PRIMARY KEY (pub, pid))"); } catch (Exception ignored) {}
+                // Cargos del radioclub en su carpeta, sin servidor (8-dic-2026): de quién es cada ordenador (llave personal)
+                // y el papel de cada llave personal, con su historia (desde / hasta)
+                try { stmt.execute("CREATE TABLE IF NOT EXISTS rc_pers (dev TEXT, llave TEXT, id TEXT, desde INTEGER, PRIMARY KEY (dev, desde))"); } catch (Exception ignored) {}
+                try { stmt.execute("CREATE TABLE IF NOT EXISTS rc_papel_llave (llave TEXT, papel TEXT, desde INTEGER, hasta INTEGER, cuenta TEXT, origen TEXT, PRIMARY KEY (llave, papel, desde))"); } catch (Exception ignored) {}
+                try { stmt.execute("CREATE TABLE IF NOT EXISTS rc_notas_pend (id INTEGER PRIMARY KEY AUTOINCREMENT, linea TEXT)"); } catch (Exception ignored) {}
                 // Contraseñas temporales de operadores (las pone el radioclub o un superadministrador)
                 try { stmt.execute("CREATE TABLE IF NOT EXISTS rc_claves_temp (op TEXT PRIMARY KEY, sal TEXT, hash TEXT, f INTEGER DEFAULT 0)"); } catch (Exception ignored) {}
                 try { stmt.execute("CREATE TABLE IF NOT EXISTS sync_pub (tipo TEXT, clave TEXT, datos TEXT, PRIMARY KEY (tipo, clave))"); } catch (Exception ignored) {}

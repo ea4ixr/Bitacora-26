@@ -595,7 +595,7 @@ class Radioclub {
             actualizarEstadoSync("Radioclub: sin sincronizar. Hay una versión nueva (" + nuevaRc + "): cierra y abre Bitácora 26 y acepta la actualización", new Color(255, 110, 90));
             return;
         }
-        traerPapelesDelServidor();   // quién es Super Admin / Admin: lo dice el servidor (va con la persona, no con el ordenador)
+        prepararCargos();   // quién es Super Admin / Admin: notas firmadas en la carpeta del radioclub (antes, el servidor)
         if (!syncPorFtp()) { sincronizarRadioclubEnCarpeta(); return; }
         // Por FTP: se trae lo nuevo del servidor a una copia en este ordenador, se sincroniza con ella y se sube lo de aquí
         try (LibroGuardiaUI.FtpSimple ftp = abrirFtpRadioclub()) {
@@ -783,6 +783,9 @@ class Radioclub {
             // Todo en el orden en que se hizo (así, por ejemplo, se sabe quién era el ordenador del radioclub en cada momento)
             lineas = new ArrayList<>(lineas);
             lineas.sort(java.util.Comparator.comparingLong(l -> { try { return Long.parseLong(decodificar(l).getOrDefault("f", "0")); } catch (Exception e) { return 0L; } }));
+            // Las notas que valen por su propia firma (de quién es cada ordenador, cambio de llave y notario) van primero:
+            // así, al leer todo desde el principio, ya se sabe el papel de cada uno al comprobar lo que firmó (8-dic-2026)
+            lineas.sort(java.util.Comparator.comparingInt(l -> { String t = ("&" + l + "&"); return t.contains("&t=PERS&") || t.contains("&t=LLAVE&") || t.contains("&t=NOTARIO&") ? 0 : 1; }));
             Set<String> tocados = new HashSet<>();
             boolean algunoAplicado = true;
             List<String> porAplicar = lineas;
@@ -923,11 +926,17 @@ class Radioclub {
                     enviados++;
                 }
             }
+            // Notas de cargos de este ordenador (ya firmadas y aplicadas aquí): van a la carpeta con lo demás
+            long ultimaNota = 0;
+            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT id, linea FROM rc_notas_pend ORDER BY id")) {
+                while (rs.next()) { salida.append(rs.getString(2)).append('\n'); ultimaNota = rs.getLong(1); enviados++; }
+            }
             if (salida.length() > 0) {
                 try (java.io.FileOutputStream fo = new java.io.FileOutputStream(new File(dir, miFichero), true)) {
                     fo.write(salida.toString().getBytes(StandardCharsets.UTF_8));
                 }
                 for (String[] pb : publicados) guardarPublicado(conn, pb[0], pb[1], pb[2]);
+                try (PreparedStatement ps = conn.prepareStatement("DELETE FROM rc_notas_pend WHERE id <= ?")) { ps.setLong(1, ultimaNota); ps.executeUpdate(); }
             }
 
             if (porAplicar.size() > 0) pendientes += porAplicar.size();
@@ -2705,6 +2714,11 @@ class Radioclub {
             }
             case "LISTACB": return "LISTACB";
             case "OPER", "HOLA", "VINC": return null;
+            case "PERS", "LLAVE", "NOTARIO": return null;   // valen por su propia firma (la llave personal o el notario)
+            case "PAPEL": {   // Super Admin: el PC Radioclub y los Super Admin; Admin: además, un Admin con permiso ADMINS
+                boolean tocaSuper = "SUPER".equals(x.getOrDefault("papel", "")) || "SUPER".equals(papelDeLlave(conn, clave, 0));
+                return tocaSuper ? "PERMISOS" : "ADMINS";
+            }
             default: return "?";
         }
     }
@@ -2717,6 +2731,362 @@ class Radioclub {
     /** ¿Este radioclub ya tiene los papeles en el servidor? (si no, se sigue con el sistema antiguo de cargos por ordenador) */
     static boolean papelesDelServidor() {
         return "1".equals(LibroGuardiaUI.ConfigApp.get("RC_PAPELES_SRV", ""));
+    }
+
+    // ===================== CARGOS EN LA CARPETA DEL RADIOCLUB (sin servidor) · 8-dic-2026 =====================
+    // Super Admin y Admin siguen siendo de la PERSONA, pero ya no los guarda el servidor: van en la carpeta del radioclub
+    // (Drive o FTP) como notas firmadas, igual que el resto de datos, y cada ordenador las comprueba él solo.
+    //  - Llave personal: una por persona. Sale de la llave de su contraseña, así es la misma en todos sus ordenadores sin
+    //    tener que llevarla de uno a otro (y se recupera con el código de recuperación). Sin contraseña: una al azar aquí.
+    //  - PERS: «este ordenador es de la persona con la llave P» (firmado por el ordenador y por la llave personal).
+    //  - LLAVE: «la llave P1 pasa a ser P2» (por ejemplo, al cambiar la contraseña), firmado con P1: P2 sigue con los cargos.
+    //  - PAPEL: «la llave P es SUPER / ADMIN / SOCIO desde ahora», firmado por un ordenador con derecho (el PC Radioclub,
+    //    un Super Admin, o un Admin con permiso ADMINS para los Admins). Mismas reglas que antes.
+    //  - NOTARIO: los cargos que ya tenía el servidor, firmados por él (su llave pública va dentro del programa). Vale para
+    //    siempre aunque el servidor desaparezca.
+
+    /** Llave pública del notario (la del servidor de Bitácora 26). */
+    static final String NOTARIO_PUB = "";
+    private static final Set<String> TIPOS_CARGOS = Set.of("PERS", "LLAVE", "PAPEL", "NOTARIO");
+
+    /** ¿Los cargos de este radioclub ya van en su carpeta (y no en el servidor)? */
+    static boolean papelesEnCarpeta() {
+        return "1".equals(LibroGuardiaUI.ConfigApp.get("RC_PAPELES_CARPETA", ""));
+    }
+
+    private static long desdeCargosEnCarpeta() {
+        try { return Long.parseLong(LibroGuardiaUI.ConfigApp.get("RC_PAPELES_CARPETA_DESDE", "0")); } catch (Exception e) { return 0; }
+    }
+
+    private static void pasarACargosEnCarpeta() {
+        if (papelesEnCarpeta()) return;
+        LibroGuardiaUI.ConfigApp.put("RC_PAPELES_CARPETA_DESDE", String.valueOf(System.currentTimeMillis()));
+        LibroGuardiaUI.ConfigApp.put("RC_PAPELES_CARPETA", "1");
+        System.out.println("[Radioclub] los cargos ya van en la carpeta del radioclub (sin servidor)");
+    }
+
+    private static String b64(java.security.PublicKey k) {
+        return java.util.Base64.getEncoder().encodeToString(k.getEncoded());
+    }
+
+    /** Una llave Ed25519 sacada siempre igual de una semilla de 32 bytes. */
+    static java.security.KeyPair llaveDesdeSemilla(byte[] semilla) throws Exception {
+        java.security.KeyPairGenerator g = java.security.KeyPairGenerator.getInstance("Ed25519");
+        g.initialize(java.security.spec.NamedParameterSpec.ED25519, new java.security.SecureRandom() {
+            @Override public void nextBytes(byte[] b) { System.arraycopy(semilla, 0, b, 0, Math.min(b.length, semilla.length)); }
+        });
+        return g.generateKeyPair();
+    }
+
+    /** La persona de este ordenador en el radioclub: su operador. */
+    private static String personaRC() {
+        return LibroGuardiaUI.ConfigApp.get("OPERADOR_ACTUAL", "").trim().toUpperCase();
+    }
+
+    private final Object candadoPersonal = new Object();
+
+    /**
+     * Llave personal de la persona de este ordenador (null si no hay operador). Si cambia (por ejemplo, al cambiar la
+     * contraseña), la anterior firma que la nueva sigue con sus cargos.
+     */
+    java.security.KeyPair llavePersonal() {
+        String op = personaRC();
+        if (op.isEmpty()) return null;
+        synchronized (candadoPersonal) {
+            try {
+                java.security.KeyFactory kf = java.security.KeyFactory.getInstance("Ed25519");
+                java.security.KeyPair guardada = null;
+                String pr = LibroGuardiaUI.ConfigApp.get("RC_PERS_PRIV_" + op, ""), pu = LibroGuardiaUI.ConfigApp.get("RC_PERS_PUB_" + op, "");
+                if (!pr.isEmpty() && !pu.isEmpty()) {
+                    guardada = new java.security.KeyPair(
+                            kf.generatePublic(new java.security.spec.X509EncodedKeySpec(java.util.Base64.getDecoder().decode(pu))),
+                            kf.generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(java.util.Base64.getDecoder().decode(pr))));
+                }
+                java.security.KeyPair kp = guardada;
+                javax.crypto.SecretKey k = ClavesServicios.llaveValida(op);
+                if (k != null) {   // con su contraseña: la misma llave en todos sus ordenadores
+                    javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+                    mac.init(new javax.crypto.spec.SecretKeySpec(k.getEncoded(), "HmacSHA256"));
+                    kp = llaveDesdeSemilla(mac.doFinal(("B26-LLAVE-PERSONAL-1\n" + op).getBytes(StandardCharsets.UTF_8)));
+                } else if (kp == null) {
+                    kp = java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+                }
+                if (guardada == null || !b64(guardada.getPublic()).equals(b64(kp.getPublic()))) {
+                    if (guardada != null) {   // la anterior pasa sus cargos a la nueva
+                        java.util.SortedMap<String, String> m = new java.util.TreeMap<>();
+                        m.put("nueva", b64(kp.getPublic()));
+                        m.put("ps", firmar(guardada.getPrivate(), "B26-LLAVE\n" + b64(guardada.getPublic()) + "\n" + b64(kp.getPublic())));
+                        publicarNotaCargos("LLAVE", b64(guardada.getPublic()), m);
+                    }
+                    LibroGuardiaUI.ConfigApp.put("RC_PERS_PRIV_" + op, java.util.Base64.getEncoder().encodeToString(kp.getPrivate().getEncoded()));
+                    LibroGuardiaUI.ConfigApp.put("RC_PERS_PUB_" + op, b64(kp.getPublic()));
+                }
+                return kp;
+            } catch (Exception e) {
+                System.out.println("[Radioclub] llave personal: " + e.getMessage());
+                return null;
+            }
+        }
+    }
+
+    /**
+     * Escribe una nota de cargos firmada por este ordenador: se aplica aquí y queda lista para la carpeta del radioclub
+     * (se escribe en la próxima sincronización). Devuelve true si se ha hecho.
+     */
+    private boolean publicarNotaCargos(String tipo, String clave, java.util.SortedMap<String, String> datos) {
+        try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar()) {
+            java.security.KeyPair kp = llaveDispositivo();
+            String miPub = b64(kp.getPublic());
+            long f = System.currentTimeMillis();
+            String d = codificar(datos);
+            String adm = tipo.equals("PAPEL") ? "RADIOCLUB" : "";
+            java.util.SortedMap<String, String> linea = new java.util.TreeMap<>();
+            linea.put("v", "1"); linea.put("t", tipo); linea.put("k", clave); linea.put("f", String.valueOf(f));
+            linea.put("del", "0"); linea.put("d", d); linea.put("dev", miPub); linea.put("adm", adm);
+            linea.put("s", firmar(kp.getPrivate(), tipo + "\n" + clave + "\n" + f + "\n0\n" + d + "\n" + adm));
+            int r = aplicarNotaCargos(conn, tipo, clave, datos, miPub, f);
+            if (r != 1) {
+                System.out.println("[Radioclub] nota de cargos " + tipo + " no válida aquí (" + r + ")");
+                return false;
+            }
+            guardarVersion(conn, tipo, clave, f, miPub);
+            try (PreparedStatement ps = conn.prepareStatement("INSERT INTO rc_notas_pend (linea) VALUES (?)")) {
+                ps.setString(1, codificar(linea)); ps.executeUpdate();
+            }
+            return true;
+        } catch (Exception ex) {
+            System.out.println("[Radioclub] nota de cargos " + tipo + ": " + ex.getMessage());
+            return false;
+        }
+    }
+
+    /** Lo que llega de la carpeta: notas de cargos. 1 = aplicada, 0 = falta algo, -1 = no vale, 2 = ya estaba. */
+    private int aplicarLineaCargos(Connection conn, String tipo, String clave, boolean borrar, String d, String dev, long f) throws Exception {
+        if (borrar) return 2;
+        java.util.SortedMap<String, String> x = decodificar(d);
+        if (tipo.equals("PAPEL")) {
+            if (LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", "").isEmpty()) return 0;   // aún no sé cuál es el PC Radioclub
+            String permiso = permisoNecesario(conn, tipo, false, null, dev, x, clave);
+            if (!rolTiene(rolDeOrdenador(conn, dev, f), permiso)) { motivoRechazo = "quien lo mandó no tiene el permiso «" + permiso + "»"; return -1; }
+        }
+        int r = aplicarNotaCargos(conn, tipo, clave, x, dev, f);
+        if (r == -1) motivoRechazo = "nota de cargos con la firma mal";
+        if (r == 1) guardarVersion(conn, tipo, clave, f, dev);
+        return r;
+    }
+
+    /** Deja una nota de cargos en este ordenador (sin mirar quién la firmó: eso se mira antes). */
+    private static int aplicarNotaCargos(Connection conn, String tipo, String clave, java.util.SortedMap<String, String> x, String dev, long f) throws Exception {
+        switch (tipo) {
+            case "PERS" -> {
+                String k = x.getOrDefault("k", ""), id = x.getOrDefault("id", "");
+                if (!clave.equals(dev) || !verificar(k, "B26-PERS\n" + dev + "\n" + k + "\n" + id, x.get("ps"))) return -1;
+                try (PreparedStatement ps = conn.prepareStatement("INSERT OR REPLACE INTO rc_pers (dev, llave, id, desde) VALUES (?, ?, ?, ?)")) {
+                    ps.setString(1, dev); ps.setString(2, k); ps.setString(3, id.trim().toUpperCase()); ps.setLong(4, f); ps.executeUpdate();
+                }
+                return 1;
+            }
+            case "LLAVE" -> {
+                String nueva = x.getOrDefault("nueva", "");
+                if (nueva.isEmpty() || !verificar(clave, "B26-LLAVE\n" + clave + "\n" + nueva, x.get("ps"))) return -1;
+                // La nueva sigue con los cargos que tenía la anterior en ese momento
+                List<String[]> tenia = new ArrayList<>();
+                try (PreparedStatement ps = conn.prepareStatement("SELECT papel, COALESCE(cuenta,'') FROM rc_papel_llave WHERE llave = ? AND desde <= ? AND (hasta = 0 OR hasta >= ?)")) {
+                    ps.setString(1, clave); ps.setLong(2, f); ps.setLong(3, f);
+                    try (ResultSet rs = ps.executeQuery()) { while (rs.next()) tenia.add(new String[]{rs.getString(1), rs.getString(2)}); }
+                }
+                try (PreparedStatement ps = conn.prepareStatement("INSERT OR IGNORE INTO rc_papel_llave (llave, papel, desde, hasta, cuenta, origen) VALUES (?, ?, ?, 0, ?, 'LLAVE')")) {
+                    for (String[] t : tenia) { ps.setString(1, nueva); ps.setString(2, t[0]); ps.setLong(3, f); ps.setString(4, t[1]); ps.executeUpdate(); }
+                }
+                return 1;
+            }
+            case "PAPEL" -> {
+                String papel = x.getOrDefault("papel", "");
+                if (!papel.equals("SUPER") && !papel.equals("ADMIN") && !papel.equals("SOCIO")) return -1;
+                try (PreparedStatement ps = conn.prepareStatement("UPDATE rc_papel_llave SET hasta = ? WHERE llave = ? AND hasta = 0 AND desde <= ?")) {
+                    ps.setLong(1, Math.max(f, 1)); ps.setString(2, clave); ps.setLong(3, f); ps.executeUpdate();
+                }
+                if (!papel.equals("SOCIO")) {
+                    try (PreparedStatement ps = conn.prepareStatement("INSERT OR IGNORE INTO rc_papel_llave (llave, papel, desde, hasta, cuenta, origen) VALUES (?, ?, ?, 0, ?, 'PAPEL')")) {
+                        ps.setString(1, clave); ps.setString(2, papel); ps.setLong(3, f); ps.setString(4, x.getOrDefault("id", "").trim().toUpperCase()); ps.executeUpdate();
+                    }
+                }
+                pasarACargosEnCarpeta();
+                return 1;
+            }
+            case "NOTARIO" -> {
+                String texto;
+                try { texto = new String(java.util.Base64.getDecoder().decode(x.getOrDefault("texto", "")), StandardCharsets.UTF_8); } catch (Exception e) { return -1; }
+                if (NOTARIO_PUB.isEmpty() || !verificar(NOTARIO_PUB, texto, x.get("s"))) return -1;
+                String[] p = texto.split("\n", -1);
+                if (p.length < 4 || !p[0].equals("B26-NOTARIO-1")) return -1;
+                String club = LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", "");
+                if (club.isEmpty()) return 0;          // aún no sé cuál es el radioclub: se reintenta
+                if (!p[1].equals(club)) return 2;      // es de otro radioclub: aquí no cuenta
+                try (PreparedStatement ins = conn.prepareStatement("INSERT OR IGNORE INTO rc_papel_llave (llave, papel, desde, hasta, cuenta, origen) VALUES (?, ?, ?, ?, ?, 'NOTARIO')");
+                     PreparedStatement fin = conn.prepareStatement("UPDATE rc_papel_llave SET hasta = ? WHERE llave = ? AND papel = ? AND desde = ? AND hasta = 0")) {
+                    for (String fila : p[3].split(";")) {
+                        String[] c = fila.split(",", -1);
+                        if (c.length != 5 || c[0].isEmpty() || !(c[1].equals("SUPER") || c[1].equals("ADMIN"))) continue;
+                        long desde, hasta;
+                        try { desde = Long.parseLong(c[2]); hasta = Long.parseLong(c[3]); } catch (Exception e) { continue; }
+                        ins.setString(1, c[0]); ins.setString(2, c[1]); ins.setLong(3, desde); ins.setLong(4, hasta); ins.setString(5, c[4].trim().toUpperCase());
+                        ins.executeUpdate();
+                        if (hasta > 0) { fin.setLong(1, hasta); fin.setString(2, c[0]); fin.setString(3, c[1]); fin.setLong(4, desde); fin.executeUpdate(); }
+                    }
+                }
+                pasarACargosEnCarpeta();
+                return 1;
+            }
+            default -> { return -1; }
+        }
+    }
+
+    /** La llave personal de la persona dueña de ese ordenador en ese momento (null si no se sabe). */
+    private static String llaveDeOrdenador(Connection conn, String dev, long f) {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT llave FROM rc_pers WHERE dev = ? AND desde <= ? ORDER BY desde DESC LIMIT 1")) {
+            ps.setString(1, dev); ps.setLong(2, f);
+            try (ResultSet rs = ps.executeQuery()) { if (rs.next()) return rs.getString(1); }
+        } catch (Exception ignored) { }
+        // Lo que firmó antes de su primera nota «este ordenador es de…» también es suyo
+        try (PreparedStatement ps = conn.prepareStatement("SELECT llave FROM rc_pers WHERE dev = ? ORDER BY desde LIMIT 1")) {
+            ps.setString(1, dev);
+            try (ResultSet rs = ps.executeQuery()) { if (rs.next()) return rs.getString(1); }
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    /** Papel de una llave personal en un momento dado (SUPER, ADMIN o SOCIO). f = 0: el de ahora. */
+    private static String papelDeLlave(Connection conn, String llave, long f) {
+        if (llave == null || llave.isEmpty()) return "SOCIO";
+        String r = "SOCIO";
+        String sql = f == 0 ? "SELECT papel FROM rc_papel_llave WHERE llave = ? AND hasta = 0"
+                : "SELECT papel FROM rc_papel_llave WHERE llave = ? AND desde <= ? AND (hasta = 0 OR hasta >= ?)";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, llave);
+            if (f != 0) { ps.setLong(2, f); ps.setLong(3, f); }
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    if ("SUPER".equals(rs.getString(1))) return "SUPER";
+                    if ("ADMIN".equals(rs.getString(1))) r = "ADMIN";
+                }
+            }
+        } catch (Exception ignored) { }
+        return r;
+    }
+
+    /** Papel del dueño de ese ordenador en ese momento, según las notas de la carpeta. */
+    private static String papelEnCarpeta(Connection conn, String dev, long f) {
+        String p = papelDeLlave(conn, llaveDeOrdenador(conn, dev, f), f);
+        // Lo firmado antes de pasar a la carpeta sigue valiendo como lo decía el servidor (copia guardada aquí)
+        if ("SOCIO".equals(p) && papelesDelServidor() && f < desdeCargosEnCarpeta()) p = papelEnServidor(conn, dev, f);
+        return p;
+    }
+
+    /** Papel actual de cada persona según la carpeta: indicativo o cuenta (sin el «-número» de CB) -> SUPER / ADMIN. */
+    private static Map<String, String> papelesEnCarpetaPorIndicativo() {
+        Map<String, String> r = new HashMap<>();
+        try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT p.papel, COALESCE(p.cuenta,''), COALESCE(s.id,'') FROM rc_papel_llave p "
+                     + "LEFT JOIN rc_pers s ON s.llave = p.llave WHERE p.hasta = 0")) {
+            while (rs.next()) {
+                for (String n : new String[]{rs.getString(2), rs.getString(3)}) {
+                    String ind = n.toUpperCase().replaceAll("-\\d+$", "");
+                    if (!ind.isEmpty() && !"SUPER".equals(r.get(ind))) r.put(ind, rs.getString(1));
+                }
+            }
+        } catch (Exception ignored) { }
+        return r;
+    }
+
+    /** Las llaves personales de un socio (las de sus ordenadores y las que ya tienen cargo a su nombre). */
+    private static Set<String> llavesDeSocio(String socio) {
+        Set<String> nombres = new HashSet<>();
+        String s = socio == null ? "" : socio.trim().toUpperCase();
+        if (s.isEmpty()) return new HashSet<>();
+        nombres.add(s.replaceAll("-\\d+$", ""));
+        nombres.add(cuentaDeSocio(s).toUpperCase().replaceAll("-\\d+$", ""));
+        Set<String> r = new java.util.LinkedHashSet<>();
+        try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = conn.createStatement()) {
+            try (ResultSet rs = st.executeQuery("SELECT llave, COALESCE(id,'') FROM rc_pers")) {
+                while (rs.next()) if (nombres.contains(rs.getString(2).toUpperCase().replaceAll("-\\d+$", ""))) r.add(rs.getString(1));
+            }
+            try (ResultSet rs = st.executeQuery("SELECT llave, COALESCE(cuenta,'') FROM rc_papel_llave")) {
+                while (rs.next()) if (nombres.contains(rs.getString(2).toUpperCase().replaceAll("-\\d+$", ""))) r.add(rs.getString(1));
+            }
+        } catch (Exception ignored) { }
+        return r;
+    }
+
+    /** PC Radioclub, Super Admin (o Admin con permiso): cambia el papel de un socio en la carpeta. null si va bien, o el motivo. */
+    String ponerPapelEnCarpeta(String socio, String papel) {
+        Set<String> llaves = llavesDeSocio(socio);
+        if (llaves.isEmpty()) return "todavía no se conoce su llave personal: tiene que abrir la versión nueva del programa\n"
+                + "y sincronizar con el radioclub al menos una vez. Después vuelve a probar.";
+        String id = cuentaDeSocio(socio).toUpperCase();
+        int hechas = 0;
+        for (String k : llaves) {
+            java.util.SortedMap<String, String> m = new java.util.TreeMap<>();
+            m.put("papel", papel); m.put("id", id);
+            if (publicarNotaCargos("PAPEL", k, m)) hechas++;
+        }
+        return hechas == 0 ? "no se ha podido guardar el cambio" : null;
+    }
+
+    /**
+     * Antes de cada sincronización: este ordenador dice en la carpeta de quién es (su llave personal) y, si el radioclub
+     * tenía los cargos en el servidor, le pide UNA vez la nota de notario con los cargos que ya había. Mientras no se ha
+     * pasado a la carpeta, los cargos se siguen pidiendo al servidor como hasta ahora.
+     */
+    void prepararCargos() {
+        synchronized (candadoPapeles) {
+            if (!papelesEnCarpeta()) traerPapelesDelServidorAhora();
+            if (!syncActivo() || esOrdenadorRadioclub()) return;   // el PC Radioclub es la raíz: no necesita cargo
+            java.security.KeyPair pk = llavePersonal();
+            if (pk == null) return;
+            String llave = b64(pk.getPublic());
+            try {
+                String miPub = miPubB64(), id = cuentaParaRC().isEmpty() ? personaRC() : cuentaParaRC().toUpperCase();
+                if (!(llave + "\n" + id).equals(LibroGuardiaUI.ConfigApp.get("RC_PERS_PUBLICADA", ""))) {
+                    java.util.SortedMap<String, String> m = new java.util.TreeMap<>();
+                    m.put("k", llave); m.put("id", id);
+                    m.put("ps", firmar(pk.getPrivate(), "B26-PERS\n" + miPub + "\n" + llave + "\n" + id));
+                    if (publicarNotaCargos("PERS", miPub, m)) LibroGuardiaUI.ConfigApp.put("RC_PERS_PUBLICADA", llave + "\n" + id);
+                }
+            } catch (Exception ex) {
+                System.out.println("[Radioclub] nota de este ordenador: " + ex.getMessage());
+            }
+            pedirNotario(pk);
+        }
+    }
+
+    /** Una sola vez por persona: el servidor firma los cargos que ya tenía, y la nota va a la carpeta del radioclub. */
+    private void pedirNotario(java.security.KeyPair pk) {
+        try {
+            if (!papelesDelServidor() || NOTARIO_PUB.isEmpty() || !app.cuentaB26.hayCuenta()) return;
+            String cuenta = cuentaParaRC(), club = LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", "");
+            if (cuenta.isEmpty() || club.isEmpty()) return;
+            String llave = b64(pk.getPublic());
+            String marca = "RC_NOTARIO_" + huella(club + "\n" + cuenta + "\n" + llave);
+            if ("1".equals(LibroGuardiaUI.ConfigApp.get(marca, ""))) return;
+            String prueba = firmar(pk.getPrivate(), "B26-PERSONAL\n" + club + "\n" + cuenta + "\n" + miPubB64());
+            String[] r = app.cuentaB26.firmadoB26(cuenta, "rc_notario", "{\"club\":\"" + app.jsonTexto(club) + "\",\"llave\":\""
+                    + app.jsonTexto(llave) + "\",\"prueba\":\"" + app.jsonTexto(prueba) + "\"}");
+            if (!"200".equals(r[0])) {
+                System.out.println("[Radioclub] notario: " + CuentaBitacora.errorJson(r));
+                return;
+            }
+            String texto64 = LibroGuardiaUI.campoJson(r[1], "texto64"), s = LibroGuardiaUI.campoJson(r[1], "s");
+            String texto = new String(java.util.Base64.getDecoder().decode(texto64), StandardCharsets.UTF_8);
+            java.util.SortedMap<String, String> m = new java.util.TreeMap<>();
+            m.put("texto", texto64); m.put("s", s);
+            if (publicarNotaCargos("NOTARIO", huella(texto), m)) {
+                LibroGuardiaUI.ConfigApp.put(marca, "1");
+                System.out.println("[Radioclub] nota de notario guardada para la carpeta del radioclub");
+            }
+        } catch (Exception ex) {
+            System.out.println("[Radioclub] notario: " + ex.getMessage());
+        }
     }
 
     /** Papel (SUPER, ADMIN o SOCIO) de la persona dueña de ese ordenador en ese momento, según el servidor. */
@@ -2960,7 +3330,7 @@ class Radioclub {
 
     /** Tras sincronizar: si el operador tiene un cargo sin activar en este ordenador, se le ofrece activarlo (una vez por sesión). */
     private void ofrecerActivarCargo() {
-        if (esOrdenadorRadioclub() || papelesDelServidor()) return;
+        if (esOrdenadorRadioclub() || papelesDelServidor() || papelesEnCarpeta()) return;
         String[] c = miCargo();
         if (c == null || !LibroGuardiaUI.ConfigApp.get("RC_VINC_" + c[0], "").isEmpty() || !cargosOfrecidos.add(c[0])) return;
         activarMiCargo(app, false);
@@ -2968,7 +3338,7 @@ class Radioclub {
 
     /** Activa en este ordenador el cargo del operador (con la contraseña del cargo que le dio el radioclub). */
     private void activarMiCargo(Component padre, boolean avisarSiNoHay) {
-        if (papelesDelServidor()) {
+        if (papelesDelServidor() || papelesEnCarpeta()) {
             if (avisarSiNoHay) JOptionPane.showMessageDialog(padre, "Ya no hace falta activar el cargo en cada ordenador.\n\n"
                     + "Tu papel en el radioclub va con tu cuenta de Bitácora 26: vale en cualquier ordenador\n"
                     + "en el que entres con tu cuenta.", "Activar mi cargo", JOptionPane.INFORMATION_MESSAGE);
@@ -3021,7 +3391,7 @@ class Radioclub {
     private int aplicarVinculo(Connection conn, String clave, boolean borrar, java.util.SortedMap<String, String> x, String dev, long f, String[] ver, Set<String> tocados) throws Exception {
         // Papeles por persona (los manda el servidor): activar o quitar un cargo en un ordenador ya no cambia nada.
         // Así, abrir una copia nueva del programa nunca le quita el cargo a nadie (fallo del 3-dic-2026).
-        if (papelesDelServidor()) return 2;
+        if (papelesDelServidor() || papelesEnCarpeta()) return 2;
         String cu = borrar ? (clave.contains("/") ? clave.substring(0, clave.indexOf('/')) : "") : x.getOrDefault("cargo", "");
         if (cu.isEmpty()) return -1;
         if (borrar) {
@@ -3134,6 +3504,7 @@ class Radioclub {
                 return 2;                                         // un cambio antiguo: no vale, pero no es una falsificación
             }
             if (tipo.equals("VINC")) return aplicarVinculo(conn, clave, borrar, decodificar(d), dev, f, ver, tocados);
+            if (TIPOS_CARGOS.contains(tipo)) return aplicarLineaCargos(conn, tipo, clave, borrar, d, dev, f);   // cargos en la carpeta (8-dic-2026)
             String permiso = permisoNecesario(conn, tipo, borrar, ver, dev, decodificar(d), clave);
             if ("?".equals(permiso)) { motivoRechazo = "tipo de dato desconocido (versión antigua o más nueva)"; return -1; }
             if (permiso != null) {
@@ -3520,6 +3891,7 @@ class Radioclub {
 
     /** ¿Ese ordenador era administrador del radioclub en ese momento? */
     private static boolean esAdminRol(Connection conn, String dev, long f) {
+        if (papelesEnCarpeta()) return !"SOCIO".equals(papelEnCarpeta(conn, dev, f));
         if (papelesDelServidor()) return !"SOCIO".equals(papelEnServidor(conn, dev, f));
         try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM rc_admins WHERE dev = ? AND desde <= ? AND (hasta = 0 OR hasta >= ?)")) {
             ps.setString(1, dev); ps.setLong(2, f); ps.setLong(3, f);
@@ -3531,6 +3903,7 @@ class Radioclub {
 
     /** ¿Ese ordenador era superadministrador en ese momento? (tiene los mismos poderes que el ordenador del radioclub) */
     private static boolean esSuperRol(Connection conn, String dev, long f) {
+        if (papelesEnCarpeta()) return "SUPER".equals(papelEnCarpeta(conn, dev, f));
         if (papelesDelServidor()) return "SUPER".equals(papelEnServidor(conn, dev, f));
         try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM rc_admins WHERE dev = ? AND rol = 'SUPER' AND desde <= ? AND (hasta = 0 OR hasta >= ?)")) {
             ps.setString(1, dev); ps.setLong(2, f); ps.setLong(3, f);
@@ -7520,7 +7893,7 @@ class Radioclub {
         try {
             // El PC Radioclub o un Super Admin (mismo nivel, 7-dic-2026; el servidor comprueba que lo es)
             boolean soyPc = esOrdenadorRadioclub();
-            if (!syncActivo() || !app.cuentaB26.hayCuenta() || !(soyPc || (papelesDelServidor() && soySuperRC()))) return;
+            if (!syncActivo() || !app.cuentaB26.hayCuenta() || !(soyPc || ((papelesDelServidor() || papelesEnCarpeta()) && soySuperRC()))) return;
             String yo = cuentaParaRC();
             if (yo.isEmpty()) return;
             StringBuilder lista = new StringBuilder();
@@ -8057,7 +8430,7 @@ class Radioclub {
         Runnable rellenar = () -> {
             modelo.setRowCount(0);
             Map<String, String[]> cargos = cargosPorSocio();
-            Map<String, String> papelesSrv = papelesDelServidor() ? papelesActualesPorIndicativo() : null;
+            Map<String, String> papelesSrv = papelesEnCarpeta() ? papelesEnCarpetaPorIndicativo() : papelesDelServidor() ? papelesActualesPorIndicativo() : null;
             for (Map.Entry<String, List<String>> e : ordenadoresDe.entrySet()) {
                 String socio = e.getKey();
                 long u = 0;
@@ -8089,10 +8462,10 @@ class Radioclub {
 
         // ---- Papeles: Super Admin (lo ponen el PC Radioclub y los Super Admin), Admin y Socio ----
         java.util.function.BiConsumer<String, Integer> ponerPapel = (socio, grado) -> {   // grado 1 = Super Admin, 2 = Admin, 0 = socio
-            if (papelesDelServidor()) {
-                // Papeles por persona: se cambian en el servidor y valen en todos los ordenadores de esa persona, sin contraseñas
+            if (papelesDelServidor() || papelesEnCarpeta()) {
+                // Papeles por persona: se cambian en la carpeta del radioclub (antes, en el servidor) y valen en todos los ordenadores de esa persona, sin contraseñas
                 String nombreP = grado == 1 ? "Super Admin" : grado == 2 ? "Admin" : "socio";
-                boolean tocaSuperSrv = grado == 1 || "SUPER".equals(papelesActualesPorIndicativo().get(socio.toUpperCase()));
+                boolean tocaSuperSrv = grado == 1 || "SUPER".equals((papelesEnCarpeta() ? papelesEnCarpetaPorIndicativo() : papelesActualesPorIndicativo()).get(socio.toUpperCase()));
                 if (tocaSuperSrv ? !tienePoderRadioclub() : !tengoPermiso("ADMINS")) {
                     JOptionPane.showMessageDialog(tabla, tocaSuperSrv ? "Los Super Admin solo los nombran y los quitan el PC Radioclub y otro Super Admin."
                             : "Tu papel en el radioclub no tiene permiso para nombrar o quitar Admins.", "Papeles", JOptionPane.INFORMATION_MESSAGE);
@@ -8103,7 +8476,8 @@ class Radioclub {
                                 : "El papel va con su cuenta de Bitácora 26: vale en cualquier ordenador en el que entre con ella.\n"
                                 + "Lo que puede hacer un " + nombreP + " se decide en \"Gestionar permisos\"."),
                         "Papeles", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.YES_OPTION) return;
-                String error = ponerPapelEnServidor(socio, grado == 1 ? "SUPER" : grado == 2 ? "ADMIN" : "SOCIO");
+                String nuevoP = grado == 1 ? "SUPER" : grado == 2 ? "ADMIN" : "SOCIO";
+                String error = papelesEnCarpeta() ? ponerPapelEnCarpeta(socio, nuevoP) : ponerPapelEnServidor(socio, nuevoP);
                 if (error != null) {
                     JOptionPane.showMessageDialog(tabla, "No se ha podido cambiar el papel de " + socio + ":\n" + error, "Papeles", JOptionPane.WARNING_MESSAGE);
                     return;
