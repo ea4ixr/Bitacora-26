@@ -659,7 +659,7 @@ class CuentaBitacora {
             new Thread(() -> sincronizarCuentasB26(true), "CuentasB26-ya").start();
         });
         JMenuItem iOnline = new JMenuItem("Bajar confirmaciones de eQSL, LoTW y QRZ ahora");
-        iOnline.addActionListener(e -> ConfirmacionesOnline.ejecutarEnSegundoPlano(app, true));
+        iOnline.addActionListener(e -> ConfirmacionesOnline.pedirFechasYBajar(app));   // con «Desde» / «Hasta» (8-dic-2026)
         JMenuItem iDiplomas = new JMenuItem("Diplomas recibidos…");
         iDiplomas.addActionListener(e -> abrirDiplomasRecibidos());
         menuQsl.add(iDiseno);

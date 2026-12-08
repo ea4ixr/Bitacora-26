@@ -26,6 +26,9 @@ import java.util.regex.Pattern;
  *  - QRZ.com: los contactos que el logbook de QRZ da por confirmados.
  * Cada servicio se usa con los datos del operador que los tenga configurados (y la casilla «Bajar…» marcada).
  * Se hace al arrancar (al minuto), cada 3 horas y desde el menú QSL. Solo se pide lo nuevo desde la última vez.
+ * Desde el menú QSL se eligen las fechas de los contactos («Desde» / «Hasta»), y la primera vez solo se pide desde el
+ * contacto más antiguo del LOG (8-dic-2026: hay quien tiene QSL de muchísimos años y tardaría mucho). De eQSL solo se
+ * bajan las imágenes de las tarjetas de contactos que están en el LOG.
  * Bits en qsos.b26_qsl: 4 = eQSL, 8 = LoTW, 16 = QRZ.com (1 y 2 son las QSL de Bitácora 26).
  */
 final class ConfirmacionesOnline {
@@ -45,16 +48,83 @@ final class ConfirmacionesOnline {
             t.setDaemon(true);
             return t;
         });
-        reloj.scheduleWithFixedDelay(() -> ejecutar(app, false), 60, 3 * 3600, java.util.concurrent.TimeUnit.SECONDS);
+        reloj.scheduleWithFixedDelay(() -> ejecutar(app, false, null), 60, 3 * 3600, java.util.concurrent.TimeUnit.SECONDS);
     }
 
     static void ejecutarEnSegundoPlano(LibroGuardiaUI app, boolean avisar) {
-        Thread t = new Thread(() -> ejecutar(app, avisar), "ConfirmacionesOnline-ya");
+        ejecutarEnSegundoPlano(app, avisar, null);
+    }
+
+    /** Fechas de los contactos (UTC, ambas incluidas) de los que se piden las confirmaciones. */
+    record Rango(LocalDate desde, LocalDate hasta) { }
+
+    static void ejecutarEnSegundoPlano(LibroGuardiaUI app, boolean avisar, Rango rango) {
+        Thread t = new Thread(() -> ejecutar(app, avisar, rango), "ConfirmacionesOnline-ya");
         t.setDaemon(true);
         t.start();
     }
 
-    private static void ejecutar(LibroGuardiaUI app, boolean avisar) {
+    /** La fecha del contacto más antiguo del LOG (null si no hay ninguno). */
+    static LocalDate contactoMasAntiguo(Connection conn) {
+        LocalDate r = null;
+        try (java.sql.Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT DISTINCT fecha FROM qsos")) {
+            while (rs.next()) {
+                try {
+                    LocalDate d = LocalDate.parse(rs.getString(1).trim(), LibroGuardiaUI.FMT_FECHA_UI);
+                    if (r == null || d.isBefore(r)) r = d;
+                } catch (Exception ignored) { }
+            }
+        } catch (Exception ignored) { }
+        return r;
+    }
+
+    private static LocalDate contactoMasAntiguo() {
+        try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar()) {
+            return contactoMasAntiguo(conn);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Menú QSL: se eligen las fechas de los contactos («Desde» / «Hasta») y se bajan sus confirmaciones. */
+    static void pedirFechasYBajar(LibroGuardiaUI app) {
+        LocalDate hoy = LocalDate.now(ZoneOffset.UTC), antiguo = contactoMasAntiguo();
+        JTextField tDesde = new JTextField((antiguo == null ? hoy : antiguo).format(LibroGuardiaUI.FMT_FECHA_UI), 10);
+        JTextField tHasta = new JTextField(hoy.format(LibroGuardiaUI.FMT_FECHA_UI), 10);
+        JPanel p = new JPanel(new java.awt.GridBagLayout());
+        java.awt.GridBagConstraints g = new java.awt.GridBagConstraints();
+        g.insets = new java.awt.Insets(4, 4, 4, 4);
+        g.anchor = java.awt.GridBagConstraints.WEST;
+        g.gridx = 0; g.gridy = 0; g.gridwidth = 2;
+        p.add(new JLabel("<html>Confirmaciones de eQSL, LoTW y QRZ.com de los contactos hechos entre estas fechas (dd/mm/aaaa, UTC).<br>"
+                + "Ya viene puesto desde tu contacto más antiguo hasta hoy.</html>"), g);
+        g.gridwidth = 1; g.gridy = 1; p.add(new JLabel("Desde:"), g);
+        g.gridx = 1; p.add(tDesde, g);
+        g.gridx = 0; g.gridy = 2; p.add(new JLabel("Hasta:"), g);
+        g.gridx = 1; p.add(tHasta, g);
+        while (true) {
+            Object[] botones = {"Bajar", "Cancelar"};
+            int r = JOptionPane.showOptionDialog(app, p, "Bajar confirmaciones de eQSL, LoTW y QRZ", JOptionPane.OK_CANCEL_OPTION,
+                    JOptionPane.PLAIN_MESSAGE, null, botones, botones[0]);
+            if (r != 0) return;
+            LocalDate d, h;
+            try {
+                d = LocalDate.parse(tDesde.getText().trim(), LibroGuardiaUI.FMT_FECHA_UI);
+                h = LocalDate.parse(tHasta.getText().trim(), LibroGuardiaUI.FMT_FECHA_UI);
+            } catch (Exception ex) {
+                JOptionPane.showMessageDialog(app, "Escribe las fechas así: 25/12/2024.", "Bajar confirmaciones", JOptionPane.WARNING_MESSAGE);
+                continue;
+            }
+            if (h.isBefore(d)) {
+                JOptionPane.showMessageDialog(app, "La fecha «Hasta» no puede ser anterior a «Desde».", "Bajar confirmaciones", JOptionPane.WARNING_MESSAGE);
+                continue;
+            }
+            ejecutarEnSegundoPlano(app, true, new Rango(d, h));
+            return;
+        }
+    }
+
+    private static void ejecutar(LibroGuardiaUI app, boolean avisar, Rango rango) {
         if (!enMarcha.compareAndSet(false, true)) {
             if (avisar) SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(app, "Ya se están bajando las confirmaciones; espera un poco.",
                     "Confirmaciones online", JOptionPane.INFORMATION_MESSAGE));
@@ -71,10 +141,19 @@ final class ConfirmacionesOnline {
                 if ("1".equals(LibroGuardiaUI.datoServicio(op, "EQSL_BAJAR")) && !eu.isEmpty() && !ep.isEmpty()) {
                     algo = true;
                     try {
-                        int[] r = bajarEqsl(app, conn, op, eu, ep, LibroGuardiaUI.datoServicio(op, "EQSL_QTH_NICK").trim());
+                        String nick = LibroGuardiaUI.datoServicio(op, "EQSL_QTH_NICK").trim();
+                        int[] r = bajarEqsl(app, conn, op, eu, ep, nick, rango);
+                        // Bajada automática: si de una bajada por fechas quedaron imágenes por bajar, se siguen bajando poco a poco
+                        Rango pend = rango == null && r[1] < MAX_IMAGENES ? rangoPendiente(op, eu) : null;
+                        if (pend != null) {
+                            int[] r2 = bajarEqsl(app, conn, op, eu, ep, nick, pend);
+                            r[0] += r2[0]; r[1] += r2[1];
+                        }
                         marcados += r[0];
                         imagenes += r[1];
-                        resumen.append("eQSL (").append(eu).append("): ").append(r[2]).append(" QSL, ").append(r[1]).append(" imágenes nuevas.\n");
+                        resumen.append("eQSL (").append(eu).append("): ").append(r[2]).append(" QSL, ").append(r[1]).append(" imágenes nuevas")
+                                .append(rangoPendiente(op, eu) != null ? " (quedan más imágenes: eQSL pide ir despacio, se seguirán bajando solas cada 3 horas)" : "")
+                                .append(".\n");
                     } catch (Exception e) {
                         resumen.append("eQSL (").append(eu).append("): ").append(e.getMessage()).append("\n");
                     }
@@ -84,7 +163,7 @@ final class ConfirmacionesOnline {
                 if ("1".equals(LibroGuardiaUI.datoServicio(op, "LOTW_BAJAR")) && !lu.isEmpty() && !lp.isEmpty()) {
                     algo = true;
                     try {
-                        int[] r = bajarLotw(conn, op, lu, lp);
+                        int[] r = bajarLotw(conn, op, lu, lp, rango);
                         marcados += r[0];
                         resumen.append("LoTW (").append(lu).append("): ").append(r[1]).append(" confirmaciones.\n");
                     } catch (Exception e) {
@@ -96,7 +175,7 @@ final class ConfirmacionesOnline {
                 if ("1".equals(LibroGuardiaUI.datoServicio(op, "QRZ_BAJAR")) && !key.isEmpty()) {
                     algo = true;
                     try {
-                        int[] r = bajarQrz(conn, key);
+                        int[] r = bajarQrz(conn, key, rango);
                         marcados += r[0];
                         resumen.append("QRZ.com: ").append(r[1]).append(" confirmados.\n");
                     } catch (Exception e) {
@@ -124,11 +203,16 @@ final class ConfirmacionesOnline {
 
     // ------------------------------------------------------------------ eQSL
     /** Devuelve {contactos marcados, imágenes bajadas, QSL en la lista}. */
-    private static int[] bajarEqsl(LibroGuardiaUI app, Connection conn, String op, String usr, String pwd, String nick) throws Exception {
+    private static int[] bajarEqsl(LibroGuardiaUI app, Connection conn, String op, String usr, String pwd, String nick, Rango rango) throws Exception {
         String claveUlt = "EQSL_ULTIMA_" + op + "_" + usr.toUpperCase();
-        String desde = LibroGuardiaUI.ConfigApp.get(claveUlt, "19900101");
+        // La primera vez, desde el contacto más antiguo del LOG (antes no hay nada con lo que emparejar)
+        LocalDate antiguo = contactoMasAntiguo(conn);
+        String desde = LibroGuardiaUI.ConfigApp.get(claveUlt, (antiguo == null ? LocalDate.now(ZoneOffset.UTC) : antiguo).format(DateTimeFormatter.BASIC_ISO_DATE));
         String hoy = LocalDate.now(ZoneOffset.UTC).format(DateTimeFormatter.BASIC_ISO_DATE);
-        String url = "https://www.eqsl.cc/qslcard/DownloadInBox.cfm?UserName=" + enc(usr) + "&Password=" + enc(pwd) + "&RcvdSince=" + desde
+        DateTimeFormatter mdy = DateTimeFormatter.ofPattern("MM/dd/yyyy");
+        String url = "https://www.eqsl.cc/qslcard/DownloadInBox.cfm?UserName=" + enc(usr) + "&Password=" + enc(pwd)
+                + (rango == null ? "&RcvdSince=" + desde
+                   : "&RcvdSince=19000101&LimitDateLo=" + enc(rango.desde().format(mdy)) + "&LimitDateHi=" + enc(rango.hasta().format(mdy)))
                 + (nick.isEmpty() ? "" : "&QTHNickname=" + enc(nick));
         String html = get(url);
         String l = html.toLowerCase();
@@ -148,8 +232,8 @@ final class ConfirmacionesOnline {
             if (q == null) continue;
             String uuid = CuentaBitacora.buscarContactoDeQsl(conn, q.call, q.banda, q.minuto);
             if (!uuid.isEmpty() && marcar(conn, uuid, 4)) marcados++;
-            // Imagen de la tarjeta (si no se tiene ya)
-            if (imagenes >= MAX_IMAGENES || yaTengoImagen(conn, q)) continue;
+            // Imagen de la tarjeta (si no se tiene ya), solo de contactos que están en el LOG
+            if (uuid.isEmpty() || imagenes >= MAX_IMAGENES || yaTengoImagen(conn, q)) continue;
             try {
                 File f = bajarImagenEqsl(usr, pwd, nick, q, r.getOrDefault("mode", ""));
                 if (f == null) continue;
@@ -163,9 +247,26 @@ final class ConfirmacionesOnline {
                 Thread.sleep(ESPERA_IMAGEN_MS);
             } catch (Exception ignored) { }
         }
-        // Si quedaron imágenes por bajar, la próxima vez se vuelve a pedir desde la misma fecha
-        if (imagenes < MAX_IMAGENES) LibroGuardiaUI.ConfigApp.put(claveUlt, hoy);
+        if (rango == null) {
+            // Si quedaron imágenes por bajar, la próxima vez se vuelve a pedir desde la misma fecha
+            if (imagenes < MAX_IMAGENES) LibroGuardiaUI.ConfigApp.put(claveUlt, hoy);
+        } else {
+            // Bajada por fechas: si quedaron imágenes, la bajada automática las sigue bajando (40 cada vez)
+            String clavePend = claveRangoPendiente(op, usr);
+            if (imagenes >= MAX_IMAGENES) LibroGuardiaUI.ConfigApp.put(clavePend, rango.desde() + "|" + rango.hasta());
+            else if (rango.equals(rangoPendiente(op, usr))) LibroGuardiaUI.ConfigApp.put(clavePend, "");
+        }
         return new int[]{marcados, imagenes, regs.size()};
+    }
+
+    private static String claveRangoPendiente(String op, String usr) { return "EQSL_IMG_PEND_" + op + "_" + usr.toUpperCase(); }
+
+    /** Fechas de una bajada de eQSL a la que aún le faltan imágenes (null si no hay). */
+    private static Rango rangoPendiente(String op, String usr) {
+        String v = LibroGuardiaUI.ConfigApp.get(claveRangoPendiente(op, usr), "");
+        int i = v.indexOf('|');
+        if (i < 0) return null;
+        try { return new Rango(LocalDate.parse(v.substring(0, i)), LocalDate.parse(v.substring(i + 1))); } catch (Exception e) { return null; }
     }
 
     private static boolean yaTengoImagen(Connection conn, Qso q) {
@@ -217,12 +318,18 @@ final class ConfirmacionesOnline {
     }
 
     /** Devuelve {contactos marcados, confirmaciones en la lista}. */
-    private static int[] bajarLotw(Connection conn, String op, String usr, String pwd) throws Exception {
+    private static int[] bajarLotw(Connection conn, String op, String usr, String pwd, Rango rango) throws Exception {
         String claveUlt = "LOTW_ULTIMA_" + op + "_" + usr.toUpperCase();
-        String desde = LibroGuardiaUI.ConfigApp.get(claveUlt, "1990-01-01");
+        // La primera vez, desde el contacto más antiguo del LOG (antes no hay nada con lo que emparejar)
+        LocalDate antiguo = contactoMasAntiguo(conn);
+        String desde = LibroGuardiaUI.ConfigApp.get(claveUlt, (antiguo == null ? LocalDate.now(ZoneOffset.UTC) : antiguo).toString());
         String hoy = LocalDate.now(ZoneOffset.UTC).toString();
+        // Por fechas: todas las confirmaciones (qso_qslsince desde siempre: si no se pone, LoTW da solo lo nuevo desde la
+        // última consulta) de los contactos hechos entre esas fechas
         String adi = get("https://lotw.arrl.org/lotwuser/lotwreport.adi?login=" + enc(usr) + "&password=" + enc(pwd)
-                + "&qso_query=1&qso_qsl=yes&qso_qsldetail=no&qso_qslsince=" + desde);
+                + "&qso_query=1&qso_qsl=yes&qso_qsldetail=no"
+                + (rango == null ? "&qso_qslsince=" + desde
+                   : "&qso_qslsince=1900-01-01&qso_startdate=" + rango.desde() + "&qso_enddate=" + rango.hasta()));
         if (!adi.toLowerCase().contains("<eoh>")) throw new Exception("LoTW no ha aceptado el usuario o la contraseña");
         List<Map<String, String>> regs = leerAdif(adi);
         int marcados = 0;
@@ -233,17 +340,21 @@ final class ConfirmacionesOnline {
             String uuid = CuentaBitacora.buscarContactoDeQsl(conn, q.call, q.banda, q.minuto);
             if (!uuid.isEmpty() && marcar(conn, uuid, 8)) marcados++;
         }
-        LibroGuardiaUI.ConfigApp.put(claveUlt, hoy);
+        if (rango == null) LibroGuardiaUI.ConfigApp.put(claveUlt, hoy);
         return new int[]{marcados, regs.size()};
     }
 
     // ------------------------------------------------------------------ QRZ.com
     /** Devuelve {contactos marcados, confirmados en la lista}. */
-    private static int[] bajarQrz(Connection conn, String key) throws Exception {
+    private static int[] bajarQrz(Connection conn, String key, Rango rango) throws Exception {
         int marcados = 0, total = 0;
         long despuesDe = 0;
+        // Solo los contactos entre esas fechas; en la bajada automática, desde el contacto más antiguo del LOG hasta hoy
+        LocalDate hoy = LocalDate.now(ZoneOffset.UTC), antiguo = contactoMasAntiguo(conn);
+        Rango r0 = rango != null ? rango : antiguo == null ? null : new Rango(antiguo, hoy);
+        String entre = r0 == null ? "" : ",BETWEEN:" + r0.desde() + "+" + r0.hasta();
         for (int vuelta = 0; vuelta < 40; vuelta++) {   // de 250 en 250
-            String cuerpo = "KEY=" + enc(key) + "&ACTION=FETCH&OPTION=" + enc("STATUS:CONFIRMED,MAX:250,AFTERLOGID:" + despuesDe);
+            String cuerpo = "KEY=" + enc(key) + "&ACTION=FETCH&OPTION=" + enc("STATUS:CONFIRMED,MAX:250,AFTERLOGID:" + despuesDe + entre);
             HttpRequest rq = HttpRequest.newBuilder(URI.create("https://logbook.qrz.com/api")).timeout(java.time.Duration.ofSeconds(60))
                     .header("User-Agent", AGENTE).header("Content-Type", "application/x-www-form-urlencoded")
                     .POST(HttpRequest.BodyPublishers.ofString(cuerpo)).build();
