@@ -4829,7 +4829,24 @@ class Radioclub {
      */
     private boolean recuperarClaveOperador(Component padre, String id) {
         String cuenta = app.cuentaB26.cuentaB26DeOperador(id);
-        if (CodigoRecuperacion.tiene(id)) return recuperarConCodigo(padre, id, cuenta);
+        if (CodigoRecuperacion.tiene(id)) {
+            // 2.02: primero se busca solo el archivo del código en el ordenador
+            String[] hallado = buscarCodigoGuardado(id);
+            if (hallado != null) {
+                JOptionPane.showMessageDialog(padre, "He encontrado tu código de recuperación en:\n" + hallado[1] + "\n\nAhora pon tu contraseña nueva.",
+                        "He olvidado mi contraseña", JOptionPane.INFORMATION_MESSAGE);
+                return recuperarConCodigo(padre, id, cuenta, hallado[0]);
+            }
+            Object[] opc = {"Escribir mi código", "No tengo el código: crear uno nuevo", "Cancelar"};
+            int r = JOptionPane.showOptionDialog(padre, "<html>No he encontrado en este ordenador el archivo de tu código de recuperación<br>"
+                            + "(«Codigo de recuperacion Bitacora 26 - " + id + ".txt»).<br><br>"
+                            + "Si lo tienes en otro sitio (un pendrive, el móvil, otro ordenador…), pulsa <b>Escribir mi código</b>.<br>"
+                            + "Si lo has perdido, pulsa <b>No tengo el código</b>: pondrás una contraseña nueva y te daré un código nuevo.</html>",
+                    "He olvidado mi contraseña", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, opc, opc[0]);
+            if (r == 0) return recuperarConCodigo(padre, id, cuenta, null);
+            if (r == 1) return codigoNuevoSinAnterior(padre, id, cuenta);
+            return false;
+        }
         // Todavía sin código (no se ha llegado a crear en ningún ordenador suyo)
         if (esIndicativoDelRadioclub(id)) {
             JOptionPane.showMessageDialog(padre,
@@ -4839,25 +4856,100 @@ class Radioclub {
                     "He olvidado mi contraseña", JOptionPane.INFORMATION_MESSAGE);
             return false;
         }
-        boolean hayRc = radioclubConfigurado() || !LibroGuardiaUI.ConfigApp.get("RADIOCLUB_NOMBRE", "").trim().isEmpty();
-        JOptionPane.showMessageDialog(padre, hayRc
-                ? "El operador " + id + " todavía no tiene código de recuperación.\n\n"
-                  + "Pide a " + nombreRadioclub() + " (o a un superadministrador) una contraseña temporal:\n"
-                  + "Mi Estación → Radioclub → Socios del radioclub… → Contraseña temporal.\n"
-                  + "Con ella entras una vez y pones una contraseña nueva."
-                : "El operador " + id + " todavía no tiene código de recuperación.\n\n"
-                  + "Por seguridad, sin la contraseña no se pueden cambiar sus datos.\n"
-                  + "En cuanto entres con tu contraseña, Bitácora 26 te dará tu código para guardarlo.",
-                "He olvidado mi contraseña", JOptionPane.INFORMATION_MESSAGE);
-        return false;
+        // 2.02 (decisión de Javier): sin código, se pone una contraseña nueva y se crea un código nuevo
+        return codigoNuevoSinAnterior(padre, id, cuenta);
+    }
+
+    /**
+     * Busca el archivo «Codigo de recuperacion Bitacora 26 - <op>.txt» (y copias como «… (1).txt») en las carpetas de
+     * siempre: Documentos, Escritorio, Descargas (también las de OneDrive) y sus subcarpetas (hasta 3 niveles). Devuelve
+     * {código, ruta} del más reciente que de verdad abre el código de este operador, o null.
+     */
+    static String[] buscarCodigoGuardado(String id) {
+        String base = "codigo de recuperacion bitacora 26 - " + id.replaceAll("[^A-Za-z0-9]", "-").toLowerCase(java.util.Locale.ROOT);
+        File casa = new File(System.getProperty("user.home"));
+        java.util.List<File> raices = new ArrayList<>();
+        for (String n : new String[]{"Documents", "Documentos", "Desktop", "Escritorio", "Downloads", "Descargas"}) {
+            raices.add(new File(casa, n));
+            raices.add(new File(new File(casa, "OneDrive"), n));
+        }
+        java.util.List<File> hallados = new ArrayList<>();
+        java.util.Set<String> vistas = new HashSet<>();
+        for (File r : raices) buscarArchivos(r, base, 0, hallados, vistas);
+        hallados.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        Pattern pc = Pattern.compile("\\b([A-Z2-9]{4})-?([A-Z2-9]{4})-?([A-Z2-9]{4})\\b");
+        for (File f : hallados) {
+            try {
+                String t = new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8).toUpperCase(java.util.Locale.ROOT);
+                Matcher m = pc.matcher(t);
+                while (m.find()) {
+                    String cod = m.group(1) + "-" + m.group(2) + "-" + m.group(3);
+                    if (CodigoRecuperacion.abrir(id, cod) != null) return new String[]{cod, f.getAbsolutePath()};
+                }
+            } catch (Exception ignored) { }
+        }
+        return null;
+    }
+
+    private static void buscarArchivos(File dir, String base, int nivel, java.util.List<File> hallados, java.util.Set<String> vistas) {
+        if (dir == null || !dir.isDirectory() || nivel > 3) return;
+        try { if (!vistas.add(dir.getCanonicalPath())) return; } catch (Exception e) { return; }
+        File[] fs = dir.listFiles();
+        if (fs == null) return;
+        for (File f : fs) {
+            String n = f.getName().toLowerCase(java.util.Locale.ROOT);
+            // El nombre de siempre, o uno cambiado al guardarlo que se parezca («codigo», «recuperacion», «bitacora»)
+            String sin = java.text.Normalizer.normalize(n, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+            boolean parecido = n.startsWith(base) || sin.contains("recuperac") || sin.contains("bitacora") || sin.contains("codigo");
+            if (f.isFile() && parecido && n.endsWith(".txt") && f.length() < 20_000) hallados.add(f);
+            else if (f.isDirectory() && !n.startsWith(".") && !n.equals("node_modules") && !n.equals("appdata")) buscarArchivos(f, base, nivel + 1, hallados, vistas);
+        }
+    }
+
+    /**
+     * «No tengo el código» (2.02, decisión de Javier: es la única salida si se ha perdido): contraseña nueva y código
+     * nuevo; el anterior deja de valer. Las claves de los servicios se conservan si este ordenador recuerda su llave.
+     * La contraseña de la cuenta Bitácora 26 (la web) no se puede cambiar sin la anterior: se cambia en la web.
+     */
+    private boolean codigoNuevoSinAnterior(Component padre, String id, String cuenta) {
+        boolean conCuenta = !cuenta.isEmpty();
+        if (JOptionPane.showConfirmDialog(padre, "<html>Vas a poner una contraseña nueva a <b>" + id + "</b> y te daré un <b>código de recuperación nuevo</b>.<br>"
+                        + "El código anterior dejará de valer.<br><br>Guarda bien el nuevo: el programa no te dejará seguir hasta guardarlo en un archivo.</html>",
+                "No tengo el código", JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.OK_OPTION) return false;
+        char[] nueva;
+        while (true) {
+            nueva = pedirClaveNueva(padre, "Contraseña nueva de " + id, "<html>Pon tu contraseña nueva"
+                    + (conCuenta ? " (al menos 8 caracteres)" : "") + ":</html>");
+            if (nueva == null) return false;
+            if (conCuenta && nueva.length < 8) {
+                JOptionPane.showMessageDialog(padre, "Este operador tiene cuenta Bitácora 26: la contraseña tiene que tener al menos 8 caracteres.",
+                        "Contraseña nueva", JOptionPane.WARNING_MESSAGE);
+                continue;
+            }
+            break;
+        }
+        boolean llaveAqui = ClavesServicios.llaveValida(id) != null;
+        guardarClaveOperador(id, nueva);   // las claves de los servicios pasan a la nueva si este ordenador recuerda su llave
+        LibroGuardiaUI.ConfigApp.put("OPERADOR_FICHA_" + id + "_CLAVE_OBSOLETA", "0");
+        LibroGuardiaUI.ConfigApp.put("OPERADOR_FICHA_" + id + "_TEMP_SAL", "");
+        LibroGuardiaUI.ConfigApp.put("OPERADOR_FICHA_" + id + "_TEMP_HASH", "");
+        System.out.println("[Recuperación] " + id + ": contraseña nueva y código nuevo sin el código anterior");
+        String extra = (llaveAqui ? "" : "\n\nSi tenías puestas claves de servicios online (QRZ, eQSL…) que no se pueden leer, el programa te dirá cuáles volver a escribir.")
+                + (conCuenta ? "\n\nLa contraseña de tu cuenta Bitácora 26 (la de la web) sigue siendo la anterior.\n"
+                        + "Para cambiarla: bitacora26.es → Mi cuenta → «He olvidado la contraseña» (te llega un código al correo)." : "");
+        JOptionPane.showMessageDialog(padre, "Hecho: ya tienes tu contraseña nueva. Ahora te doy tu código de recuperación nuevo." + extra,
+                "Contraseña nueva", JOptionPane.INFORMATION_MESSAGE);
+        crearYEnsenarCodigo(padre, id, nueva.clone(), null, () -> { });
+        java.util.Arrays.fill(nueva, ' ');
+        return true;
     }
 
     // ===================== CÓDIGO DE RECUPERACIÓN (7-dic-2026, versión 1.93) =====================
 
     /** Contraseña nueva con el código de recuperación: sin servidor y sin perder las claves de los servicios online. */
-    private boolean recuperarConCodigo(Component padre, String id, String cuenta) {
+    private boolean recuperarConCodigo(Component padre, String id, String cuenta, String codigoEncontrado) {
         JTextField txt = new JTextField(16);
-        CodigoRecuperacion.Abierto ab = null;
+        CodigoRecuperacion.Abierto ab = codigoEncontrado == null ? null : CodigoRecuperacion.abrir(id, codigoEncontrado);
         while (ab == null) {
             Object[] form = {"<html>Escribe tu <b>código de recuperación</b> de " + id + ":</html>", txt,
                     "<html><font size='2' color='#8796ad'>Está en el archivo «Codigo de recuperacion Bitacora 26 - " + id.replaceAll("[^A-Za-z0-9]", "-")
