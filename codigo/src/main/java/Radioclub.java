@@ -1401,8 +1401,9 @@ class Radioclub {
     }
 
     /**
-     * Desplegable «Actividad»: aquí cada uno ve solo las del radioclub que tiene encendidas, también el PC Radioclub y los
-     * Super Admin (8-dic-2026, Javier: «eso lo podía ver y elegir todo el mundo»). Las demás listas no cambian.
+     * Desplegable «Actividad» y ventana «Mis actividades»: cada uno ve solo las del radioclub que tiene encendidas, también el
+     * PC Radioclub y los Super Admin (8-dic-2026, Javier: «eso lo podía ver y elegir todo el mundo»; y en «Mis actividades»,
+     * para que no se borren por error). El buscador de diplomas no cambia.
      */
     boolean actividadEnDesplegable(int radioclub, String uuid) {
         if (radioclub != 1 || uuid == null || uuid.isBlank()) return true;

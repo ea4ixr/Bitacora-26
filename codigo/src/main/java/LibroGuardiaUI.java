@@ -8304,7 +8304,7 @@ public class LibroGuardiaUI extends JFrame {
                 String nombreVisible = nombreInterno;
                 int idx = nombreInterno.lastIndexOf(" #");
                 if (idx > 0) nombreVisible = nombreInterno.substring(0, idx);
-                if (!radioclub.actividadVisible(rs.getInt("radioclub"), rs.getString("uuid"))) continue;   // no elegida para este PC
+                if (!radioclub.actividadEnDesplegable(rs.getInt("radioclub"), rs.getString("uuid"))) continue;   // no elegida para este PC (también PC Radioclub y Super Admin: así no se borran por error)
 
                 boolean puntos = "PUNTOS".equalsIgnoreCase(rs.getString("tipo"));
                 modelo.addRow(new Object[]{
