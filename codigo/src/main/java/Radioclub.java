@@ -8145,7 +8145,7 @@ class Radioclub {
         });
         JPanel p = new JPanel(new BorderLayout(6, 6));
         p.add(new JLabel("<html>Clave de invitación de <b>" + socioF + "</b> (solo vale con ese indicativo; para otro socio, saca otra).<br>"
-                + "Pásasela (WhatsApp, correo…). La pega en Configurar Radioclub → <b>Unirme con una clave…</b><br>"
+                + "Pásasela (WhatsApp, correo…). La pega en Mi Estación → Radioclub → <b>Soy socio de un radioclub…</b> → <b>Pegar la clave de invitación…</b><br>"
                 + "Sirve para todos sus ordenadores, y se le rellenan solos sus datos y los del radioclub.<br><br>"
                 + (syncPorFtp() ? "<font color='#ff9a8a'>Lleva dentro la contraseña del FTP: no la publiques.</font>"
                 : "Además, comparte con este socio la carpeta de Google Drive (permiso de Editor).") + "</html>"), BorderLayout.NORTH);
