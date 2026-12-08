@@ -27,6 +27,7 @@ final class Utilidades {
         Object[][] items = {
                 {"Canales de CB", "Los 40 canales y las columnas A a F; con un clic se pone la frecuencia"},
                 {"Bandas de radioaficionado", "Las bandas de España con sus límites; con un clic el programa se pone en ella"},
+                {"Propagación", "Qué bandas están abiertas ahora: señales en directo de PSK Reporter, clúster y previsión"},
                 null,
                 {"Código Q y RST", "Todo el código Q, cómo se usa, y cómo dar el RST"},
                 {"Alfabeto fonético", "Para deletrear indicativos"},
@@ -51,6 +52,7 @@ final class Utilidades {
         JComponent c = switch (nombre) {
             case "Canales de CB" -> canalesCB(app);
             case "Bandas de radioaficionado" -> bandas(app);
+            case "Propagación" -> Propagacion.crear(app);
             case "Código Q y RST" -> codigoQ(app);
             case "Alfabeto fonético" -> alfabeto(app);
             case "Calculadora de dipolo" -> dipolo(app);
@@ -67,6 +69,25 @@ final class Utilidades {
         d.setLocationRelativeTo(app);
         abiertas.put(nombre, d);
         d.setVisible(true);
+    }
+
+    /**
+     * Lo que hay que parar cuando se cierra la ventana (relojes, conexiones). Solo cuando deja de verse de verdad:
+     * hasta la 2.01 también saltaba al montar la ventana y los relojes se paraban nada más abrirla.
+     */
+    static void alCerrar(JComponent p, Runnable r) {
+        // Al abrir, el tema del programa vuelve a montar la ventana (deja de «existir» un instante): por eso se espera a
+        // que se cierre la ventana de verdad (windowClosed), y solo una vez.
+        boolean[] puesto = {false}, hecho = {false};
+        p.addHierarchyListener(e -> {
+            if (puesto[0] || !p.isShowing()) return;
+            Window w = SwingUtilities.getWindowAncestor(p);
+            if (w == null) return;
+            puesto[0] = true;
+            w.addWindowListener(new java.awt.event.WindowAdapter() {
+                @Override public void windowClosed(java.awt.event.WindowEvent ev) { if (!hecho[0]) { hecho[0] = true; r.run(); } }
+            });
+        });
     }
 
     private static JLabel nota(String html) {
@@ -170,7 +191,7 @@ final class Utilidades {
         p.add(sp, BorderLayout.CENTER);
         p.add(nota("Canal 9: emergencias · canal 19: carretera. Pincha una frecuencia y se pone en el contacto (y con CAT, en la emisora).<br>"
                 + "Transmite solo en las frecuencias que te permita tu licencia."), BorderLayout.SOUTH);
-        p.addHierarchyListener(e -> { if (!p.isDisplayable()) tm.stop(); });
+        alCerrar(p, tm::stop);
         return p;
     }
 
@@ -245,7 +266,7 @@ final class Utilidades {
         p.add(nota("La fila amarilla es la banda donde estás. Pincha una banda y el programa se pone en ella."), BorderLayout.NORTH);
         p.add(sp, BorderLayout.CENTER);
         p.add(nota("Límites de España (IARU Región 1, CNAF). Son orientativos: lo que vale es la normativa vigente y tu licencia."), BorderLayout.SOUTH);
-        p.addHierarchyListener(e -> { if (!p.isDisplayable()) tm.stop(); });
+        alCerrar(p, tm::stop);
         return p;
     }
 
@@ -518,7 +539,7 @@ final class Utilidades {
         JPanel p = new JPanel(new BorderLayout(0, 8));
         p.add(sp, BorderLayout.CENTER);
         p.add(nota("Los contactos se apuntan siempre en UTC. El cambio de hora de verano se tiene en cuenta solo."), BorderLayout.SOUTH);
-        p.addHierarchyListener(e -> { if (!p.isDisplayable()) tm.stop(); });
+        alCerrar(p, tm::stop);
         return p;
     }
 
