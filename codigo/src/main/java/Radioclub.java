@@ -8155,6 +8155,8 @@ class Radioclub {
             String[] r = app.cuentaB26.firmadoB26(yo, "rc_asignar", json);
             if ("200".equals(r[0])) {
                 LibroGuardiaUI.ConfigApp.put("RC_REPARTO_HUELLA", h);
+                // El servidor dice si este radioclub está autorizado a compartir por https (para enseñar o no ese botón)
+                LibroGuardiaUI.ConfigApp.put("RC_HTTPS_OK", r[1].replace(" ", "").contains("\"https\":true") ? "1" : "0");
                 ultimoRepartoMs = ahora;
                 System.out.println("[Radioclub] accesos de los socios con cuenta: " + n + " (" + r[1] + ")");
             } else {
@@ -9067,8 +9069,12 @@ class Radioclub {
         filaProbar.add(lblPrueba, BorderLayout.CENTER);
         g.gridy = y++;
         p.add(filaProbar, g);
-        // Radioclubes autorizados: en vez de un FTP, el servidor de Bitácora 26 por https (con la cuenta de cada uno)
-        if (CARPETA_SYNC.equals(subcarpeta)) {
+        // Radioclubes autorizados: en vez de un FTP, el servidor de Bitácora 26 por https (con la cuenta de cada uno).
+        // El botón SOLO lo ven los radioclubes que ya lo usan o que el servidor ha dicho que están autorizados
+        // (Javier, 10-dic-2026: los demás no deben saber que existe esta opción).
+        boolean autorizadoHttps = AlmacenB26.es(LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", ""))
+                || "1".equals(LibroGuardiaUI.ConfigApp.get("RC_HTTPS_OK", "0"));
+        if (CARPETA_SYNC.equals(subcarpeta) && autorizadoHttps) {
             JButton btnB26 = new JButton("Usar el servidor de Bitácora 26 (https)");
             btnB26.setToolTipText("<html>Solo para radioclubes autorizados por Bitácora 26.<br>Va cifrado, sin usuario ni contraseña del FTP:"
                     + "<br>cada socio entra con su cuenta de Bitácora 26.</html>");
