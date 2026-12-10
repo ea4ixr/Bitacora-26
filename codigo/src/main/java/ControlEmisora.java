@@ -675,6 +675,148 @@ public class ControlEmisora {
         return l;
     }
 
+    // ================================================================== detectar el puerto (como CHIRP, 2.03)
+
+    /** Nombres de los puertos COM tal como salen en el Administrador de dispositivos (COM5 → «Silicon Labs … Enhanced COM Port»). */
+    private static final java.util.Map<String, String> nombresDePuertos = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Lee de Windows el nombre de cada puerto COM (tarda 1 o 2 segundos: llamar fuera de la ventana). */
+    static java.util.Map<String, String> leerNombresDePuertos() {
+        java.util.Map<String, String> r = new java.util.HashMap<>();
+        try {
+            Process pr = new ProcessBuilder("powershell", "-NoProfile", "-NonInteractive", "-Command",
+                    "Get-CimInstance Win32_PnPEntity -Filter \"Name LIKE '%(COM%'\" | ForEach-Object { $_.Name }").redirectErrorStream(true).start();
+            try (BufferedReader br = new BufferedReader(new java.io.InputStreamReader(pr.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
+                String ln;
+                java.util.regex.Pattern pc = java.util.regex.Pattern.compile("^(.*)\\((COM\\d+)\\)\\s*$");
+                while ((ln = br.readLine()) != null) {
+                    java.util.regex.Matcher m = pc.matcher(ln.trim());
+                    if (m.find()) r.put(m.group(2).toUpperCase(), m.group(1).trim());
+                }
+            }
+            pr.waitFor(10, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Exception ignored) { }
+        nombresDePuertos.putAll(r);
+        return r;
+    }
+
+    /** «COM5 · Enhanced COM Port» para los desplegables (si se sabe el nombre). */
+    static String puertoConNombre(String com) {
+        String n = com == null ? null : nombresDePuertos.get(com.toUpperCase());
+        if (n == null || n.isBlank()) return com;
+        String corto = n.replaceAll("(?i)^Silicon Labs (Dual )?CP210x USB to UART Bridge\\s*:?\\s*", "").replaceAll("(?i)^USB-SERIAL CH340", "CH340");
+        if (corto.length() > 38) corto = corto.substring(0, 38) + "…";
+        return com + " · " + corto;
+    }
+
+    /** Desplegable de puertos que enseña el nombre de cada uno (el valor sigue siendo «COM5»). */
+    static void conNombresDePuertos(JComboBox<String> cb) {
+        cb.setRenderer(new DefaultListCellRenderer() {
+            @Override public Component getListCellRendererComponent(JList<?> l, Object v, int i, boolean s, boolean f) {
+                return super.getListCellRendererComponent(l, v == null ? null : puertoConNombre(v.toString()), i, s, f);
+            }
+        });
+        cb.setPrototypeDisplayValue("COM888 · Enhanced COM Port");
+        Thread t = new Thread(() -> { leerNombresDePuertos(); SwingUtilities.invokeLater(cb::repaint); }, "NombresPuertos");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /**
+     * De los puertos que acaban de aparecer al enchufar la emisora, cuál es el del CAT. Las Yaesu traen dos (un chip
+     * CP2105): «Enhanced COM Port» es el del CAT y «Standard COM Port» el del PTT y el CW. Devuelve {cat, el otro o null}.
+     */
+    static String[] elegirPuertoCat(java.util.List<String> nuevos, java.util.Map<String, String> nombres) {
+        if (nuevos == null || nuevos.isEmpty()) return null;
+        java.util.List<String> l = new ArrayList<>(nuevos);
+        l.sort(java.util.Comparator.comparingInt(c -> { try { return Integer.parseInt(c.substring(3)); } catch (Exception e) { return 999; } }));
+        if (l.size() == 1) return new String[]{l.get(0), null};
+        String cat = null;
+        for (String c : l) if (nombres.getOrDefault(c, "").toLowerCase().contains("enhanced")) { cat = c; break; }
+        if (cat == null) for (String c : l) { String n = nombres.getOrDefault(c, "").toLowerCase(); if (!n.isEmpty() && !n.contains("standard")) { cat = c; break; } }
+        if (cat == null) cat = l.get(0);
+        String otro = null;
+        for (String c : l) if (!c.equals(cat)) { otro = c; break; }
+        return new String[]{cat, otro};
+    }
+
+    /**
+     * Asistente como el de CHIRP: «desenchufa el cable USB», «ahora enchúfalo» y el puerto que aparece es el de la
+     * emisora. Devuelve {cat, el otro puerto o null, nombre del puerto del CAT} o null si se cancela o no aparece nada.
+     */
+    String[] detectarPuertoEmisora(Window padre) {
+        Object[] ok = {"Ya está desenchufado", "Cancelar"};
+        if (JOptionPane.showOptionDialog(padre, "<html><div style='width:380px'><b>Paso 1 de 2.</b> Desenchufa del ordenador el cable USB de la emisora "
+                        + "(déjalo suelto) y pulsa <b>Ya está desenchufado</b>.<br><br>"
+                        + "<font color='#9aa5b5'>Así sé qué puertos hay sin la emisora.</font></div></html>",
+                "Detectar mi emisora", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, ok, ok[0]) != 0) return null;
+        java.util.Set<String> antes = new java.util.HashSet<>(puertosSerie());
+        JDialog d = new JDialog(padre, "Detectar mi emisora", Dialog.ModalityType.APPLICATION_MODAL);
+        JLabel txt = new JLabel("<html><div style='width:380px'><b>Paso 2 de 2.</b> Ahora <b>enchufa el cable USB</b> de la emisora al ordenador "
+                + "y enciéndela.<br><br>Estoy esperando a que aparezca…</div></html>");
+        JLabel cuenta = new JLabel(" ");
+        cuenta.setForeground(new Color(154, 165, 181));
+        JButton bCancelar = new JButton("Cancelar");
+        JPanel p = new JPanel(new BorderLayout(0, 10));
+        p.setBorder(BorderFactory.createEmptyBorder(14, 18, 12, 18));
+        p.add(txt, BorderLayout.NORTH);
+        p.add(cuenta, BorderLayout.CENTER);
+        JPanel pie = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        pie.add(bCancelar);
+        p.add(pie, BorderLayout.SOUTH);
+        d.setContentPane(p);
+        String[][] res = {null};
+        boolean[] seguir = {true};
+        bCancelar.addActionListener(e -> { seguir[0] = false; d.dispose(); });
+        d.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        d.addWindowListener(new java.awt.event.WindowAdapter() { @Override public void windowClosed(java.awt.event.WindowEvent e) { seguir[0] = false; } });
+        Thread t = new Thread(() -> {
+            long fin = System.currentTimeMillis() + 120_000;
+            while (seguir[0] && System.currentTimeMillis() < fin) {
+                java.util.List<String> ahora = puertosSerie();
+                java.util.List<String> nuevos = new ArrayList<>();
+                for (String c : ahora) if (!antes.contains(c)) nuevos.add(c);
+                if (!nuevos.isEmpty()) {
+                    // Las Yaesu crean dos puertos: se espera un momento por si falta el segundo
+                    SwingUtilities.invokeLater(() -> cuenta.setText("¡Ya aparece! Un momento…"));
+                    try { Thread.sleep(2500); } catch (InterruptedException ie) { return; }
+                    nuevos.clear();
+                    for (String c : puertosSerie()) if (!antes.contains(c)) nuevos.add(c);
+                    java.util.Map<String, String> nombres = leerNombresDePuertos();
+                    String[] el = elegirPuertoCat(nuevos, nombres);
+                    if (el != null) res[0] = new String[]{el[0], el[1], nombres.getOrDefault(el[0], "")};
+                    SwingUtilities.invokeLater(d::dispose);
+                    return;
+                }
+                long quedan = (fin - System.currentTimeMillis()) / 1000;
+                SwingUtilities.invokeLater(() -> cuenta.setText("Esperando… (" + quedan + " s)"));
+                try { Thread.sleep(700); } catch (InterruptedException ie) { return; }
+            }
+            if (seguir[0]) SwingUtilities.invokeLater(d::dispose);
+        }, "DetectarPuerto");
+        t.setDaemon(true);
+        t.start();
+        d.pack();
+        d.setLocationRelativeTo(padre);
+        d.setVisible(true);
+        seguir[0] = false;
+        if (res[0] == null) {
+            JOptionPane.showMessageDialog(padre, "<html><div style='width:380px'>No ha aparecido ningún puerto nuevo.<br><br>"
+                            + "• Mira que el cable USB sea de datos (algunos solo cargan).<br>"
+                            + "• Instala el driver de tu emisora (en Yaesu: «Virtual COM Port Driver», de su web).<br>"
+                            + "• Si el cable ya estaba enchufado en el paso 1, vuelve a empezar desenchufándolo.</div></html>",
+                    "Detectar mi emisora", JOptionPane.WARNING_MESSAGE);
+            return null;
+        }
+        String extra = res[0][1] == null ? "" : "<br><br><font color='#9aa5b5'>También ha aparecido el <b>" + res[0][1] + "</b>"
+                + (nombresDePuertos.getOrDefault(res[0][1], "").toLowerCase().contains("standard") ? " («Standard»): es para el PTT y el CW, no para el CAT." : ". Si con el primero no funciona, pruebo con este.")
+                + "</font>";
+        JOptionPane.showMessageDialog(padre, "<html><div style='width:380px'>✓ Tu emisora está en el <b>" + res[0][0] + "</b>"
+                        + (res[0][2].isEmpty() ? "" : "<br><font color='#9aa5b5'>" + res[0][2] + "</font>") + "<br>Lo dejo elegido." + extra + "</div></html>",
+                "Detectar mi emisora", JOptionPane.INFORMATION_MESSAGE);
+        return res[0];
+    }
+
     /** Cómo se llama el modelo en la lista de OmniRig («Rig type»). */
     private static String tipoOmniRig(String modelo) {
         if (modelo.contains("570")) return "TS-2000";
@@ -773,6 +915,8 @@ public class ControlEmisora {
         // El desplegable se llena en el paso 2, cuando la ventana ya está hecha: sin esto se quedaría
         // del ancho que tenía vacío (una rendija) y no se verían los puertos
         cbPuertoA.setPrototypeDisplayValue("COM888");
+        conNombresDePuertos(cbPuertoA);   // 2.03: con el nombre de cada puerto (Enhanced / Standard…)
+        final String[] parejaA = {null};   // el otro puerto que apareció al detectar (Yaesu: el «Standard»)
         JLabel lblDirecta = texto.apply("En «Probar» busco yo solo la velocidad: no hace falta abrir OmniRig ni saber los baudios.");
         JPanel filaPuertoA = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         filaPuertoA.add(new JLabel("Puerto:"));
@@ -813,6 +957,20 @@ public class ControlEmisora {
         };
         JButton bBuscar = new JButton("Buscar otra vez");
         bBuscar.addActionListener(e -> buscarPuertos.run());
+        JButton bDetectar = new JButton("Detectar mi emisora…");
+        bDetectar.setFont(bDetectar.getFont().deriveFont(Font.BOLD));
+        bDetectar.setToolTipText("Desenchufa y enchufa el cable USB: el puerto que aparece es el de tu emisora");
+        bDetectar.addActionListener(e -> {
+            String[] r = detectarPuertoEmisora(d);
+            if (r == null) return;
+            buscarPuertos.run();
+            if (((DefaultComboBoxModel<String>) cbPuertoA.getModel()).getIndexOf(r[0]) < 0) cbPuertoA.addItem(r[0]);
+            cbPuertoA.setSelectedItem(r[0]);
+            parejaA[0] = r[1];
+            if (RigDirecto.admite(String.valueOf(cbModelo.getSelectedItem()))) { tgDirectaA.setSelected(true); verConexion.run(); }
+            lblPuertos.setForeground(VERDE_ENCENDIDO);
+            lblPuertos.setText("<html><div style='width:440px'>Tu emisora está en el <b>" + r[0] + "</b>. Pulsa «Siguiente».</div></html>");
+        });
         JButton bOmni = new JButton("Abrir OmniRig");
         bOmni.setFont(bOmni.getFont().deriveFont(Font.BOLD));
         JLabel lblOmni = new JLabel(" ");
@@ -841,7 +999,9 @@ public class ControlEmisora {
         JPanel p2 = columna.apply(new JComponent[]{
                 filaH.apply(new JComponent[]{tgDirectaA, tgOmniA}),
                 texto.apply("Conecta la emisora con su cable y enciéndela. Busco el puerto (COM) donde está:"),
-                lblPuertos, filaH.apply(new JComponent[]{bBuscar}), filaPuertoA, lblDirecta, lblQuePoner, filaOmniA[0]});
+                lblPuertos, filaH.apply(new JComponent[]{bDetectar, bBuscar}),
+                texto.apply("<font color='#9aa5b5'>Si no sabes cuál es tu puerto, pulsa «Detectar mi emisora…»: te pediré desenchufar y enchufar el cable USB.</font>"),
+                filaPuertoA, lblDirecta, lblQuePoner, filaOmniA[0]});
         pasos.add(p2, "2");
 
         // ---- Paso 3: Probar (se lee la frecuencia; no se manda nada a la emisora)
@@ -866,10 +1026,23 @@ public class ControlEmisora {
                     try {
                         if (com == null) throw new Exception("no hay ningún puerto COM: revisa el cable (paso 2)");
                         if (app.catConectado && RigDirecto.actual != null) throw new Exception("primero desconecta el CAT");
-                        long[] r = RigDirecto.buscarVelocidad(mod, com.toString(), txt -> SwingUtilities.invokeLater(() -> lblPrueba.setText(txt)));
+                        long[] r;
+                        String usado = com.toString();
+                        try {
+                            r = RigDirecto.buscarVelocidad(mod, usado, txt -> SwingUtilities.invokeLater(() -> lblPrueba.setText(txt)));
+                        } catch (Exception primero) {
+                            // 2.03: con dos puertos (Yaesu), si no contesta por uno se prueba el otro
+                            if (parejaA[0] == null) throw primero;
+                            usado = parejaA[0];
+                            final String u = usado;
+                            SwingUtilities.invokeLater(() -> lblPrueba.setText("Por " + com + " no contesta; pruebo por " + u + "…"));
+                            r = RigDirecto.buscarVelocidad(mod, usado, txt -> SwingUtilities.invokeLater(() -> lblPrueba.setText(txt)));
+                            final String u2 = usado;
+                            SwingUtilities.invokeLater(() -> { cbPuertoA.setSelectedItem(u2); parejaA[0] = com.toString(); });
+                        }
                         baudiosEncontrados[0] = (int) r[0];
                         bien = true;
-                        res = "✓ Funciona: leo " + String.format(java.util.Locale.GERMANY, "%,d", r[1]) + " Hz (" + com + " a " + r[0] + " baudios)";
+                        res = "✓ Funciona: leo " + String.format(java.util.Locale.GERMANY, "%,d", r[1]) + " Hz (" + usado + " a " + r[0] + " baudios)";
                     } catch (Exception ex) {
                         res = "✗ " + ex.getMessage();
                     }
@@ -1006,6 +1179,7 @@ public class ControlEmisora {
         JComboBox<String> cbPuerto = new JComboBox<>();
         cbPuerto.setPrototypeDisplayValue("COM888");
         for (String c : puertosSerie()) cbPuerto.addItem(c);
+        conNombresDePuertos(cbPuerto);
         if (actual != null && !actual.puerto.isBlank() && ((DefaultComboBoxModel<String>) cbPuerto.getModel()).getIndexOf(actual.puerto) < 0) cbPuerto.addItem(actual.puerto);
         if (actual != null && !actual.puerto.isBlank()) cbPuerto.setSelectedItem(actual.puerto);
         JComboBox<Integer> cbBaud = new JComboBox<>();
@@ -1029,6 +1203,15 @@ public class ControlEmisora {
         gd.gridy = 0;
         cartaD.add(new JLabel("Puerto:"), gd); cartaD.add(cbPuerto, gd);
         cartaD.add(new JLabel("   Velocidad:"), gd); cartaD.add(cbBaud, gd);
+        JButton bDetectarE = new JButton("Detectar…");
+        bDetectarE.setToolTipText("Desenchufa y enchufa el cable USB: el puerto que aparece es el de tu emisora");
+        bDetectarE.addActionListener(e -> {
+            String[] r = detectarPuertoEmisora(SwingUtilities.getWindowAncestor(cbPuerto));
+            if (r == null) return;
+            if (((DefaultComboBoxModel<String>) cbPuerto.getModel()).getIndexOf(r[0]) < 0) cbPuerto.addItem(r[0]);
+            cbPuerto.setSelectedItem(r[0]);
+        });
+        cartaD.add(new JLabel(" "), gd); cartaD.add(bDetectarE, gd);
         gd.gridy = 1; gd.gridx = 0; gd.gridwidth = 4;
         JPanel filaProbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         filaProbar.add(bProbar);
