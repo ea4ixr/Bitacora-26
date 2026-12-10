@@ -2864,10 +2864,8 @@ public class ControlEmisora {
             JOptionPane.showMessageDialog(app, "La emisora está transmitiendo. Espera a que termine y vuelve a pulsar ACOPLAR.", "Acoplar", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        if (JOptionPane.showConfirmDialog(app, "<html><div style='width:340px'>La emisora va a <b>transmitir unos segundos</b> para acoplar la antena.<br><br>"
-                        + "Antes bajo la potencia a <b>" + POTENCIA_ACOPLAR + " W</b> y, al terminar, vuelvo a poner la que tenías.<br><br>"
-                        + "Mira que la frecuencia esté libre. ¿Acoplar ahora?</div></html>",
-                "Acoplar", JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.OK_OPTION) return;
+        // 2.05: en dos pasos (como pidió Javier con la TS-870, que solo acopla si el acoplador ya está encendido):
+        // 1) baja a 10 W y enciende el acoplador; 2) pregunta y, al aceptar, acopla.
         acoplando = true;
         String textoBoton = b.getText();
         b.setEnabled(false);
@@ -2904,7 +2902,43 @@ public class ControlEmisora {
                         }
                     }
                 }
-                // 3) Acoplar
+                // 3) Encender el acoplador (algunas emisoras, como la TS-870, no acoplan si está apagado)
+                Boolean encendidoAntes = null;
+                if (!icom) {
+                    long desdeAc = System.currentTimeMillis();
+                    for (int i = 0; i < 2 && ultimoAcMs <= desdeAc; i++) {
+                        consultaExtra = "AC;";
+                        for (int k = 0; k < 10 && ultimoAcMs <= desdeAc; k++) Thread.sleep(100);
+                    }
+                    if (ultimoAcMs > desdeAc) {
+                        String d = ultimoAc.replace(' ', '0');
+                        if (d.length() >= 3) encendidoAntes = tipo.equals("YAESU") ? d.charAt(2) != '0' : d.charAt(1) == '1';
+                    }
+                }
+                String ordenOn = switch (tipo) { case "KENWOOD570" -> "AC 10;"; case "KENWOOD" -> "AC110;"; default -> "AC001;"; };
+                String ordenOff = switch (tipo) { case "KENWOOD570" -> "AC 00;"; case "KENWOOD" -> "AC000;"; default -> "AC000;"; };
+                if (icom) ordenIcomAcoplar("Acoplador en línea", modelo, 0x1C, 0x01, 0x01);
+                else if (!Boolean.TRUE.equals(encendidoAntes)) ordenTextoAcoplar("Acoplador en línea", ordenOn);
+                Thread.sleep(500);
+                registroCat("ACOPLAR: potencia a " + POTENCIA_ACOPLAR + " W y acoplador encendido; se pregunta al usuario");
+                // 4) Preguntar: al aceptar, se acopla
+                int[] respuesta = {JOptionPane.CANCEL_OPTION};
+                SwingUtilities.invokeAndWait(() -> respuesta[0] = JOptionPane.showConfirmDialog(app,
+                        "<html><div style='width:340px'>Potencia bajada a <b>" + POTENCIA_ACOPLAR + " W</b> y acoplador encendido.<br><br>"
+                                + "Al pulsar <b>Aceptar</b> la emisora <b>transmitirá unos segundos</b> para acoplar. Mira que la frecuencia esté libre.<br><br>"
+                                + "Si acopla bien, vuelvo a poner la potencia que tenías.</div></html>",
+                        "Acoplar", JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE));
+                if (respuesta[0] != JOptionPane.OK_OPTION) {
+                    // Cancelado: todo como estaba (potencia y acoplador)
+                    if (!icom && Boolean.FALSE.equals(encendidoAntes)) ordenTextoAcoplar("Acoplador como estaba", ordenOff);
+                    if (hayQueBajar && antes > 0) {
+                        if (icom) { int[] n = bcdNivel(antes); ordenIcomAcoplar("Potencia otra vez", modelo, 0x14, 0x0A, n[0], n[1]); }
+                        else ordenTextoAcoplar("Potencia otra vez a " + antes + " W", String.format("PC%03d;", antes));
+                    } else if (hayQueBajar) aviso = "Cancelado. La potencia se queda en " + POTENCIA_ACOPLAR + " W porque no sé cuál tenías antes.";
+                    registroCat("ACOPLAR: cancelado por el usuario");
+                    return;
+                }
+                // 5) Acoplar
                 long t0 = System.currentTimeMillis();
                 switch (tipo) {
                     case "ICOM" -> ordenIcomAcoplar("Acoplar", modelo, 0x1C, 0x01, 0x02);
@@ -2912,7 +2946,7 @@ public class ControlEmisora {
                     case "KENWOOD" -> ordenTextoAcoplar("Acoplar", "AC111;");
                     default -> ordenTextoAcoplar("Acoplar", modelo.contains("FT-710") ? "AC003;" : "AC002;");
                 }
-                // 4) Esperar a que termine: la emisora transmite mientras acopla
+                // 6) Esperar a que termine: la emisora transmite mientras acopla
                 Thread.sleep(1000);
                 boolean vistoTx = false, vistoAc = false, termina = false;
                 long rxDesde = -1;
@@ -2936,7 +2970,7 @@ public class ControlEmisora {
                             + "La potencia se queda en " + POTENCIA_ACOPLAR + " W. Mira la emisora.";
                     return;
                 }
-                // 5) ¿Ha acoplado? Se pregunta el acoplador: si no está en línea, la emisora no lo ha conseguido.
+                // 7) ¿Ha acoplado? Se pregunta el acoplador: si no está en línea, la emisora no lo ha conseguido.
                 //    La potencia solo vuelve si la emisora dice que el acoplador está en línea (Icom: no se puede saber).
                 Boolean acoplado = null;
                 if (!icom) {
@@ -2960,7 +2994,7 @@ public class ControlEmisora {
                     bien = acoplado == null;
                     return;
                 }
-                // 6) Volver a la potencia de antes
+                // 8) Volver a la potencia de antes
                 if (hayQueBajar && antes > 0) {
                     if (icom) {
                         int[] n = bcdNivel(antes);
