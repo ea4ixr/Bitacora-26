@@ -263,7 +263,8 @@ final class RigDirecto implements RigCat {
 
     /** Las que ya se han probado con la emisora de verdad y funcionan (las demás están en pruebas). */
     static boolean probada(String modelo) {
-        return modelo != null && (modelo.contains("TS-870") || modelo.contains("TS-570") || modelo.contains("FT-891"));
+        return modelo != null && (modelo.contains("TS-870") || modelo.contains("TS-570") || modelo.contains("FT-891")
+                || modelo.trim().endsWith("FTDX10"));   // 2.03: la FTDX10 probada por un usuario (no la FTDX101)
     }
 
     static int baudiosDeFabrica(String modelo) { Perfil p = perfil(modelo); return p == null ? 9600 : p.baudios; }
