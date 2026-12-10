@@ -1687,6 +1687,7 @@ public class ControlEmisora {
     /** Mando deslizante para Icom (orden 14 xx + nivel). La emisora no lo devuelve: marca lo que se envía. */
     private JPanel mandoIcom(String nombre, String ayuda, String modelo, int sub, int inicial, java.util.function.IntFunction<String> texto) {
         JSlider sl = new JSlider(0, 255, inicial);
+        if ("PWR".equals(nombre)) slPotencia = sl;   // 2.04: ACOPLAR baja y devuelve la potencia
         JLabel valor = new JLabel(texto.apply(inicial));
         sl.setToolTipText(ayuda);
         javax.swing.Timer envio = new javax.swing.Timer(200, e -> {
@@ -1694,7 +1695,11 @@ public class ControlEmisora {
             ordenIcom(nombre + " " + texto.apply(sl.getValue()), modelo, 0x14, sub, n[0], n[1]);
         });
         envio.setRepeats(false);
-        sl.addChangeListener(e -> { valor.setText(texto.apply(sl.getValue())); if (app.catConectado) envio.restart(); });
+        sl.addChangeListener(e -> {
+            valor.setText(texto.apply(sl.getValue()));
+            if (!actualizandoDesdeEmisora) sl.putClientProperty("usadoMs", System.currentTimeMillis());   // 2.04: la ha puesto el usuario
+            if (app.catConectado) envio.restart();
+        });
         controlesSoloCat.add(sl);
         return filaMando(new JLabel(nombre), sl, valor);
     }
@@ -1767,7 +1772,8 @@ public class ControlEmisora {
         funciones.add(funcionIcom("TUNER", "Acoplador de antena ON/OFF. Para sintonizar (transmite) usa la tecla TUNER de la emisora.",
                 modelo, new int[]{0x1C, 0x01, 0x01}, new int[]{0x1C, 0x01, 0x00}));
         funciones.add(funcionIcom("LOCK", "Bloqueo del dial", modelo, new int[]{0x16, 0x50, 0x01}, new int[]{0x16, 0x50, 0x00}));
-        funciones.add(new JLabel());
+        if (acopladorInterno(modelo) != null) funciones.add(botonAcoplar(modelo, "ACOPLAR"));   // 2.04
+        else funciones.add(new JLabel());
         for (Component c : funciones.getComponents()) if (c instanceof AbstractButton ab) { ab.setFont(new Font("Arial", Font.BOLD, 10)); ab.setMargin(new Insets(5, 0, 5, 0)); }
         JLabel nota = new JLabel("<html>" + corto + " · CI-V " + String.format("%02Xh", direccionCiv(modelo))
                 + " · los mandos marcan lo que se envía (la emisora no los devuelve).</html>");
@@ -1836,15 +1842,45 @@ public class ControlEmisora {
         funciones.add(botonFuncion("LOCK", lk74 ? "LK7;" : "LK1;", lk74 ? "LK4;" : "LK0;", "Bloqueo del dial"));
         for (Component c : funciones.getComponents()) if (c instanceof AbstractButton ab) { ab.setFont(new Font("Arial", Font.BOLD, 10)); ab.setMargin(new Insets(5, 0, 5, 0)); }
         if (modelo.contains("991")) lectoresEmisora.put("FA", this::respuestaFaFt891);   // VFO A/B como en la FT-891 (no tiene VS)
-        JLabel nota = new JLabel("<html>" + corto + " · filtros, CONTOUR y medidor se manejan en la emisora.</html>");
+        // 2.04: FTDX10 y FT-710: ancho del filtro (SH00xx) y desplazamiento (IS00±xxxx), como Hamlib
+        JPanel filtroY = null;
+        if (filtrosFtdx10(modelo)) {
+            filtroY = new JPanel(new GridLayout(1, 2, 14, 3));
+            filtroY.setOpaque(false);
+            JPanel pAncho = mandoEmisora("WIDTH", "Ancho del filtro (depende del modo: SSB o CW/datos)", 1, 23,
+                    this::textoAnchoYaesu, v -> String.format("SH00%02d;", v));
+            slAnchoYaesu = sliderDe(pAncho);
+            filtroY.add(pAncho);
+            JPanel pShift = mandoEmisora("SHIFT", "Desplazamiento del filtro (IF SHIFT), de −1200 a +1200 Hz",
+                    -1200, 1200, v -> (v == 0 ? "0" : String.format("%+d", Math.round(v / 20f) * 20)) + " Hz",
+                    v -> String.format("IS00%+05d;", Math.round(v / 20f) * 20));
+            JSlider slShift = sliderDe(pShift);
+            if (slShift != null) {
+                slShift.setValue(0);
+                lectoresEmisora.put("IS0", carga -> {   // "IS00+0400": se lee con su signo
+                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("([+-])(\\d{1,4})").matcher(carga);
+                    if (!m.find() || recienUsado(slShift)) return;
+                    int v = Integer.parseInt(m.group(2)) * (m.group(1).equals("-") ? -1 : 1);
+                    ponerDesdeEmisora(() -> { slShift.setValue(Math.max(-1200, Math.min(1200, v))); slShift.putClientProperty("tocado", Boolean.TRUE); slShift.repaint(); });
+                });
+            }
+            filtroY.add(pShift);
+            refrescarAnchoYaesu();
+        }
+        JLabel nota = new JLabel("<html>" + corto + (filtroY != null ? " · CONTOUR y medidor se manejan en la emisora.</html>"
+                : " · filtros, CONTOUR y medidor se manejan en la emisora.</html>"));
         nota.setFont(new Font("Arial", Font.PLAIN, 10));
         nota.setForeground(new Color(143, 166, 200));
-        for (JComponent c : new JComponent[]{mandos, (JComponent) Box.createVerticalStrut(5), rotuloSeccion("FUNCIONES"), (JComponent) Box.createVerticalStrut(2),
-                funciones, (JComponent) Box.createVerticalStrut(4), nota}) {
+        java.util.List<JComponent> bloquesY = new ArrayList<>(java.util.List.of(mandos));
+        if (filtroY != null) bloquesY.addAll(java.util.List.of((JComponent) Box.createVerticalStrut(5), rotuloSeccion("FILTRO"), (JComponent) Box.createVerticalStrut(2), filtroY));
+        bloquesY.addAll(java.util.List.of((JComponent) Box.createVerticalStrut(5), rotuloSeccion("FUNCIONES"), (JComponent) Box.createVerticalStrut(2),
+                funciones, (JComponent) Box.createVerticalStrut(4), nota));
+        for (JComponent c : bloquesY) {
             c.setAlignmentX(Component.LEFT_ALIGNMENT);
             c.setMaximumSize(new Dimension(Integer.MAX_VALUE, c.getPreferredSize().height));
             p.add(c);
         }
+        anadirAcoplar(p, modelo);
         p.add(Box.createVerticalGlue());
         for (JComponent c : controlesSoloCat) c.setEnabled(app.catConectado);
         return p;
@@ -2138,6 +2174,11 @@ public class ControlEmisora {
             ultimaRespuestaMs = System.currentTimeMillis();
             String prefijo = r.substring(0, 2).toUpperCase();
             String carga = r.substring(2);
+            if (prefijo.equals("AC")) { ultimoAc = carga; ultimoAcMs = System.currentTimeMillis(); }   // 2.04: ACOPLAR
+            if (prefijo.equals("PC")) {
+                String d = carga.replaceAll("[^0-9]", "");
+                if (!d.isEmpty() && d.length() <= 3) { ultimaPotencia = Integer.parseInt(d); ultimaPotenciaMs = System.currentTimeMillis(); }
+            }
             if (prefijo.equals("SM")) {   // en recepción: señal S; al transmitir: potencia de salida
                 String d = carga.replaceAll("[^0-9]", "");
                 if (d.isEmpty()) continue;
@@ -2412,6 +2453,7 @@ public class ControlEmisora {
                                 java.util.function.IntFunction<String> texto,
                                 java.util.function.IntFunction<String> orden, int cifras) {
         JSlider sl = new JSlider(min, max, min);
+        if ("PWR".equals(nombre)) slPotencia = sl;   // 2.04: ACOPLAR baja y devuelve la potencia
         JLabel valor = new JLabel("—");
         sl.setToolTipText(ayuda);
         javax.swing.Timer envio = new javax.swing.Timer(250, e -> {
@@ -2520,6 +2562,7 @@ public class ControlEmisora {
 
     /** Pone los mandos del filtro según el modo: LO/HI en SSB y AM, WIDTH/SHIFT en CW. */
     private void cargarFiltrosSegunModo() {
+        refrescarAnchoYaesu();
         if (slLo == null) return;
         boolean cw = "CW".equals(modoActualCtrl);
         boolean fonia = "USB".equals(modoActualCtrl) || "LSB".equals(modoActualCtrl) || "AM".equals(modoActualCtrl);
@@ -2673,6 +2716,286 @@ public class ControlEmisora {
         return sl;
     }
 
+    // ================================================================== ACOPLAR y filtros FTDX10 / FT-710 (2.04)
+
+    private JSlider slPotencia;                    // el mando PWR de la pestaña (para devolver la potencia)
+    private JSlider slAnchoYaesu;                  // WIDTH de la FTDX10 / FT-710
+    private volatile String ultimoAc = "";         // lo último que ha dicho la emisora del acoplador ("AC…")
+    private volatile long ultimoAcMs = 0;
+    private volatile int ultimaPotencia = -1;      // lo último que ha dicho la emisora de la potencia ("PC…", en vatios)
+    private volatile long ultimaPotenciaMs = 0;
+    private volatile boolean acoplando = false;
+    private static final int POTENCIA_ACOPLAR = 10;   // vatios mientras se acopla (por si la ROE es muy alta)
+    // Anchos de filtro de la FTDX10 y la FT-710 (los de Hamlib, ftdx101.c): posición 1, 2… de la orden SH
+    private static final int[] FTDX10_ANCHO_SSB = {0, 300, 400, 600, 850, 1100, 1200, 1500, 1650, 1800, 1950, 2100, 2200, 2300, 2400,
+            2500, 2600, 2700, 2800, 2900, 3000, 3200, 3500, 4000};
+    private static final int[] FTDX10_ANCHO_CW = {0, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500, 600, 800, 1200, 1400, 1700,
+            2000, 2400, 3000, 3200, 3500, 4000};
+
+    /** FTDX10 (no la FTDX101) y FT-710: llevan WIDTH y SHIFT en la pestaña. */
+    static boolean filtrosFtdx10(String m) { return m != null && (m.trim().endsWith("FTDX10") || m.contains("FT-710")); }
+
+    private boolean modoEsSsb() { return "USB".equals(modoActualCtrl) || "LSB".equals(modoActualCtrl); }
+    private boolean modoSinAncho() { return "AM".equals(modoActualCtrl) || "FM".equals(modoActualCtrl); }
+
+    private String textoAnchoYaesu(int i) {
+        if (modoSinAncho()) return "—";
+        int[] t = modoEsSsb() ? FTDX10_ANCHO_SSB : FTDX10_ANCHO_CW;
+        return i > 0 && i < t.length ? t[i] + " Hz" : "—";
+    }
+
+    /** Al cambiar de modo: el WIDTH llega hasta donde llega la tabla de ese modo. */
+    private void refrescarAnchoYaesu() {
+        JSlider sl = slAnchoYaesu;
+        if (sl == null) return;
+        int max = (modoEsSsb() ? FTDX10_ANCHO_SSB : FTDX10_ANCHO_CW).length - 1;
+        ponerDesdeEmisora(() -> {
+            if (sl.getMaximum() != max) sl.setMaximum(max);
+            sl.setEnabled(app.catConectado && !modoSinAncho());
+            sl.repaint();
+            if (sl.getParent() != null) for (Component c : sl.getParent().getComponents())
+                if (c instanceof JLabel l && l.getText() != null && (l.getText().endsWith("Hz") || l.getText().equals("—")))
+                    l.setText(Boolean.TRUE.equals(sl.getClientProperty("tocado")) ? textoAnchoYaesu(sl.getValue()) : "—");
+        });
+    }
+
+    private static JSlider sliderDe(Container c) {
+        for (Component k : c.getComponents()) {
+            if (k instanceof JSlider s) return s;
+            if (k instanceof Container cc) { JSlider s = sliderDe(cc); if (s != null) return s; }
+        }
+        return null;
+    }
+
+    /**
+     * ¿Tiene esta emisora acoplador automático DENTRO y se puede mandar acoplar por el cable?
+     * Devuelve "YAESU", "KENWOOD", "KENWOOD570" o "ICOM" (o null si no).
+     */
+    static String acopladorInterno(String m) {
+        if (m == null) return null;
+        if (m.contains("FTX-1") || m.contains("FT-891")) return null;   // la FT-891 no lo lleva dentro (el FC-50 es aparte)
+        for (String y : new String[]{"FT-991", "FT-710", "FTDX10", "FT-950", "DX1200", "DX3000", "DX5000", "DX9000", "FT-2000", "FT-450"})
+            if (m.contains(y)) return "YAESU";
+        if (m.contains("TS-570")) return "KENWOOD570";
+        for (String k : new String[]{"TS-870", "TS-590", "TS-2000", "TS-480"}) if (m.contains(k)) return "KENWOOD";
+        for (String i : new String[]{"IC-7300", "IC-7610", "IC-7600", "IC-7410", "IC-9100", "IC-746", "IC-756", "IC-7700", "IC-7800", "IC-7851"})
+            if (m.contains(i)) return "ICOM";
+        return null;
+    }
+
+    /** Potencia máxima de las Icom con acoplador (para saber qué nivel son 10 W). */
+    static int vatiosMaxIcom(String m) {
+        return m.contains("IC-7700") || m.contains("IC-7800") || m.contains("IC-7851") ? 200 : 100;
+    }
+
+    /** La fila con el botón ACOPLAR, debajo de las funciones (solo si la emisora lleva acoplador dentro). */
+    private void anadirAcoplar(JPanel p, String modelo) {
+        String tipo = acopladorInterno(modelo);
+        if (tipo == null) return;
+        JButton b = botonAcoplar(modelo, "ACOPLAR  (a " + POTENCIA_ACOPLAR + " W)");
+        JPanel fila = new JPanel(new GridLayout(1, 1));
+        fila.setOpaque(false);
+        fila.add(b);
+        for (JComponent c : new JComponent[]{(JComponent) Box.createVerticalStrut(5), fila}) {
+            c.setAlignmentX(Component.LEFT_ALIGNMENT);
+            c.setMaximumSize(new Dimension(Integer.MAX_VALUE, c.getPreferredSize().height));
+            p.add(c);
+        }
+    }
+
+    /** El botón ACOPLAR (en las Icom va en el hueco libre de las funciones, para que quepa en pantallas pequeñas). */
+    private JButton botonAcoplar(String modelo, String texto) {
+        String tipo = acopladorInterno(modelo);
+        JButton b = botonCtrl(texto);
+        b.setFont(new Font("Arial", Font.BOLD, 11));
+        b.setForeground(app.TEMA_AMBAR);
+        b.setMargin(new Insets(4, 4, 4, 4));
+        b.setToolTipText("<html>Baja la potencia a " + POTENCIA_ACOPLAR + " W, hace que la emisora acople su acoplador automático<br>"
+                + "y, al terminar, vuelve a poner la potencia que tenías. Así una ROE alta no estropea la emisora.</html>");
+        b.addActionListener(e -> acoplar(modelo, tipo, b));
+        controlesSoloCat.add(b);
+        return b;
+    }
+
+    /** Manda una orden de texto desde un hilo cualquiera. */
+    private void ordenTextoAcoplar(String descripcion, String comando) {
+        registroCat("ACOPLAR · orden a Rig " + app.rigSeleccionado + ": " + comando + "  (" + descripcion + ")");
+        try { SwingUtilities.invokeAndWait(() -> enviarOrden(descripcion, rig -> rig.orden(comando))); } catch (Exception ignored) { }
+    }
+
+    private void ordenIcomAcoplar(String descripcion, String modelo, int... datos) {
+        try { SwingUtilities.invokeAndWait(() -> ordenIcom(descripcion, modelo, datos)); } catch (Exception ignored) { }
+    }
+
+    /** Pregunta la potencia a la emisora y espera la respuesta (en vatios), o -1. */
+    private int leerPotencia() throws InterruptedException {
+        long desde = System.currentTimeMillis();
+        for (int intento = 0; intento < 3; intento++) {
+            consultaExtra = "PC;";
+            for (int i = 0; i < 12; i++) {
+                Thread.sleep(100);
+                if (ultimaPotenciaMs > desde) return ultimaPotencia;
+            }
+        }
+        return -1;
+    }
+
+    /** ¿Lo último que dijo la emisora del acoplador es «sintonizando»? */
+    private boolean acSintonizando(String tipo, long desde) {
+        String c = ultimoAc;
+        if (ultimoAcMs <= desde || c == null) return false;
+        String d = c.replace(' ', '0');
+        if (d.length() < 3) return false;
+        char p3 = d.charAt(2);
+        return tipo.equals("YAESU") ? (p3 == '2' || p3 == '3') : p3 == '1';   // Kenwood: P3 = 1 mientras sintoniza
+    }
+
+    /**
+     * ACOPLAR (2.04): baja la potencia a 10 W (y comprueba que ha bajado), manda acoplar, espera a que la emisora
+     * deje de transmitir y vuelve a poner la potencia que había.
+     */
+    private void acoplar(String modelo, String tipo, JButton b) {
+        if (!app.catConectado) {
+            JOptionPane.showMessageDialog(app, "Primero pulsa «Conectar CAT».", "Acoplar", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (acoplando) return;
+        if (emisoraTransmitiendo) {
+            JOptionPane.showMessageDialog(app, "La emisora está transmitiendo. Espera a que termine y vuelve a pulsar ACOPLAR.", "Acoplar", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (JOptionPane.showConfirmDialog(app, "<html><div style='width:340px'>La emisora va a <b>transmitir unos segundos</b> para acoplar la antena.<br><br>"
+                        + "Antes bajo la potencia a <b>" + POTENCIA_ACOPLAR + " W</b> y, al terminar, vuelvo a poner la que tenías.<br><br>"
+                        + "Mira que la frecuencia esté libre. ¿Acoplar ahora?</div></html>",
+                "Acoplar", JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.OK_OPTION) return;
+        acoplando = true;
+        String textoBoton = b.getText();
+        b.setEnabled(false);
+        b.setText("ACOPLANDO…");
+        boolean icom = tipo.equals("ICOM");
+        Thread t = new Thread(() -> {
+            String aviso = null;
+            boolean bien = false;
+            try {
+                registroCat("ACOPLAR: empieza (" + modelo + ")");
+                // 1) Potencia de ahora
+                int antes;
+                int nivelIcom10 = Math.round(POTENCIA_ACOPLAR * 255f / vatiosMaxIcom(modelo));
+                JSlider sp = slPotencia;
+                if (icom) antes = sp != null && sp.getClientProperty("usadoMs") != null ? sp.getValue() : -1;   // nivel 0-255
+                else antes = leerPotencia();
+                registroCat("ACOPLAR: potencia de antes = " + (antes < 0 ? "no se sabe" : antes + (icom ? " (nivel)" : " W")));
+                // 2) Bajar a 10 W y comprobarlo (si no se puede comprobar, no se acopla)
+                boolean hayQueBajar = icom ? (antes < 0 || antes > nivelIcom10) : (antes < 0 || antes > POTENCIA_ACOPLAR);
+                if (hayQueBajar) {
+                    if (icom) {
+                        int[] n = bcdNivel(nivelIcom10);
+                        ordenIcomAcoplar("Potencia " + POTENCIA_ACOPLAR + " W (acoplar)", modelo, 0x14, 0x0A, n[0], n[1]);
+                        Thread.sleep(600);
+                    } else {
+                        ordenTextoAcoplar("Potencia " + POTENCIA_ACOPLAR + " W (acoplar)", String.format("PC%03d;", POTENCIA_ACOPLAR));
+                        Thread.sleep(400);
+                        int ahora = leerPotencia();
+                        if (ahora < 0 || ahora > POTENCIA_ACOPLAR) {
+                            aviso = "No he podido comprobar que la potencia ha bajado a " + POTENCIA_ACOPLAR + " W"
+                                    + (ahora > 0 ? " (la emisora dice " + ahora + " W)" : "") + ".\n\nPor seguridad NO he mandado acoplar.";
+                            registroCat("ACOPLAR: cancelado, la potencia no baja (" + ahora + ")");
+                            return;
+                        }
+                    }
+                }
+                // 3) Acoplar
+                long t0 = System.currentTimeMillis();
+                switch (tipo) {
+                    case "ICOM" -> ordenIcomAcoplar("Acoplar", modelo, 0x1C, 0x01, 0x02);
+                    case "KENWOOD570" -> ordenTextoAcoplar("Acoplar", "AC 11;");
+                    case "KENWOOD" -> ordenTextoAcoplar("Acoplar", "AC111;");
+                    default -> ordenTextoAcoplar("Acoplar", modelo.contains("FT-710") ? "AC003;" : "AC002;");
+                }
+                // 4) Esperar a que termine: la emisora transmite mientras acopla
+                Thread.sleep(1000);
+                boolean vistoTx = false, vistoAc = false, termina = false;
+                long rxDesde = -1;
+                while (System.currentTimeMillis() - t0 < 30_000) {
+                    long ahora = System.currentTimeMillis();
+                    boolean tx = emisoraTransmitiendo;
+                    if (tx) { vistoTx = true; rxDesde = -1; }
+                    else if (rxDesde < 0) rxDesde = ahora;
+                    if (!icom && !tx) consultaExtra = "AC;";
+                    boolean sintoniza = !icom && acSintonizando(tipo, t0);
+                    if (sintoniza) vistoAc = true;
+                    boolean quieto = !tx && !sintoniza && rxDesde > 0 && ahora - rxDesde >= 1500;
+                    // Si la emisora no avisa de que transmite, se espera más (que no se suba la potencia a mitad)
+                    if (quieto && (vistoTx || vistoAc) && ahora - t0 >= 3000) { termina = true; break; }
+                    if (quieto && ahora - t0 >= 15_000) { termina = true; break; }
+                    Thread.sleep(300);
+                }
+                registroCat("ACOPLAR: " + (termina ? "terminado" : "sigue al cabo de 30 s") + " (transmitiendo visto=" + vistoTx + ", acoplador visto=" + vistoAc + ")");
+                if (!termina) {
+                    aviso = "La emisora sigue transmitiendo o acoplando al cabo de 30 segundos.\n\n"
+                            + "La potencia se queda en " + POTENCIA_ACOPLAR + " W. Mira la emisora.";
+                    return;
+                }
+                // 5) ¿Ha acoplado? Se pregunta el acoplador: si no está en línea, la emisora no lo ha conseguido.
+                //    La potencia solo vuelve si la emisora dice que el acoplador está en línea (Icom: no se puede saber).
+                Boolean acoplado = null;
+                if (!icom) {
+                    long desde = System.currentTimeMillis();
+                    for (int i = 0; i < 3 && acoplado == null; i++) {
+                        consultaExtra = "AC;";
+                        for (int k = 0; k < 10 && ultimoAcMs <= desde; k++) Thread.sleep(100);
+                        if (ultimoAcMs > desde) {
+                            String d = ultimoAc.replace(' ', '0');
+                            if (d.length() >= 3) acoplado = tipo.equals("YAESU") ? d.charAt(2) == '1' : d.charAt(1) == '1';
+                        }
+                    }
+                }
+                registroCat("ACOPLAR: acoplador en línea después = " + (acoplado == null ? "no se sabe" : acoplado));
+                if (acoplado == null || !acoplado) {
+                    aviso = (acoplado == null
+                            ? (icom ? "La emisora ha terminado de acoplar, pero una Icom no dice por el cable si lo ha conseguido."
+                                    : "La emisora ha terminado, pero no me ha dicho si ha conseguido acoplar.")
+                            : "La emisora NO ha conseguido acoplar (el acoplador se ha quedado fuera de línea).\nRevisa la antena o prueba en otra frecuencia.")
+                            + "\n\nPor seguridad la potencia se queda en " + POTENCIA_ACOPLAR + " W. Mira la ROE en la emisora y súbela tú.";
+                    bien = acoplado == null;
+                    return;
+                }
+                // 6) Volver a la potencia de antes
+                if (hayQueBajar && antes > 0) {
+                    if (icom) {
+                        int[] n = bcdNivel(antes);
+                        ordenIcomAcoplar("Potencia otra vez", modelo, 0x14, 0x0A, n[0], n[1]);
+                    } else ordenTextoAcoplar("Potencia otra vez a " + antes + " W", String.format("PC%03d;", antes));
+                    registroCat("ACOPLAR: potencia devuelta");
+                } else if (hayQueBajar) {
+                    aviso = "Acoplado. La potencia se queda en " + POTENCIA_ACOPLAR + " W porque no sé cuál tenías antes:\nsúbela con el mando PWR o en la emisora.";
+                }
+                bien = true;
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            } catch (Exception ex) {
+                aviso = "No se ha podido acoplar: " + ex.getMessage();
+                registroCat("ACOPLAR: error " + ex);
+            } finally {
+                acoplando = false;
+                final String fa = aviso;
+                final boolean fb = bien;
+                SwingUtilities.invokeLater(() -> {
+                    b.setEnabled(app.catConectado);
+                    b.setText(fb && fa == null ? "✓ ACOPLADO" : textoBoton);
+                    if (fb && fa == null) {
+                        javax.swing.Timer vuelta = new javax.swing.Timer(3000, ev -> b.setText(textoBoton));
+                        vuelta.setRepeats(false);
+                        vuelta.start();
+                    }
+                    if (fa != null) JOptionPane.showMessageDialog(app, fa, "Acoplar", fb ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.WARNING_MESSAGE);
+                });
+            }
+        }, "Acoplar");
+        t.setDaemon(true);
+        t.start();
+    }
+
     /** Botón que no se puede usar con esta emisora (se ve en gris y explica por qué). */
     private JButton botonNoDisponible(String texto, String motivo) {
         JButton b = botonCtrl(texto);
@@ -2686,6 +3009,8 @@ public class ControlEmisora {
     /** Contenido de la pestaña EMISORA (como la propuesta). */
     private JPanel crearPanelEmisora() {
         EmisoraConfig activaPanel = emisoraActiva();
+        slPotencia = null;
+        slAnchoYaesu = null;
         panelEs570 = activaPanel != null && activaPanel.es570();
         panelEs891 = activaPanel != null && activaPanel.es891();
         // La FTX-1 (EN PRUEBAS) no lleva todavía el panel de mandos: sus órdenes llevan MAIN/SUB y aún no están comprobadas
@@ -2927,6 +3252,7 @@ public class ControlEmisora {
             c.setMaximumSize(new Dimension(Integer.MAX_VALUE, c.getPreferredSize().height));
             p.add(c);
         }
+        if (!es891) anadirAcoplar(p, panelModelo);
         p.add(Box.createVerticalGlue());
         cargarFiltrosSegunModo();
         for (JComponent c : controlesSoloCat) c.setEnabled(app.catConectado);
