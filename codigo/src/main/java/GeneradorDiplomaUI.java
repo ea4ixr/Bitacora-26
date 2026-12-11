@@ -301,7 +301,15 @@ public class GeneradorDiplomaUI extends JFrame {
             public void changedUpdate(DocumentEvent e) { }
         });
         filaTextoEl = filaPaso(new JLabel("Texto:"), txtTextoEl);
-        filaLetra = filaPaso(cbFuente, spinTamano, btnColorTexto);
+        // Letra y tamaño en una fila y el color del texto en otra: con las tipografías del sistema la lista de letras
+        // es más ancha y, todo en una fila, el botón «Color…» bajaba a una segunda línea que no se veía.
+        filaLetra = new JPanel();
+        filaLetra.setLayout(new BoxLayout(filaLetra, BoxLayout.Y_AXIS));
+        filaLetra.setOpaque(false);
+        filaLetra.add(filaPaso(cbFuente, spinTamano));
+        filaLetra.add(filaPaso(new JLabel("Color del texto:"), btnColorTexto));
+        filaLetra.setAlignmentX(Component.LEFT_ALIGNMENT);
+        filaLetra.setMaximumSize(new Dimension(310, filaLetra.getPreferredSize().height));
         filaEstilo = filaPaso(cbEstilo, chkSombra);
         filaFondoEl = filaPaso(btnColorFondo, new JLabel("Transparencia %:"), spinTransparencia);
         filaSombraImg = filaPaso(chkSombraImg);
