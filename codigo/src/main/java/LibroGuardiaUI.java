@@ -2706,7 +2706,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.16";
+    static final String VERSION_APP = "2.17";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -3745,6 +3745,10 @@ public class LibroGuardiaUI extends JFrame {
         JMenuItem itemPapelera = new JMenuItem("Recuperar contactos borrados");
         itemPapelera.addActionListener(e -> radioclub.abrirPapelera());
         menuArchivo.add(itemPapelera);
+        JMenuItem itemMapaContactos = new JMenuItem("Mapa de mis contactos");
+        itemMapaContactos.setToolTipText("Todos los contactos de la vista abierta en un mapa grande, un color por banda");
+        itemMapaContactos.addActionListener(e -> MapaContactos.abrir(this));
+        menuArchivo.add(itemMapaContactos);
         menuArchivo.addSeparator();
         JMenuItem itemImportarAdi = new JMenuItem("Importar");
         itemImportarAdi.setToolTipText("Importar contactos de un archivo ADI");
@@ -10237,6 +10241,12 @@ public class LibroGuardiaUI extends JFrame {
 
         // ---- MAPA a la derecha ----
         mapaQso = new MapaQso();
+        // Botón derecho en el mapa pequeño: abrir el mapa grande con todos los contactos
+        JPopupMenu menuMapa = new JPopupMenu();
+        JMenuItem itemMapaTodos = new JMenuItem("Ver todos mis contactos en el mapa");
+        itemMapaTodos.addActionListener(e -> MapaContactos.abrir(this));
+        menuMapa.add(itemMapaTodos);
+        mapaQso.setComponentPopupMenu(menuMapa);
         JPanel marcoMapa = new JPanel(new BorderLayout());
         marcoMapa.setBorder(BorderFactory.createEmptyBorder(0, 6, 0, 0));
         marcoMapa.add(mapaQso, BorderLayout.CENTER);
@@ -13510,6 +13520,13 @@ public class LibroGuardiaUI extends JFrame {
         private String nombreRemoto = "";
         private String aviso = "";
 
+        /** Mapa de todos los contactos (ventana «Mapa de mis contactos»): un punto por contacto. Vacío en el mapa pequeño. */
+        record PuntoMapa(double lat, double lon, Color color, String[] lineas) {}
+        private List<PuntoMapa> puntos = new ArrayList<>();
+        private PuntoMapa puntoElegido;
+        /** Se llama al pulsar un punto (o null al pulsar fuera). */
+        java.util.function.Consumer<PuntoMapa> alElegirPunto;
+
         // Vista: mapa de OpenStreetMap (el mismo que el de elegir Grid). Mientras no se toque con el ratón,
         // la vista se calcula sola para que se vea la ruta entera.
         private int zoom = 2;                  // nivel de zoom de OpenStreetMap (1..17)
@@ -13523,7 +13540,7 @@ public class LibroGuardiaUI extends JFrame {
             // La sombra de la noche se mueve: se vuelve a dibujar cada minuto
             javax.swing.Timer relojNoche = new javax.swing.Timer(60_000, e -> repaint());
             relojNoche.start();
-            setToolTipText("<html>Rueda del ratón: acercar / alejar<br>Arrastrar: mover el mapa<br>Doble clic: volver a ver la ruta</html>");
+            setToolTipText(textoAyudaRaton());
             cargarMapaSiHaceFalta();
 
             MouseAdapter raton = new MouseAdapter() {
@@ -13570,8 +13587,20 @@ public class LibroGuardiaUI extends JFrame {
                 public void mouseClicked(MouseEvent e) {
                     if (e.getClickCount() == 2) {
                         vistaManual = false;   // volver a la vista automática de la ruta
+                        if (!puntos.isEmpty()) { puntoElegido = null; remoto = null; }
                         repaint();
+                    } else if (e.getClickCount() == 1 && SwingUtilities.isLeftMouseButton(e) && !puntos.isEmpty()) {
+                        PuntoMapa p = puntoEn(e.getX(), e.getY());
+                        elegirPunto(p);
+                        if (alElegirPunto != null) alElegirPunto.accept(p);
                     }
+                }
+
+                @Override
+                public void mouseMoved(MouseEvent e) {
+                    if (puntos.isEmpty()) return;
+                    PuntoMapa p = puntoEn(e.getX(), e.getY());
+                    setToolTipText(p == null ? textoAyudaRaton() : "<html><b>" + String.join("</b><br>", p.lineas()) + "</html>");
                 }
             };
             addMouseListener(raton);
@@ -13580,6 +13609,63 @@ public class LibroGuardiaUI extends JFrame {
         }
 
         private static double tam(int z) { return 256.0 * (1 << z); }
+
+        private String textoAyudaRaton() {
+            return puntos.isEmpty()
+                    ? "<html>Rueda del ratón: acercar / alejar<br>Arrastrar: mover el mapa<br>Doble clic: volver a ver la ruta</html>"
+                    : "<html>Clic en un punto: ver el contacto, su ruta y los km<br>Rueda del ratón: acercar / alejar<br>Arrastrar: mover el mapa<br>Doble clic: volver a ver todos</html>";
+        }
+
+        /** Pone los puntos de todos los contactos (y vuelve a la vista que los enseña todos). */
+        void setPuntos(List<PuntoMapa> lista, boolean reencuadrar) {
+            puntos = lista == null ? new ArrayList<>() : new ArrayList<>(lista);
+            if (puntoElegido != null && !puntos.contains(puntoElegido)) { puntoElegido = null; remoto = null; }
+            if (reencuadrar) vistaManual = false;
+            setToolTipText(textoAyudaRaton());
+            repaint();
+        }
+
+        /** Marca un punto (con su ruta desde mi QTH y los km); null = ninguno. No mueve el mapa. */
+        void elegirPunto(PuntoMapa p) {
+            puntoElegido = p;
+            if (p == null) {
+                remoto = null;
+            } else {
+                remoto = new double[]{p.lat(), p.lon()};
+                nombreRemoto = p.lineas().length > 0 ? p.lineas()[0] : "";
+                aviso = "";
+                vistaManual = true;
+            }
+            repaint();
+        }
+
+        /** Centra el mapa en un punto (desde la lista de la ventana). */
+        void centrarEn(PuntoMapa p) {
+            if (p == null) return;
+            if (zoom < 5) zoom = 5;
+            double[] q = pixelMundo(p.lat(), p.lon(), zoom);
+            cx = q[0];
+            cy = q[1];
+            elegirPunto(p);
+        }
+
+        /** El punto más cercano al ratón (a menos de 8 píxeles), o null. */
+        private PuntoMapa puntoEn(int x, int y) {
+            if (puntos.isEmpty()) return null;
+            int w = getWidth(), h = getHeight();
+            double s = tam(zoom), oy = h / 2.0 - cy;
+            PuntoMapa mejor = null;
+            double dMejor = 64;
+            for (PuntoMapa p : puntos) {
+                double[] q = pixelMundo(p.lat(), p.lon(), zoom);
+                double dx = q[0] - cx;
+                dx -= Math.round(dx / s) * s;
+                double px = w / 2.0 + dx, py = oy + q[1];
+                double d = (px - x) * (px - x) + (py - y) * (py - y);
+                if (d < dMejor) { dMejor = d; mejor = p; }
+            }
+            return mejor;
+        }
 
         /** Píxel del mundo (a un zoom) de una posición. La longitud no se "da la vuelta" (sirve para rutas seguidas). */
         /** Capa de noche ya calculada (se rehace si cambia el tamaño, la vista o pasa un minuto). */
@@ -13644,6 +13730,12 @@ public class LibroGuardiaUI extends JFrame {
 
         /** Calcula zoom y centro para ver la ruta (o mi QTH, o el mundo). */
         private void vistaAutomatica(List<double[]> camino, int w, int h) {
+            if (!puntos.isEmpty()) {
+                // Todos los contactos (y mi QTH) a la vista
+                camino = new ArrayList<>();
+                for (PuntoMapa p : puntos) camino.add(new double[]{p.lat(), p.lon()});
+                if (casa != null) camino.add(casa);
+            }
             if (camino == null && casa == null) {
                 zoom = w > 700 ? 2 : 1;
                 double[] p = pixelMundo(30, 0, zoom);
@@ -13821,6 +13913,20 @@ public class LibroGuardiaUI extends JFrame {
                 return new java.awt.geom.Point2D.Double(w / 2.0 + dx, oy + p[1]);
             };
 
+            // --- Todos los contactos (ventana «Mapa de mis contactos») ---
+            if (!puntos.isEmpty()) {
+                for (PuntoMapa p : puntos) {
+                    if (p == puntoElegido) continue;
+                    java.awt.geom.Point2D q = proy.apply(p.lat(), p.lon());
+                    if (q.getX() < -6 || q.getX() > w + 6 || q.getY() < -6 || q.getY() > h + 6) continue;
+                    int x = (int) Math.round(q.getX()), y = (int) Math.round(q.getY());
+                    g.setColor(new Color(20, 20, 20, 170));
+                    g.fillOval(x - 5, y - 5, 10, 10);
+                    g.setColor(p.color());
+                    g.fillOval(x - 4, y - 4, 8, 8);
+                }
+            }
+
             // --- Ruta, puntos y datos ---
             if (camino != null) {
                 java.awt.geom.Path2D.Double linea = new java.awt.geom.Path2D.Double();
@@ -13852,6 +13958,17 @@ public class LibroGuardiaUI extends JFrame {
                         nombreRemoto.isEmpty() ? new String[]{l1, l2} : new String[]{nombreRemoto, l1, l2});
             } else if (casa != null) {
                 dibujarPunto(g, proy.apply(casa[0], casa[1]), new Color(60, 150, 255));
+            }
+            // Con todos los contactos, mi QTH es un cuadrado blanco y negro (que no se confunda con ninguna banda)
+            if (!puntos.isEmpty() && casa != null) {
+                java.awt.geom.Point2D pc = proy.apply(casa[0], casa[1]);
+                int x = (int) Math.round(pc.getX()), y = (int) Math.round(pc.getY());
+                g.setColor(Color.BLACK);
+                g.fillRect(x - 7, y - 7, 14, 14);
+                g.setColor(Color.WHITE);
+                g.fillRect(x - 5, y - 5, 10, 10);
+                g.setColor(Color.BLACK);
+                g.fillRect(x - 2, y - 2, 4, 4);
             }
 
             // Atribución obligatoria de OpenStreetMap (encima de la barra inferior)
