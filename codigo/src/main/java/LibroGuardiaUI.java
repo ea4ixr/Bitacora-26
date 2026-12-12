@@ -1509,6 +1509,13 @@ public class LibroGuardiaUI extends JFrame {
     private DefaultListModel<String[]> modeloSugCB;
     private javax.swing.Timer tempSugCB;
     private static final int MAX_SUG_CB = 8;
+    /** Colores de la lista de sugerencias de CB: verde para la lista BANDA CIUDADANA, gris para los contactos. */
+    private static final Color COLOR_SUG_LISTA = new Color(90, 200, 120);
+    private static final Color COLOR_SUG_FONDO_LISTA = new Color(20, 34, 30);
+    private static final Color COLOR_SUG_CONTACTO = new Color(140, 152, 170);
+
+    /** Verdadero si la sugerencia viene de la lista BANDA CIUDADANA (y no de un contacto). */
+    private static boolean esSugerenciaDeLista(String[] v) { return v != null && (v.length < 4 || "L".equals(v[3])); }
 
     boolean sugerenciasCBVisibles() { return popSugCB != null; }
 
@@ -1556,7 +1563,7 @@ public class LibroGuardiaUI extends JFrame {
                 ps.setString(1, like);
                 ps.setInt(2, MAX_SUG_CB);
                 try (ResultSet rs = ps.executeQuery()) {
-                    while (rs.next()) { r.add(new String[]{rs.getString(1), rs.getString(2), rs.getString(3)}); vistos.add(rs.getString(1)); }
+                    while (rs.next()) { r.add(new String[]{rs.getString(1), rs.getString(2), rs.getString(3), "L"}); vistos.add(rs.getString(1)); }
                 }
             }
             // Y después los contactos de CB del log que no estén ya en la lista
@@ -1570,7 +1577,7 @@ public class LibroGuardiaUI extends JFrame {
                     try (ResultSet rs = ps.executeQuery()) {
                         while (rs.next() && r.size() < MAX_SUG_CB) {
                             String ind = rs.getString(1);
-                            if (ind != null && !ind.isEmpty() && vistos.add(ind)) r.add(new String[]{ind, rs.getString(2), rs.getString(3)});
+                            if (ind != null && !ind.isEmpty() && vistos.add(ind)) r.add(new String[]{ind, rs.getString(2), rs.getString(3), "C"});
                         }
                     }
                 }
@@ -1611,19 +1618,38 @@ public class LibroGuardiaUI extends JFrame {
             listaSugCB.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
             listaSugCB.setBackground(TEMA_CAMPO);
             listaSugCB.setFocusable(false);   // el teclado se queda en el campo del indicativo
+            // Los de la lista BANDA CIUDADANA salen destacados (negrita, ámbar y la etiqueta «LISTA CB») para animar
+            // a elegirlos; los que vienen de contactos salen después, en gris y sin negrita, para que no se copien
+            // indicativos mal escritos (pasó con «LOBO BLANCO» de la lista y «LOBOBLANCO» de un contacto).
             listaSugCB.setCellRenderer((lista, v, i, sel, foco) -> {
+                boolean deLista = v.length < 4 || "L".equals(v[3]);
                 JPanel fila = new JPanel(new BorderLayout(8, 0));
-                fila.setBorder(BorderFactory.createEmptyBorder(3, 8, 3, 8));
-                fila.setBackground(sel ? TEMA_FONDO_2 : TEMA_CAMPO);
+                boolean primeroDeContactos = !deLista && i > 0 && esSugerenciaDeLista(lista.getModel().getElementAt(i - 1));
+                fila.setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createMatteBorder(primeroDeContactos ? 1 : 0, deLista ? 4 : 0, 0, 0,
+                                deLista ? COLOR_SUG_LISTA : TEMA_LINEA),
+                        BorderFactory.createEmptyBorder(3, deLista ? 6 : 10, 3, 8)));
+                fila.setBackground(sel ? TEMA_FONDO_2 : (deLista ? COLOR_SUG_FONDO_LISTA : TEMA_CAMPO));
                 JLabel ind = new JLabel(v[0]);
-                ind.setFont(new Font("Arial", Font.BOLD, 13));
-                ind.setForeground(TEMA_AMBAR);
+                ind.setFont(new Font("Arial", deLista ? Font.BOLD : Font.PLAIN, deLista ? 14 : 12));
+                ind.setForeground(deLista ? TEMA_AMBAR : COLOR_SUG_CONTACTO);
                 String resto = (v[1] == null ? "" : v[1]) + (v[2] == null || v[2].isEmpty() ? "" : " · " + v[2]);
                 JLabel dat = new JLabel(resto.trim());
-                dat.setFont(new Font("Arial", Font.PLAIN, 12));
-                dat.setForeground(TEMA_TEXTO);
+                dat.setFont(new Font("Arial", deLista ? Font.PLAIN : Font.ITALIC, 12));
+                dat.setForeground(deLista ? TEMA_TEXTO : COLOR_SUG_CONTACTO);
+                JLabel tipo = new JLabel(deLista ? " LISTA CB " : "de un contacto");
+                if (deLista) {
+                    tipo.setOpaque(true);
+                    tipo.setBackground(COLOR_SUG_LISTA);
+                    tipo.setForeground(TEMA_CAMPO);
+                    tipo.setFont(new Font("Arial", Font.BOLD, 10));
+                } else {
+                    tipo.setForeground(COLOR_SUG_CONTACTO);
+                    tipo.setFont(new Font("Arial", Font.ITALIC, 10));
+                }
                 fila.add(ind, BorderLayout.WEST);
                 fila.add(dat, BorderLayout.CENTER);
+                fila.add(tipo, BorderLayout.EAST);
                 return fila;
             });
             listaSugCB.addMouseListener(new MouseAdapter() {
@@ -1655,7 +1681,7 @@ public class LibroGuardiaUI extends JFrame {
                 ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         sp.setBorder(BorderFactory.createLineBorder(TEMA_AMBAR));
         sp.getViewport().setBackground(TEMA_CAMPO);
-        int ancho = Math.max(260, Math.min(430, listaSugCB.getPreferredSize().width + 24));
+        int ancho = Math.max(300, Math.min(480, listaSugCB.getPreferredSize().width + 24));
         sp.setPreferredSize(new Dimension(ancho, Math.min(l.size(), MAX_SUG_CB) * 24 + 6));
         try {
             // Una ventanita propia encima del campo. Se hace así, y no con los popups de Swing, porque esos
@@ -2706,7 +2732,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.17";
+    static final String VERSION_APP = "2.18";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
