@@ -2485,6 +2485,49 @@ public class ControlEmisora {
         return filaMando(new JLabel(nombre), sl, valor);
     }
 
+    /**
+     * TS-870: el procesador de voz tiene dos niveles en la misma orden: «PL» + entrada (000-255) + salida (000-255).
+     * La entrada es el mando PROC de la emisora y la salida, el mando CAR. Dos barras: PROC IN y PROC OUT.
+     * Al mover una se envían las dos, así que no se envía nada hasta haber leído de la emisora los dos niveles
+     * (para no cambiar el otro sin querer). La TS-870 a veces contesta también «PL160;» (sin la salida): se ignora.
+     */
+    private JPanel[] mandosProcTs870() {
+        JSlider in = new JSlider(0, 255, 0), out = new JSlider(0, 255, 0);
+        JLabel vIn = new JLabel("—"), vOut = new JLabel("—");
+        in.setToolTipText("P.IN: nivel de ENTRADA del procesador de voz (mando PROC de la emisora)");
+        out.setToolTipText("P.OUT: nivel de SALIDA del procesador de voz (mando CAR de la emisora)");
+        java.util.function.IntFunction<String> pct = v -> Math.round(v * 100f / 255) + "";
+        boolean[] leido = {false};
+        javax.swing.Timer envio = new javax.swing.Timer(250, e -> {
+            if (!leido[0]) return;
+            ordenDirecta("PROC IN " + pct.apply(in.getValue()) + " / OUT " + pct.apply(out.getValue()),
+                    String.format("PL%03d%03d;", in.getValue(), out.getValue()));
+        });
+        envio.setRepeats(false);
+        for (JSlider sl : new JSlider[]{in, out}) {
+            JLabel valor = sl == in ? vIn : vOut;
+            sl.addChangeListener(e -> {
+                valor.setText(pct.apply(sl.getValue()));
+                if (actualizandoDesdeEmisora) return;   // lo ha movido la emisora: no se reenvía
+                sl.putClientProperty("usadoMs", System.currentTimeMillis());
+                if (app.catConectado) envio.restart();
+            });
+            controlesSoloCat.add(sl);
+        }
+        prefijosMandos.add("PL");
+        lectoresEmisora.put("PL", carga -> {
+            String d = carga.replaceAll("[^0-9]", "");
+            if (d.length() < 6) return;
+            int a = Integer.parseInt(d.substring(0, 3)), b = Integer.parseInt(d.substring(3, 6));
+            ponerDesdeEmisora(() -> {
+                if (!recienUsado(in)) { in.setValue(Math.min(255, a)); vIn.setText(pct.apply(in.getValue())); in.putClientProperty("tocado", Boolean.TRUE); in.repaint(); }
+                if (!recienUsado(out)) { out.setValue(Math.min(255, b)); vOut.setText(pct.apply(out.getValue())); out.putClientProperty("tocado", Boolean.TRUE); out.repaint(); }
+                leido[0] = true;
+            });
+        });
+        return new JPanel[]{filaMando(new JLabel("P.IN"), in, vIn), filaMando(new JLabel("P.OUT"), out, vOut)};   // nombres cortos: caben en el hueco del nombre
+    }
+
     /** Botón que va pasando por varios estados (por ejemplo ATT: OFF, 6, 12, 18 dB). */
     private JButton botonCiclo(String[] textos, String[] ordenes, String ayuda) {
         JButton b = botonCtrl(textos[0]);
@@ -3118,7 +3161,8 @@ public class ControlEmisora {
 
 
         // Mandos (dos columnas, como la propuesta)
-        JPanel mandos = new JPanel(new GridLayout(es891 ? 7 : 4, 2, 14, es891 ? 1 : 3));
+        final boolean ts870 = !es891 && !kn && !es570 && panelModelo.contains("TS-870");
+        JPanel mandos = new JPanel(new GridLayout(es891 ? 7 : ts870 ? 5 : 4, 2, 14, es891 ? 1 : 3));
         mandos.setOpaque(false);
         if (es891) {
             // Yaesu FT-891 (manual CAT de Yaesu)
@@ -3141,7 +3185,8 @@ public class ControlEmisora {
         if (es570) mandos.add(mandoEmisora("PWR", "Potencia de salida (la " + corto + " baja hasta 5 W)", 5, 100, v -> v + " W", v -> String.format("PC%03d;", v)));
         else mandos.add(mandoEmisora("PWR", "Potencia de salida (la " + corto + ")", esElecraft(panelModelo) ? 0 : 10, 100, v -> v + " W", v -> String.format("PC%03d;", v)));
         mandos.add(mandoEmisora("RF", "Ganancia de RF", 0, 255, v -> Math.round(v * 100f / 255) + "", v -> String.format("RG%03d;", v)));
-        mandos.add(mandoEmisora("MIC", "Ganancia del micrófono", 0, 100, v -> v + "", v -> String.format("MG%03d;", v)));
+        if (ts870) mandos.add(mandoEmisora("MIC", "Ganancia del micrófono", 0, 255, v -> Math.round(v * 100f / 255) + "", v -> String.format("MG%03d;", v)));   // TS-870: 000-255
+        else mandos.add(mandoEmisora("MIC", "Ganancia del micrófono", 0, 100, v -> v + "", v -> String.format("MG%03d;", v)));
         mandos.add(mandoEmisora("SQL", "Squelch", 0, 255, v -> Math.round(v * 100f / 255) + "", v -> String.format(kn ? "SQ0%03d;" : "SQ%03d;", v)));
         if (kn) {   // TS-590 / TS-2000 / TS-480 sí tienen procesador y nivel del NB
             mandos.add(mandoEmisora("PROC", "Nivel del procesador de voz", 0, 100, v -> v + "", v -> String.format("PL%03d%03d;", v, v)));
@@ -3149,11 +3194,15 @@ public class ControlEmisora {
         } else if (es570) {
             mandos.add(mandoNoDisponible("PROC", noTiene));
             mandos.add(mandoNoDisponible("NB", noTiene));
+        } else if (ts870) {   // TS-870: el procesador tiene dos niveles (PL entrada y salida, 000-255 cada uno): dos barras
+            mandos.add(mandoEmisora("NB", "Nivel del supresor de ruido", 1, 10, v -> v + "", v -> String.format("NL%03d;", v)));
+            for (JPanel m : mandosProcTs870()) mandos.add(m);
         } else {
             mandos.add(mandoEmisora("PROC", "Nivel del procesador de voz", 0, 100, v -> v + "", v -> String.format("PL%03d%03d;", v, v)));
             mandos.add(mandoEmisora("NB", "Nivel del supresor de ruido", 1, 10, v -> v + "", v -> String.format("NL%03d;", v)));
         }
         mandos.add(mandoEmisora("KEY", "Velocidad del manipulador (CW)", 10, 60, v -> v + " wpm", v -> String.format("KS%03d;", v)));
+        if (ts870) { JPanel hueco = new JPanel(); hueco.setOpaque(false); mandos.add(hueco); }   // la fila de abajo, con un solo mando
         }
 
         // Filtro DSP
