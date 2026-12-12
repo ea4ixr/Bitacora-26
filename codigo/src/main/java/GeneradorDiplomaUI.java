@@ -571,7 +571,8 @@ public class GeneradorDiplomaUI extends JFrame {
             for (Map.Entry<String, java.util.List<String>> en : porArchivo.entrySet()) {
                 PDFont pf;
                 try {
-                    pf = org.apache.pdfbox.pdmodel.font.PDType0Font.load(doc, archivos.get(en.getKey()), false);   // ENTERA, sin recortar
+                    pf = org.apache.pdfbox.pdmodel.font.PDType0Font.load(doc,   // ENTERA, sin recortar (embedSubset = false)
+                            new org.apache.pdfbox.io.RandomAccessReadBufferedFile(archivos.get(en.getKey())), false, false);
                 } catch (Exception ex) {
                     String a = "«" + String.join("», «", en.getValue()).replace("|", " ") + "»: " + motivoFuente(ex);
                     if (!avisos.contains(a)) avisos.add(a);
