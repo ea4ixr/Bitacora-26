@@ -5983,6 +5983,8 @@ public class LibroGuardiaUI extends JFrame {
                         if (banda != null && !banda.isEmpty())
                             writer.write("<BAND:" + banda.length() + ">" + banda + " ");
                         if ("FT4".equalsIgnoreCase(modo)) writer.write("<MODE:4>MFSK <SUBMODE:3>FT4 ");   // FT4 en ADIF
+                        else if ("LSB".equalsIgnoreCase(modo) || "USB".equalsIgnoreCase(modo))
+                            writer.write("<MODE:3>SSB <SUBMODE:3>" + modo.toUpperCase() + " ");   // LSB/USB en ADIF: SSB + submodo
                         else if ("DMR".equalsIgnoreCase(modo)) writer.write("<MODE:12>DIGITALVOICE <SUBMODE:3>DMR ");   // voz digital en ADIF
                         else if ("DSTAR".equalsIgnoreCase(modo)) writer.write("<MODE:12>DIGITALVOICE <SUBMODE:5>DSTAR ");
                         else if (modo != null && !modo.isEmpty()) writer.write("<MODE:" + modo.length() + ">" + modo + " ");
@@ -7235,6 +7237,8 @@ public class LibroGuardiaUI extends JFrame {
                         if (banda != null && !banda.isEmpty())
                             writer.write("<BAND:" + banda.length() + ">" + banda + " ");
                         if ("FT4".equalsIgnoreCase(modo)) writer.write("<MODE:4>MFSK <SUBMODE:3>FT4 ");   // FT4 en ADIF
+                        else if ("LSB".equalsIgnoreCase(modo) || "USB".equalsIgnoreCase(modo))
+                            writer.write("<MODE:3>SSB <SUBMODE:3>" + modo.toUpperCase() + " ");   // LSB/USB en ADIF: SSB + submodo
                         else if ("DMR".equalsIgnoreCase(modo)) writer.write("<MODE:12>DIGITALVOICE <SUBMODE:3>DMR ");   // voz digital en ADIF
                         else if ("DSTAR".equalsIgnoreCase(modo)) writer.write("<MODE:12>DIGITALVOICE <SUBMODE:5>DSTAR ");
                         else if (modo != null && !modo.isEmpty()) writer.write("<MODE:" + modo.length() + ">" + modo + " ");
@@ -7411,6 +7415,8 @@ public class LibroGuardiaUI extends JFrame {
                 String modo = extraerCampoAdi(reg, "MODE");
                 String subModo = extraerCampoAdi(reg, "SUBMODE");
                 if (modo != null && modo.equalsIgnoreCase("MFSK") && subModo != null && subModo.equalsIgnoreCase("FT4")) modo = "FT4";
+                if (modo != null && modo.equalsIgnoreCase("SSB") && subModo != null
+                        && (subModo.equalsIgnoreCase("LSB") || subModo.equalsIgnoreCase("USB"))) modo = subModo.toUpperCase();   // SSB + LSB/USB
                 if (modo != null && modo.equalsIgnoreCase("DIGITALVOICE") && subModo != null
                         && (subModo.equalsIgnoreCase("DMR") || subModo.equalsIgnoreCase("DSTAR"))) modo = subModo.toUpperCase();   // voz digital
                 String freq = extraerCampoAdi(reg, "FREQ");
@@ -10413,6 +10419,7 @@ public class LibroGuardiaUI extends JFrame {
         String modo = extraerCampoAdi(reg, "MODE"), sub = extraerCampoAdi(reg, "SUBMODE");
         if (modo == null) modo = "FT8";
         if (modo.equalsIgnoreCase("MFSK") && sub != null && !sub.isBlank()) modo = sub;   // FT4 llega como MFSK / FT4
+        if (modo.equalsIgnoreCase("SSB") && sub != null && (sub.equalsIgnoreCase("LSB") || sub.equalsIgnoreCase("USB"))) modo = sub.toUpperCase();   // SSB + LSB/USB
         if (modo.equalsIgnoreCase("DIGITALVOICE") && sub != null && (sub.equalsIgnoreCase("DMR") || sub.equalsIgnoreCase("DSTAR"))) modo = sub.toUpperCase();   // voz digital
         modo = normalizarOpcion(modo, MODOS);
         String f = extraerCampoAdi(reg, "QSO_DATE"), h = extraerCampoAdi(reg, "TIME_ON");
