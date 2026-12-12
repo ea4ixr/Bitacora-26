@@ -3223,7 +3223,9 @@ public class ControlEmisora {
             mandos.add(mandoEmisora("PROC", "Nivel del procesador de voz", 0, 100, v -> v + "", v -> String.format("PL%03d%03d;", v, v)));
             mandos.add(mandoEmisora("NB", "Nivel del supresor de ruido", 1, 10, v -> v + "", v -> String.format("NL%03d;", v)));
         }
-        mandos.add(mandoEmisora("KEY", "Velocidad del manipulador (CW)", 10, 60, v -> v + " wpm", v -> String.format("KS%03d;", v)));
+        // TS-870: sin barra KEY. Su orden KS solo es la velocidad del CW que manda el ordenador; el mando KEY SPEED
+        // de la emisora no se puede leer ni cambiar por el cable (Javier, 12-dic: «quita el key»)
+        if (!ts870) mandos.add(mandoEmisora("KEY", "Velocidad del manipulador (CW)", 10, 60, v -> v + " wpm", v -> String.format("KS%03d;", v)));
         // TS-870: barra AGC (0-255) con el número del mando AGC de la radio (orden GT). En AGC automático o
         // apagado la radio contesta 000 (las dos cosas igual). Su lector se junta luego con el del botón AGC.
         if (ts870) {
@@ -3234,6 +3236,7 @@ public class ControlEmisora {
             mandos.add(mandoEmisora("MON", "Nivel del monitor de transmisión (mando MONITOR de la emisora)", 0, 255,
                     v -> Math.round(v * 100f / 255) + "", v -> String.format("ML%03d;", v)));
             mandos.add(retardoVoxSoloVer());
+            JPanel hueco = new JPanel(); hueco.setOpaque(false); mandos.add(hueco);   // 11 mandos: la última fila con uno
         }
         }
 
