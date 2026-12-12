@@ -2699,7 +2699,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.14";
+    static final String VERSION_APP = "2.15";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -7033,7 +7033,7 @@ public class LibroGuardiaUI extends JFrame {
               + "• Añadir a la lista: deja lo que ya hay y añade lo que falte.\n"
               + "• Sustituir la lista entera: borra TODA la lista actual y deja solo lo del archivo.\n"
               + (radioclub.radioclubConfigurado() && radioclub.mandaEnLaListaCB()
-                 ? "\nDesde este ordenador mandas sobre la lista, así que al sustituirla, esta lista pasará a ser\nla de todos los socios en cuanto sincronicen.\n" : ""),
+                 ? "\nDesde este ordenador mandas sobre la lista. Para que pase a ser la de todos los socios,\npulsa después «Actualizar base de datos» (te dirá cuántas fichas envía y te preguntará).\n" : ""),
                 "Importar lista BANDA CIUDADANA", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE,
                 null, opciones, opciones[0]);
         if (queHacer != 0 && queHacer != 1) return;
@@ -11481,14 +11481,38 @@ public class LibroGuardiaUI extends JFrame {
     private void actualizarListaBandaCiudadana() {
         // Si se comparte con el radioclub, primero se recoge lo de los demás (altas, cambios y lo quitado por un superadministrador)
         if (radioclub.syncActivo() && btnActualizarCB != null && btnActualizarCB.isEnabled()) {
+            // 12-dic-2026: si este ordenador manda en la lista, se avisa de lo que se va a enviar y se pregunta.
+            // Solo con el «sí» se envía la lista al radioclub; si no, solo se recibe lo de los demás.
+            boolean enviar = radioclub.preguntarEnviarListaCB();
             btnActualizarCB.setEnabled(false);
             btnActualizarCB.setText("Actualizando…");
             Thread t = new Thread(() -> {
-                try { radioclub.sincronizarRadioclub(); } finally {
+                String aviso = null;
+                try {
+                    Radioclub.enviarListaCBPedido = enviar;
+                    radioclub.sincronizarRadioclub();
+                    if (enviar) {
+                        int fichasAqui = -1;
+                        int[] enviada = null;
+                        try (Connection conn = DatabaseManager.conectar()) {
+                            try (Statement st = conn.createStatement();
+                                 ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM cb_directorio WHERE eliminado = 0")) {
+                                if (rs.next()) fichasAqui = rs.getInt(1);
+                            }
+                            enviada = radioclub.ultimaListaCBEnviada(conn);
+                        } catch (Exception ignored) { }
+                        aviso = enviada != null && enviada[0] == fichasAqui
+                                ? "Lista BANDA CIUDADANA enviada al radioclub: " + enviada[0] + " fichas."
+                                : "No se ha podido enviar la lista al radioclub.\nMira el aviso del radioclub en la parte de abajo de la ventana y vuelve a probar.";
+                    }
+                } finally {
+                    Radioclub.enviarListaCBPedido = false;
+                    String avisoFinal = aviso;
                     SwingUtilities.invokeLater(() -> {
                         btnActualizarCB.setText("Actualizar base de datos");
                         btnActualizarCB.setEnabled(true);
                         actualizarListaBandaCiudadanaLocal();
+                        if (avisoFinal != null) JOptionPane.showMessageDialog(this, avisoFinal, "Lista BANDA CIUDADANA", JOptionPane.INFORMATION_MESSAGE);
                     });
                 }
             }, "ActualizarListaCB");

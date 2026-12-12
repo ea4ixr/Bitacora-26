@@ -512,11 +512,16 @@ class Radioclub {
         // ordenador del radioclub, este registro cambia y a todos los socios se les deja la lista igual que ésta.
         // Un superadministrador solo publica la lista entera si ya ha recibido alguna antes: así un ordenador
         // nuevo (con la lista casi vacía) no borra la de todos al empezar (fallo del 5-dic-2026).
-        boolean puedePublicarLista = esOrdenadorRadioclub();
-        if (!puedePublicarLista && mandaEnLaListaCB()) {
-            try (Statement st = conn.createStatement();
-                 ResultSet rs = st.executeQuery("SELECT 1 FROM sync_ver WHERE tipo = 'LISTACB' LIMIT 1")) {
-                puedePublicarLista = rs.next();
+        boolean puedePublicarLista = puedeEnviarListaCB(conn);
+        // 12-dic-2026 (Javier): la lista entera SOLO se envía cuando se pulsa «Actualizar base de datos» en la vista
+        // BANDA CIUDADANA y se dice que sí al aviso. Si no, se deja la última que se envió desde aquí (no hay nada nuevo
+        // que mandar): aunque la lista de este ordenador se vacíe o se quiten fichas, el radioclub no cambia.
+        // (El 8-dic un ordenador se quedó con 15 fichas y las mandó solo a todos.)
+        if (puedePublicarLista && !enviarListaCBPedido) {
+            puedePublicarLista = false;
+            try (PreparedStatement ps = conn.prepareStatement("SELECT datos FROM sync_pub WHERE tipo = 'LISTACB' AND clave = 'LISTACB'");
+                 ResultSet rs = ps.executeQuery()) {
+                if (rs.next() && rs.getString(1) != null) r.get("LISTACB").put("LISTACB", rs.getString(1));
             } catch (Exception ignored) { }
         }
         if (puedePublicarLista) {
@@ -5305,6 +5310,83 @@ class Radioclub {
      * ¿Manda este ordenador sobre la lista BANDA CIUDADANA? Mandan el ordenador del radioclub y los
      * superadministradores: son los que publican la lista entera y los que la alimentan con los contactos.
      */
+    /** 12-dic-2026: se pone a true solo mientras dura la sincronización del botón «Actualizar base de datos» (tras el «sí»). */
+    static volatile boolean enviarListaCBPedido = false;
+
+    /**
+     * ¿Puede este ordenador enviar la lista BANDA CIUDADANA entera? El PC Radioclub, o un Super Admin que ya ha recibido
+     * alguna antes (así un ordenador nuevo, con la lista casi vacía, no borra la de todos: fallo del 5-dic-2026).
+     */
+    boolean puedeEnviarListaCB(Connection conn) {
+        if (esOrdenadorRadioclub()) return true;
+        if (!mandaEnLaListaCB()) return false;
+        try (Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT 1 FROM sync_ver WHERE tipo = 'LISTACB' LIMIT 1")) {
+            return rs.next();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** {fichas, indicativos} de la última lista entera enviada desde este ordenador, o null si nunca se ha enviado. */
+    int[] ultimaListaCBEnviada(Connection conn) {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT datos FROM sync_pub WHERE tipo = 'LISTACB' AND clave = 'LISTACB'");
+             ResultSet rs = ps.executeQuery()) {
+            if (!rs.next() || rs.getString(1) == null) return null;
+            java.util.SortedMap<String, String> m = decodificar(rs.getString(1));
+            int fichas = 0;
+            for (String l : m.getOrDefault("lista", "").split("\n")) if (!l.isBlank()) fichas++;
+            int n = 0;
+            try { n = Integer.parseInt(m.getOrDefault("n", "0")); } catch (NumberFormatException ignored) { }
+            return new int[]{fichas, n};
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Botón «Actualizar base de datos»: si este ordenador manda en la lista, avisa de lo que se va a enviar al radioclub
+     * (fichas de aquí y las de la última vez) y pregunta. Devuelve true solo si se dice que sí.
+     */
+    boolean preguntarEnviarListaCB() {
+        int fichasAqui = 0, indicativosAqui = 0;
+        int[] antes;
+        try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar()) {
+            if (!puedeEnviarListaCB(conn)) return false;
+            try (Statement st = conn.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT COUNT(*), COUNT(DISTINCT indicativo) FROM cb_directorio WHERE eliminado = 0")) {
+                if (rs.next()) { fichasAqui = rs.getInt(1); indicativosAqui = rs.getInt(2); }
+            }
+            antes = ultimaListaCBEnviada(conn);
+        } catch (Exception e) {
+            return false;
+        }
+        String texto = "Se va a enviar la lista BANDA CIUDADANA de este ordenador al radioclub.\n\n"
+                + "Lista que se va a enviar: " + fichasAqui + " fichas (" + indicativosAqui + " indicativos).\n"
+                + (antes == null ? "Es la primera vez que se envía desde este ordenador.\n"
+                                 : "Lista que hay ahora en el radioclub: " + antes[0] + " fichas (" + antes[1] + " indicativos).\n")
+                + "\nEn cuanto sincronicen, todos los socios tendrán esta lista.\n";
+        boolean muchoMenos = antes != null && antes[0] >= 30 && fichasAqui < antes[0] / 2;
+        if (fichasAqui == 0 || muchoMenos)
+            texto += "\n¡OJO! La lista de este ordenador tiene muchas menos fichas que la del radioclub.\n"
+                    + "Si no las has quitado tú a propósito, pulsa «No enviar».\n";
+        texto += "\n¿Enviar la lista?";
+        final String msg = texto;
+        final boolean ojo = fichasAqui == 0 || muchoMenos;
+        final boolean[] si = {false};
+        Runnable r = () -> {
+            Object[] op = {"No enviar", "Sí, enviarla"};
+            int e = JOptionPane.showOptionDialog(app, msg, "Enviar la lista BANDA CIUDADANA al radioclub",
+                    JOptionPane.DEFAULT_OPTION, ojo ? JOptionPane.WARNING_MESSAGE : JOptionPane.QUESTION_MESSAGE,
+                    null, op, op[0]);
+            si[0] = e == 1;
+        };
+        try {
+            if (SwingUtilities.isEventDispatchThread()) r.run(); else SwingUtilities.invokeAndWait(r);
+        } catch (Exception ex) { return false; }
+        return si[0];
+    }
+
     boolean mandaEnLaListaCB() {
         return esOrdenadorRadioclub() || "SUPER".equals(miRol());
     }
