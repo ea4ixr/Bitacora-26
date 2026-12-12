@@ -2077,6 +2077,18 @@ class Radioclub {
             ps.setString(1, uuid);
             try (ResultSet rs = ps.executeQuery()) { existe = rs.next(); }
         }
+        if (existe && "1".equals(x.get("corr"))) {
+            // Contacto corregido en el móvil: solo se cambia lo que el móvil deja corregir. Lo demás (fecha, banda,
+            // frecuencias, puntos de la actividad, confirmaciones, subido...) se queda como está aquí.
+            try (PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET indicativo = ?, nombre = ?, qth = ?, grid = ?, "
+                    + "rst_sent = ?, rst_rcvd = ?, comentario = ? WHERE uuid = ?")) {
+                ps.setString(1, x.getOrDefault("ind", "")); ps.setString(2, x.getOrDefault("nom", "")); ps.setString(3, x.getOrDefault("qth", ""));
+                ps.setString(4, x.getOrDefault("grid", "")); ps.setString(5, x.getOrDefault("rsts", "")); ps.setString(6, x.getOrDefault("rstr", ""));
+                ps.setString(7, x.getOrDefault("com", "")); ps.setString(8, uuid);
+                ps.executeUpdate();
+            }
+            return;
+        }
         String[] n = {"fecha", "hora", "ind", "banda", "modo", "ftx", "frx", "rsts", "rstr", "nom", "qth", "grid", "puntos", "num", "est"};
         String sql = existe
                 ? "UPDATE qsos SET fecha = ?, hora = ?, indicativo = ?, banda = ?, modo = ?, freq_tx = ?, freq_rx = ?, rst_sent = ?, rst_rcvd = ?, "
