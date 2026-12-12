@@ -3163,6 +3163,7 @@ public class ControlEmisora {
         // Mandos (dos columnas, como la propuesta)
         final boolean ts870 = !es891 && !kn && !es570 && panelModelo.contains("TS-870");
         JPanel mandos = new JPanel(new GridLayout(es891 ? 7 : ts870 ? 5 : 4, 2, 14, es891 ? 1 : 3));
+        @SuppressWarnings("unchecked") java.util.function.Consumer<String>[] lectorBarraAgc = new java.util.function.Consumer[1];   // TS-870: barra AGC
         mandos.setOpaque(false);
         if (es891) {
             // Yaesu FT-891 (manual CAT de Yaesu)
@@ -3202,7 +3203,13 @@ public class ControlEmisora {
             mandos.add(mandoEmisora("NB", "Nivel del supresor de ruido", 1, 10, v -> v + "", v -> String.format("NL%03d;", v)));
         }
         mandos.add(mandoEmisora("KEY", "Velocidad del manipulador (CW)", 10, 60, v -> v + " wpm", v -> String.format("KS%03d;", v)));
-        if (ts870) { JPanel hueco = new JPanel(); hueco.setOpaque(false); mandos.add(hueco); }   // la fila de abajo, con un solo mando
+        // TS-870: barra AGC (0-255) con el número del mando AGC de la radio (orden GT). En AGC automático o
+        // apagado la radio contesta 000 (las dos cosas igual). Su lector se junta luego con el del botón AGC.
+        if (ts870) {
+            mandos.add(mandoEmisora("AGC", "Constante de tiempo del AGC (mando AGC de la emisora, en AGC manual). "
+                    + "0 = AGC automático o apagado", 0, 255, v -> v + "", v -> String.format("GT%03d;", v)));
+            lectorBarraAgc[0] = lectoresEmisora.get("GT");
+        }
         }
 
         // Filtro DSP
@@ -3261,6 +3268,14 @@ public class ControlEmisora {
                 new String[]{"GT000;", "GT005;", "GT010;", "GT020;"}, "AGC: OFF → rápido (F) → medio (M) → lento (S)"));
         else if (esElecraft(panelModelo)) funciones.add(botonCiclo(new String[]{"AGC F", "AGC S"},
                 new String[]{"GT002;", "GT004;"}, "AGC: rápido (F) → lento (S)"));
+        else if (ts870) {
+            // TS-870: con 000 no se sabe si está en automático o apagado («A/OFF»). La barra AGC y el botón leen
+            // la misma respuesta (GT): se le pasa a los dos.
+            funciones.add(botonCiclo(new String[]{"AGC A/OFF", "AGC F", "AGC M", "AGC S"},
+                    new String[]{"GT000;", "GT084;", "GT168;", "GT252;"}, "AGC: automático o apagado (A/OFF) → rápido (F) → medio (M) → lento (S)"));
+            java.util.function.Consumer<String> lectorBoton = lectoresEmisora.get("GT"), lectorBarra = lectorBarraAgc[0];
+            if (lectorBoton != null && lectorBarra != null) lectoresEmisora.put("GT", carga -> { lectorBarra.accept(carga); lectorBoton.accept(carga); });
+        }
         else funciones.add(botonCiclo(new String[]{"AGC OFF", "AGC F", "AGC M", "AGC S"},
                 new String[]{"GT000;", "GT084;", "GT168;", "GT252;"}, "AGC: OFF → rápido (F) → medio (M) → lento (S)"));
         if (es570) {
