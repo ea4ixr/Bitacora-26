@@ -3196,7 +3196,8 @@ public class ControlEmisora {
             mandos.add(mandoNoDisponible("PROC", noTiene));
             mandos.add(mandoNoDisponible("NB", noTiene));
         } else if (ts870) {   // TS-870: el procesador tiene dos niveles (PL entrada y salida, 000-255 cada uno): dos barras
-            mandos.add(mandoEmisora("NB", "Nivel del supresor de ruido", 1, 10, v -> v + "", v -> String.format("NL%03d;", v)));
+            // NB desde 0: la TS-870 contesta NL000 y la barra, si empezaba en 1, enseñaba 1
+            mandos.add(mandoEmisora("NB", "Nivel del supresor de ruido", 0, 10, v -> v + "", v -> String.format("NL%03d;", v)));
             for (JPanel m : mandosProcTs870()) mandos.add(m);
         } else {
             mandos.add(mandoEmisora("PROC", "Nivel del procesador de voz", 0, 100, v -> v + "", v -> String.format("PL%03d%03d;", v, v)));
@@ -4267,6 +4268,7 @@ public class ControlEmisora {
             // Pantalla pequeña: banda y modo en dos desplegables, uno al lado del otro (y DIGITALES al lado)
             cbBandaPeq = new JComboBox<>(bandas);
             cbModoPeq = new JComboBox<>(new String[]{"LSB", "USB", "CW", "SSB", "AM", "FM", "DIGITALVOICE", "DMR", "DSTAR"});
+            cbModoPeq.setMaximumRowCount(9);   // los 9 modos a la vez, sin tener que bajar para ver D-STAR
             cbModoPeq.setRenderer(new DefaultListCellRenderer() {   // VOZ DIGITAL: nombres cortos para que quepan
                 @Override public Component getListCellRendererComponent(JList<?> l, Object v, int i, boolean sel, boolean foco) {
                     String t = "DIGITALVOICE".equals(v) ? "DIG. VOICE" : "DSTAR".equals(v) ? "D-STAR" : String.valueOf(v);
