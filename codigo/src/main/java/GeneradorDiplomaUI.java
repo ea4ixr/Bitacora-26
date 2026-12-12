@@ -521,16 +521,100 @@ public class GeneradorDiplomaUI extends JFrame {
         String nombreFondo = "fondo" + (n.contains(".") ? n.substring(n.lastIndexOf('.')) : ".jpg");
         setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
         String err;
+        java.util.List<String> avisosLetras = new ArrayList<>();
         try {
             byte[] img = java.nio.file.Files.readAllBytes(fondo.toPath());
             String quien = LibroGuardiaUI.operadorActual == null ? "" : LibroGuardiaUI.operadorActual;
             String txt = nombreFondo + "\n" + quien + "\n" + System.currentTimeMillis() + "\n" + exportarConfiguracion();
             err = Radioclub.guardarArchivoDiplomaRC(sub, nombreFondo, img);
+            // letras.pdf (para la app del móvil): antes que diseno.cfg, para que el diseño nuevo no llegue sin sus letras
+            if (err == null) err = Radioclub.guardarArchivoDiplomaRC(sub, "letras.pdf", pdfLetrasDiseno(avisosLetras));
             if (err == null) err = Radioclub.guardarArchivoDiplomaRC(sub, "diseno.cfg", txt.getBytes(StandardCharsets.UTF_8));
         } catch (Exception e) { err = e.getMessage(); }
         setCursor(Cursor.getDefaultCursor());
         if (err == null) log("Configuración subida al radioclub (" + (Radioclub.dipEnFtp() ? "FTP" : "") + (Radioclub.dipEnFtp() && Radioclub.dipEnDrive() ? " y " : "") + (Radioclub.dipEnDrive() ? "Drive" : "") + "): los demás socios verán este diseño al configurar el diploma de esta actividad.");
         else JOptionPane.showMessageDialog(this, "No se ha podido subir: " + err, "Subir configuración al radioclub", JOptionPane.WARNING_MESSAGE);
+        if (err == null && !avisosLetras.isEmpty()) {
+            String aviso = "Estas letras no se han metido en el PDF de letras para el móvil:\n- " + String.join("\n- ", avisosLetras)
+                    + "\n\nEn el móvil, los diplomas no podrán salir con esas letras. En el PC no cambia nada.";
+            if (silencioso) log(aviso.replace("\n", " "));
+            else JOptionPane.showMessageDialog(this, aviso, "Subir configuración al radioclub", JOptionPane.WARNING_MESSAGE);
+        }
+    }
+
+    /**
+     * «letras.pdf» para la app del móvil: las letras del diseño metidas ENTERAS (sin recortar), para que el móvil haga
+     * los diplomas iguales que el PC. Una página por archivo de letra. En la información del PDF:
+     * «B26Letras» = cuántas páginas llevan letra; «B26Letra<n>» = «familia|estilo» de la página n (1, 2…), separadas
+     * por «;» si varias usan el mismo archivo. En los recursos de la página n la letra se llama «B26L<n>».
+     * Las letras de siempre (Helvetica, Times-Roman, Courier) no van. En «avisos» quedan las que no se han podido meter.
+     */
+    private byte[] pdfLetrasDiseno(java.util.List<String> avisos) throws IOException {
+        java.util.List<String> estandar = java.util.List.of("Helvetica", "Times-Roman", "Courier");
+        Map<String, java.util.List<String>> porArchivo = new LinkedHashMap<>();
+        Map<String, File> archivos = new HashMap<>();
+        for (PropiedadesCampo prop : new java.util.TreeMap<>(camposMap).values()) {
+            if (!prop.visible || prop.familiaFuente == null || estandar.contains(prop.familiaFuente)) continue;
+            String clave = prop.familiaFuente + "|" + prop.estiloFuente;
+            File f = LibroGuardiaUI.FuentesSistema.archivo(prop.familiaFuente, prop.estiloFuente, true);   // la misma que usa al generar
+            if (f == null) {
+                String a = "«" + prop.familiaFuente + "» (" + prop.estiloFuente + "): no se encuentra en este ordenador.";
+                if (!avisos.contains(a)) avisos.add(a);
+                continue;
+            }
+            java.util.List<String> l = porArchivo.computeIfAbsent(f.getAbsolutePath(), k -> new ArrayList<>());
+            if (!l.contains(clave)) l.add(clave);
+            archivos.put(f.getAbsolutePath(), f);
+        }
+        try (PDDocument doc = new PDDocument()) {
+            int n = 0;
+            for (Map.Entry<String, java.util.List<String>> en : porArchivo.entrySet()) {
+                PDFont pf;
+                try {
+                    pf = org.apache.pdfbox.pdmodel.font.PDType0Font.load(doc, archivos.get(en.getKey()), false);   // ENTERA, sin recortar
+                } catch (Exception ex) {
+                    String a = "«" + String.join("», «", en.getValue()).replace("|", " ") + "»: " + motivoFuente(ex);
+                    if (!avisos.contains(a)) avisos.add(a);
+                    continue;
+                }
+                n++;
+                PDPage pag = new PDPage(PDRectangle.A4);
+                doc.addPage(pag);
+                org.apache.pdfbox.pdmodel.PDResources res = new org.apache.pdfbox.pdmodel.PDResources();
+                res.put(org.apache.pdfbox.cos.COSName.getPDFName("B26L" + n), pf);
+                pag.setResources(res);
+                StringBuilder muestra = new StringBuilder();   // una muestra con las letras que tenga esa fuente
+                for (char c : (String.join("  ", en.getValue()).replace("|", " ") + "  ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789 ÁÉÍÓÚÑ").toCharArray()) {
+                    try { pf.encode(String.valueOf(c)); muestra.append(c); } catch (Exception sinLetra) { /* esa letra no está */ }
+                }
+                if (muestra.length() > 0) {
+                    try (PDPageContentStream cs = new PDPageContentStream(doc, pag)) {
+                        cs.beginText();
+                        cs.setFont(pf, 20);
+                        cs.newLineAtOffset(40, 780);
+                        cs.showText(muestra.toString());
+                        cs.endText();
+                    }
+                }
+                doc.getDocumentInformation().setCustomMetadataValue("B26Letra" + n, String.join(";", en.getValue()));
+            }
+            if (n == 0) {   // el diseño solo usa letras de siempre: el PDF va igual, con una página que lo dice
+                PDPage pag = new PDPage(PDRectangle.A4);
+                doc.addPage(pag);
+                try (PDPageContentStream cs = new PDPageContentStream(doc, pag)) {
+                    cs.beginText();
+                    cs.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 14);
+                    cs.newLineAtOffset(40, 780);
+                    cs.showText("Este diseno solo usa las letras de siempre (Helvetica, Times-Roman, Courier).");
+                    cs.endText();
+                }
+            }
+            doc.getDocumentInformation().setTitle("Bitacora 26 - letras del diploma");
+            doc.getDocumentInformation().setCustomMetadataValue("B26Letras", String.valueOf(n));
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            doc.save(out);
+            return out.toByteArray();
+        }
     }
 
     /** Al configurar el diploma de una actividad del radioclub: se carga el diseño y el fondo que haya subido un socio. */
