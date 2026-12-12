@@ -2548,6 +2548,23 @@ public class ControlEmisora {
         return fila;
     }
 
+    /**
+     * TS-870 (EN PRUEBAS): tecla CH1-CH4 del frontal: reproduce el mensaje grabado en ese canal (tarjeta de mensajes
+     * DRS, si la emisora la lleva). Orden «PB» + canal, como en Hamlib para las Kenwood; para la TS-870 Hamlib lo marca
+     * «por confirmar». La emisora TRANSMITE el mensaje: solo al pulsar el botón, nunca sola.
+     */
+    private JButton botonMensajeTs870(int canal) {
+        JButton b = botonCtrl("CH " + canal);
+        b.setToolTipText("<html>CH" + canal + " (EN PRUEBAS): la emisora reproduce y TRANSMITE el mensaje grabado en el canal " + canal
+                + ".<br>Hace falta la tarjeta de mensajes (DRS) en la emisora.</html>");
+        b.addActionListener(e -> {
+            if (!emisoraConOrdenesDsp()) return;
+            ordenDirecta("Mensaje CH" + canal, "PB" + canal + ";");
+        });
+        controlesSoloCat.add(b);
+        return b;
+    }
+
     /** Botón que va pasando por varios estados (por ejemplo ATT: OFF, 6, 12, 18 dB). */
     private JButton botonCiclo(String[] textos, String[] ordenes, String ayuda) {
         JButton b = botonCtrl(textos[0]);
@@ -3261,7 +3278,7 @@ public class ControlEmisora {
         }
 
         // Funciones (2 filas de 7)
-        JPanel funciones = new JPanel(new GridLayout(es891 ? 3 : 2, 7, 3, 4));
+        JPanel funciones = new JPanel(new GridLayout(es891 || ts870 ? 3 : 2, 7, 3, 4));   // TS-870: 3.ª fila con FINE, F.LOCK, SCAN y CH1-CH4
         funciones.setOpaque(false);
         if (es891) {
             // Yaesu FT-891. TUNER solo enciende o apaga el acoplador externo: NUNCA arranca la sintonía (AC002), que transmite
@@ -3337,6 +3354,12 @@ public class ControlEmisora {
                 "Acoplador de antena interno: ON = en línea (usa la sintonía guardada), OFF = puenteado.\n"
                         + "Para sintonizar (que transmite) usa el botón AT TUNE de la emisora."));
         funciones.add(crearBotonMeter());
+        if (ts870) {   // 2.14: el resto de teclas del frontal de la TS-870 que se pueden manejar por el cable
+            funciones.add(botonFuncion("FINE", "FS1;", "FS0;", "FINE: paso fino del dial"));
+            funciones.add(botonFuncion("F.LOCK", "LK1;", "LK0;", "F.LOCK: bloquea el dial de la emisora"));
+            funciones.add(botonFuncion("SCAN", "SC1;", "SC0;", "SCAN: búsqueda (exploración) de la emisora"));
+            for (int ch = 1; ch <= 4; ch++) funciones.add(botonMensajeTs870(ch));
+        }
         }
         // Con 7 botones por fila, letra un poco más pequeña para que quepan los nombres largos
         for (Component c : funciones.getComponents()) {
