@@ -1116,6 +1116,13 @@ public class LibroGuardiaUI extends JFrame {
         btnSyncRC.setVisible(false);
         btnSyncRC.addActionListener(e -> radioclub.sincronizarRadioclubConVentana());   // sin cuenta también (7-dic-2026)
         filaBuscar.add(btnSyncRC);
+        // 12-dic-2026 (Javier): revisar los contactos de CB del LOG Radioclub con la lista BANDA CIUDADANA
+        btnRevisarCB = new JButton("Revisar con la lista CB");
+        btnRevisarCB.setToolTipText("Busca contactos de CB cuyo indicativo casi coincide con uno de la lista BANDA CIUDADANA (por ejemplo LOBOBLANCO y LOBO BLANCO) y te deja corregirlos");
+        btnRevisarCB.setMargin(new Insets(2, 10, 2, 10));
+        btnRevisarCB.setVisible(false);
+        btnRevisarCB.addActionListener(e -> revisarLogConListaCB());
+        filaBuscar.add(btnRevisarCB);
         // Ver todos los contactos, solo los de HF o solo los de CB (no borra nada: solo filtra lo que se ve)
         ButtonGroup grupoVerBanda = new ButtonGroup();
         filaBuscar.add(Box.createHorizontalStrut(24));
@@ -2699,7 +2706,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.15";
+    static final String VERSION_APP = "2.16";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -6371,6 +6378,7 @@ public class LibroGuardiaUI extends JFrame {
     // ===================== ACTUALIZAR CONTACTOS: rellenar los datos que faltan =====================
     private JButton btnActualizarContactos;
     private JButton btnSyncRC;
+    private JButton btnRevisarCB;
 
     /** El botón «Sincronizar con el radioclub» solo se ve en el LOG del radioclub y en las actividades del radioclub. */
     private void actualizarBotonSyncRC() {
@@ -6386,6 +6394,123 @@ public class LibroGuardiaUI extends JFrame {
             btnSyncRC.setVisible(ver);
             btnSyncRC.getParent().revalidate();
         }
+        // «Revisar con la lista CB»: solo en el LOG Radioclub (no en sus actividades)
+        boolean verRev = false;
+        try { verRev = obtenerNumeralDeActividadDesdeSeleccion() <= 0 && radioclub.esVistaRadioclubSeleccionada() && !esVistaBandaCiudadanaSeleccionada(); } catch (Exception ignored) { }
+        if (btnRevisarCB != null && btnRevisarCB.isVisible() != verRev) {
+            btnRevisarCB.setVisible(verRev);
+            btnRevisarCB.getParent().revalidate();
+        }
+    }
+
+    /** Indicativo sin espacios, guiones, puntos ni barras, en mayúsculas: «Lobo-Blanco» y «LOBO BLANCO» dan «LOBOBLANCO». */
+    static String indicativoNormalizado(String s) {
+        return s == null ? "" : s.toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z0-9ÑÇ]", "");
+    }
+
+    /**
+     * 12-dic-2026 (Javier): revisa los contactos de CB del LOG Radioclub con la lista BANDA CIUDADANA. Propone corregir el
+     * indicativo de los que CASI coinciden con uno de la lista (igual quitando espacios, guiones, puntos y barras), y rellenar
+     * el nombre y el QTH solo si están vacíos. Se corrigen solo los marcados; los de otros socios, con el permiso «Contactos».
+     */
+    private void revisarLogConListaCB() {
+        // Lista BANDA CIUDADANA: indicativo normalizado → fichas
+        Map<String, List<String[]>> lista = new HashMap<>();
+        List<Object[]> propuestas = new ArrayList<>();   // {id, operador, indicativo actual, indicativo nuevo, nombre, qth, nombreNuevo, qthNuevo, fecha}
+        try (Connection conn = DatabaseManager.conectar()) {
+            try (PreparedStatement ps = conn.prepareStatement("SELECT indicativo, COALESCE(nombre,''), COALESCE(qth,'') FROM cb_directorio WHERE eliminado = 0");
+                 ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String ind = rs.getString(1) == null ? "" : rs.getString(1).trim().toUpperCase();
+                    if (ind.isEmpty()) continue;
+                    lista.computeIfAbsent(indicativoNormalizado(ind), k -> new ArrayList<>()).add(new String[]{ind, rs.getString(2).trim(), rs.getString(3).trim()});
+                }
+            }
+            java.util.Set<String> exactos = new java.util.HashSet<>();
+            for (List<String[]> l : lista.values()) for (String[] f : l) exactos.add(f[0]);
+            try (PreparedStatement ps = conn.prepareStatement("SELECT id, COALESCE(operador,''), COALESCE(indicativo,''), COALESCE(nombre,''), COALESCE(qth,''), COALESCE(fecha,'') "
+                    + "FROM qsos WHERE radioclub = 1 AND UPPER(TRIM(COALESCE(banda,''))) = 'CB' ORDER BY id");
+                 ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String ind = rs.getString(3).trim().toUpperCase();
+                    if (ind.isEmpty() || exactos.contains(ind)) continue;   // ya está igual que en la lista
+                    List<String[]> cand = lista.get(indicativoNormalizado(ind));
+                    if (cand == null) continue;
+                    java.util.Set<String> distintos = new java.util.LinkedHashSet<>();
+                    for (String[] f : cand) distintos.add(f[0]);
+                    if (distintos.size() != 1) continue;   // dudoso (dos indicativos distintos de la lista): no se propone
+                    String[] f = cand.getFirst();
+                    String nom = rs.getString(4).trim(), qth = rs.getString(5).trim();
+                    // Nombre y QTH: solo si están vacíos, y solo si la lista no tiene dudas (una sola ficha)
+                    String nomN = nom.isEmpty() && cand.size() == 1 ? f[1] : nom;
+                    String qthN = qth.isEmpty() && cand.size() == 1 ? f[2] : qth;
+                    propuestas.add(new Object[]{rs.getInt(1), rs.getString(2), ind, f[0], nom, qth, nomN.toUpperCase(), qthN.toUpperCase(), rs.getString(6)});
+                }
+            }
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Error al leer los contactos: " + ex.getMessage(), "Revisar con la lista CB", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        if (propuestas.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "Los contactos de CB del LOG Radioclub ya coinciden con la lista BANDA CIUDADANA.\n"
+                    + "No hay ninguno que casi coincida (con espacios, guiones o puntos de más o de menos).", "Revisar con la lista CB", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        String[] cols = {"Corregir", "Fecha", "Operador", "Ahora", "Pasa a (lista CB)", "Nombre", "QTH"};
+        javax.swing.table.DefaultTableModel modelo = new javax.swing.table.DefaultTableModel(cols, 0) {
+            @Override public Class<?> getColumnClass(int c) { return c == 0 ? Boolean.class : String.class; }
+            @Override public boolean isCellEditable(int r, int c) { return c == 0; }
+        };
+        for (Object[] p : propuestas) {
+            String nom = !p[4].equals(p[6]) ? p[6] + " (nuevo)" : (String) p[4];
+            String qth = !p[5].equals(p[7]) ? p[7] + " (nuevo)" : (String) p[5];
+            modelo.addRow(new Object[]{Boolean.TRUE, p[8], p[1], p[2], p[3], nom, qth});
+        }
+        JTable tabla = new JTable(modelo);
+        tabla.setRowHeight(22);
+        tabla.getColumnModel().getColumn(0).setMaxWidth(70);
+        JScrollPane sp = new JScrollPane(tabla);
+        sp.setPreferredSize(new Dimension(820, Math.min(420, 60 + propuestas.size() * 22)));
+        JPanel pp = new JPanel(new BorderLayout(6, 8));
+        pp.add(new JLabel("<html>" + propuestas.size() + " contactos de CB del LOG Radioclub tienen un indicativo que <b>casi</b> coincide con uno de la lista BANDA CIUDADANA.<br>"
+                + "Se cambia el indicativo por el de la lista; el nombre y el QTH solo se rellenan si estaban vacíos.<br>Quita la marca a los que no quieras corregir.</html>"), BorderLayout.NORTH);
+        pp.add(sp, BorderLayout.CENTER);
+        JPanel marcas = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        JButton todos = new JButton("Marcar todos"), ninguno = new JButton("Quitar todas");
+        todos.addActionListener(e -> { for (int i = 0; i < modelo.getRowCount(); i++) modelo.setValueAt(Boolean.TRUE, i, 0); });
+        ninguno.addActionListener(e -> { for (int i = 0; i < modelo.getRowCount(); i++) modelo.setValueAt(Boolean.FALSE, i, 0); });
+        marcas.add(todos);
+        marcas.add(ninguno);
+        pp.add(marcas, BorderLayout.SOUTH);
+        Object[] botones = {"Corregir los marcados", "Cancelar"};
+        int e = JOptionPane.showOptionDialog(this, pp, "Revisar con la lista CB", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, botones, botones[1]);
+        if (e != 0) return;
+        if (tabla.isEditing()) tabla.getCellEditor().stopCellEditing();
+        boolean permisoOtros = !radioclub.syncActivo() || radioclub.tengoPermiso("CONTACTOS");
+        String yo = operadorActual == null ? "" : operadorActual;
+        int hechos = 0, sinPermiso = 0;
+        try (Connection conn = DatabaseManager.conectar();
+             PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET indicativo = ?, nombre = ?, qth = ?, modificado_por = ? WHERE id = ?")) {
+            for (int i = 0; i < propuestas.size(); i++) {
+                if (!Boolean.TRUE.equals(modelo.getValueAt(i, 0))) continue;
+                Object[] p = propuestas.get(i);
+                String op = (String) p[1];
+                if (!(op.isEmpty() || op.equalsIgnoreCase(yo) || permisoOtros)) { sinPermiso++; continue; }
+                ps.setString(1, (String) p[3]);
+                ps.setString(2, (String) p[6]);
+                ps.setString(3, (String) p[7]);
+                ps.setString(4, yo);
+                ps.setInt(5, (Integer) p[0]);
+                hechos += ps.executeUpdate();
+            }
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Error al corregir: " + ex.getMessage(), "Revisar con la lista CB", JOptionPane.ERROR_MESSAGE);
+        }
+        String msg = "Contactos corregidos: " + hechos + ".";
+        if (sinPermiso > 0) msg += "\n\n" + sinPermiso + " son de otros socios y tu papel no tiene el permiso «Contactos»: no se han cambiado.";
+        if (radioclub.syncActivo() && hechos > 0) msg += "\n\nLas correcciones llegarán a los demás socios en la próxima sincronización (o pulsa «Sincronizar con el radioclub»).";
+        JOptionPane.showMessageDialog(this, msg, "Revisar con la lista CB", JOptionPane.INFORMATION_MESSAGE);
+        cargarQSOsDesdeBaseDatos();
     }
 
     /**
