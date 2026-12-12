@@ -2408,7 +2408,7 @@ public class ControlEmisora {
 
     /** Las preguntas y respuestas solo se apuntan las 200 primeras de cada conexión (para no llenar el disco). */
     static void registroCatTrafico(String texto) {
-        if (trafico++ < 200) registroCat("   " + texto);
+        if (trafico++ < 2400) registroCat("   " + texto);   // 2.13: unos 60 s (antes 200 líneas, unos 5 s)
     }
 
     private static void consultarEmisora(RigCat rig, String orden) {
@@ -2526,6 +2526,26 @@ public class ControlEmisora {
             });
         });
         return new JPanel[]{filaMando(new JLabel("P.IN"), in, vIn), filaMando(new JLabel("P.OUT"), out, vOut)};   // nombres cortos: caben en el hueco del nombre
+    }
+
+    /**
+     * TS-870: retardo del VOX (orden VD). El manual no dice en qué escala contesta, así que de momento SOLO SE VE
+     * el número que manda la emisora (no se envía nada). Cuando se sepa la escala, se hará una barra como las demás.
+     */
+    private JPanel retardoVoxSoloVer() {
+        JSlider sl = new JSlider(0, 1, 0);
+        sl.setEnabled(false);
+        sl.setToolTipText("Retardo del VOX (mando DELAY de la emisora). De momento solo se ve el número que manda la emisora");
+        JLabel valor = new JLabel("—");
+        prefijosMandos.add("VD");
+        lectoresEmisora.put("VD", carga -> {
+            String d = carga.replaceAll("[^0-9]", "");
+            if (d.isEmpty()) return;
+            ponerDesdeEmisora(() -> valor.setText(String.valueOf(Integer.parseInt(d))));
+        });
+        JPanel fila = filaMando(new JLabel("DELAY"), sl, valor);
+        sl.setVisible(false);   // sin barra: solo el número
+        return fila;
     }
 
     /** Botón que va pasando por varios estados (por ejemplo ATT: OFF, 6, 12, 18 dB). */
@@ -3162,7 +3182,7 @@ public class ControlEmisora {
 
         // Mandos (dos columnas, como la propuesta)
         final boolean ts870 = !es891 && !kn && !es570 && panelModelo.contains("TS-870");
-        JPanel mandos = new JPanel(new GridLayout(es891 ? 7 : ts870 ? 5 : 4, 2, 14, es891 ? 1 : 3));
+        JPanel mandos = new JPanel(new GridLayout(es891 ? 7 : ts870 ? 6 : 4, 2, 14, es891 ? 1 : 3));
         @SuppressWarnings("unchecked") java.util.function.Consumer<String>[] lectorBarraAgc = new java.util.function.Consumer[1];   // TS-870: barra AGC
         mandos.setOpaque(false);
         if (es891) {
@@ -3197,7 +3217,7 @@ public class ControlEmisora {
             mandos.add(mandoNoDisponible("NB", noTiene));
         } else if (ts870) {   // TS-870: el procesador tiene dos niveles (PL entrada y salida, 000-255 cada uno): dos barras
             // NB desde 0: la TS-870 contesta NL000 y la barra, si empezaba en 1, enseñaba 1
-            mandos.add(mandoEmisora("NB", "Nivel del supresor de ruido", 0, 10, v -> v + "", v -> String.format("NL%03d;", v)));
+            mandos.add(mandoEmisora("NB", "Nivel del supresor de ruido", 0, 255, v -> Math.round(v * 100f / 255) + "", v -> String.format("NL%03d;", v)));   // TS-870: 000-255
             for (JPanel m : mandosProcTs870()) mandos.add(m);
         } else {
             mandos.add(mandoEmisora("PROC", "Nivel del procesador de voz", 0, 100, v -> v + "", v -> String.format("PL%03d%03d;", v, v)));
@@ -3210,6 +3230,10 @@ public class ControlEmisora {
             mandos.add(mandoEmisora("AGC", "Constante de tiempo del AGC (mando AGC de la emisora, en AGC manual). "
                     + "0 = AGC automático o apagado", 0, 255, v -> v + "", v -> String.format("GT%03d;", v)));
             lectorBarraAgc[0] = lectoresEmisora.get("GT");
+            // MON: nivel del monitor de transmisión (orden ML, 000-255 como los demás niveles de la TS-870)
+            mandos.add(mandoEmisora("MON", "Nivel del monitor de transmisión (mando MONITOR de la emisora)", 0, 255,
+                    v -> Math.round(v * 100f / 255) + "", v -> String.format("ML%03d;", v)));
+            mandos.add(retardoVoxSoloVer());
         }
         }
 
