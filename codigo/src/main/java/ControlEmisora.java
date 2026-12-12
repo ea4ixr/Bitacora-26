@@ -4202,7 +4202,13 @@ public class ControlEmisora {
         if (LibroGuardiaUI.PANTALLA_PEQUENA) {
             // Pantalla pequeña: banda y modo en dos desplegables, uno al lado del otro (y DIGITALES al lado)
             cbBandaPeq = new JComboBox<>(bandas);
-            cbModoPeq = new JComboBox<>(new String[]{"LSB", "USB", "CW", "SSB", "AM", "FM"});
+            cbModoPeq = new JComboBox<>(new String[]{"LSB", "USB", "CW", "SSB", "AM", "FM", "DIGITALVOICE", "DMR", "DSTAR"});
+            cbModoPeq.setRenderer(new DefaultListCellRenderer() {   // VOZ DIGITAL: nombres cortos para que quepan
+                @Override public Component getListCellRendererComponent(JList<?> l, Object v, int i, boolean sel, boolean foco) {
+                    String t = "DIGITALVOICE".equals(v) ? "DIG. VOICE" : "DSTAR".equals(v) ? "D-STAR" : String.valueOf(v);
+                    return super.getListCellRendererComponent(l, t, i, sel, foco);
+                }
+            });
             for (JComboBox<String> cb : java.util.List.of(cbBandaPeq, cbModoPeq)) {
                 cb.setFont(new Font("Arial", Font.BOLD, 14));
                 cb.setPreferredSize(new Dimension(130, 30));
