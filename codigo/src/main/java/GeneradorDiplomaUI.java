@@ -529,6 +529,19 @@ public class GeneradorDiplomaUI extends JFrame {
             err = Radioclub.guardarArchivoDiplomaRC(sub, nombreFondo, img);
             // letras.pdf (para la app del móvil): antes que diseno.cfg, para que el diseño nuevo no llegue sin sus letras
             if (err == null) err = Radioclub.guardarArchivoDiplomaRC(sub, "letras.pdf", pdfLetrasDiseno(avisosLetras));
+            // Las imágenes del diseño (logo, sello, firma…): para que la app del móvil las ponga también («img_<id>.<ext>»)
+            if (err == null) {
+                for (Map.Entry<String, PropiedadesCampo> e : camposMap.entrySet()) {
+                    PropiedadesCampo pc = e.getValue();
+                    if (!"IMAGEN".equals(pc.tipo) || !pc.visible || pc.imagen == null || pc.imagen.isEmpty()) continue;
+                    File fi = new File(pc.imagen);
+                    if (!fi.isFile()) continue;
+                    String ni = fi.getName().toLowerCase(java.util.Locale.ROOT);
+                    String ext = ni.contains(".") ? ni.substring(ni.lastIndexOf('.')) : ".png";
+                    err = Radioclub.guardarArchivoDiplomaRC(sub, "img_" + e.getKey() + ext, java.nio.file.Files.readAllBytes(fi.toPath()));
+                    if (err != null) break;
+                }
+            }
             if (err == null) err = Radioclub.guardarArchivoDiplomaRC(sub, "diseno.cfg", txt.getBytes(StandardCharsets.UTF_8));
         } catch (Exception e) { err = e.getMessage(); }
         setCursor(Cursor.getDefaultCursor());
