@@ -2529,26 +2529,6 @@ public class ControlEmisora {
     }
 
     /**
-     * TS-870: retardo del VOX (orden VD). El manual no dice en qué escala contesta, así que de momento SOLO SE VE
-     * el número que manda la emisora (no se envía nada). Cuando se sepa la escala, se hará una barra como las demás.
-     */
-    private JPanel retardoVoxSoloVer() {
-        JSlider sl = new JSlider(0, 1, 0);
-        sl.setEnabled(false);
-        sl.setToolTipText("Retardo del VOX (mando DELAY de la emisora). De momento solo se ve el número que manda la emisora");
-        JLabel valor = new JLabel("—");
-        prefijosMandos.add("VD");
-        lectoresEmisora.put("VD", carga -> {
-            String d = carga.replaceAll("[^0-9]", "");
-            if (d.isEmpty()) return;
-            ponerDesdeEmisora(() -> valor.setText(String.valueOf(Integer.parseInt(d))));
-        });
-        JPanel fila = filaMando(new JLabel("DELAY"), sl, valor);
-        sl.setVisible(false);   // sin barra: solo el número
-        return fila;
-    }
-
-    /**
      * TS-870 (EN PRUEBAS): tecla CH1-CH4 del frontal: reproduce el mensaje grabado en ese canal (tarjeta de mensajes
      * DRS, si la emisora la lleva). Orden «PB» + canal, como en Hamlib para las Kenwood; para la TS-870 Hamlib lo marca
      * «por confirmar». La emisora TRANSMITE el mensaje: solo al pulsar el botón, nunca sola.
@@ -3252,7 +3232,10 @@ public class ControlEmisora {
             // MON: nivel del monitor de transmisión (orden ML, 000-255 como los demás niveles de la TS-870)
             mandos.add(mandoEmisora("MON", "Nivel del monitor de transmisión (mando MONITOR de la emisora)", 0, 255,
                     v -> Math.round(v * 100f / 255) + "", v -> String.format("ML%03d;", v)));
-            mandos.add(retardoVoxSoloVer());
+            // DELAY: retardo del VOX (orden VD) en milisegundos, de 0150 (mando a 0) a 2700 (mando a 10), cuatro cifras
+            // (registro de Javier 12-dic girando el mando DELAY de su TS-870)
+            mandos.add(mandoEmisora("DELAY", "Retardo del VOX (mando DELAY de la emisora)", 150, 2700, v -> v + " ms",
+                    v -> String.format("VD%04d;", v), 4));
             JPanel hueco = new JPanel(); hueco.setOpaque(false); mandos.add(hueco);   // 11 mandos: la última fila con uno
         }
         }
