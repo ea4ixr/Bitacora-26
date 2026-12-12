@@ -4031,7 +4031,7 @@ public class ControlEmisora {
             botonesBanda.put(b, t);
             gBandas.add(t);
         }
-        JPanel gModos = new JPanel(new GridLayout(1, 7, 3, 3));
+        JPanel gModos = new JPanel(new GridLayout(1, 8, 3, 3));
         gModos.setOpaque(false);
         for (String m : new String[]{"LSB", "USB", "CW", "SSB", "AM", "FM"}) {
             JToggleButton t = botonSeleccion(m);
@@ -4061,6 +4061,27 @@ public class ControlEmisora {
         });
         gModos.add(app.btnDigitales);
         app.vigilarProgramaDigitales();
+
+        // VOZ DIGITAL: elige Digital Voice, DMR o D-STAR. Solo se guarda en el log; no se envía nada a la emisora.
+        JButton btnVozDigital = new JButton("VOZ DIGITAL ▾");
+        estiloCtrl(btnVozDigital);
+        btnVozDigital.setFont(new Font("Arial", Font.BOLD, 12));
+        btnVozDigital.setMargin(new Insets(3, 1, 3, 1));
+        btnVozDigital.setToolTipText("Digital Voice, DMR o D-STAR: se guarda en el log como modo elegido");
+        btnVozDigital.addActionListener(e -> {
+            JPopupMenu menu = new JPopupMenu();
+            JMenuItem dv = new JMenuItem("Digital Voice");
+            dv.addActionListener(x -> elegirModo("DIGITALVOICE"));
+            JMenuItem dmr = new JMenuItem("DMR");
+            dmr.addActionListener(x -> elegirModo("DMR"));
+            JMenuItem ds = new JMenuItem("D-STAR");
+            ds.addActionListener(x -> elegirModo("DSTAR"));
+            menu.add(dv);
+            menu.add(dmr);
+            menu.add(ds);
+            menu.show(btnVozDigital, 0, btnVozDigital.getHeight());
+        });
+        gModos.add(btnVozDigital);
 
         JButton bA = botonCtrl("VFO A"), bB = botonCtrl("VFO B"), bIg = botonCtrl("A=B"), bInt = botonCtrl("A↔B");
         btnVfoA = bA;
@@ -4189,6 +4210,7 @@ public class ControlEmisora {
             cbBandaPeq.addActionListener(e -> { if (!sincronizandoPeq && cbBandaPeq.getSelectedItem() != null) elegirBanda((String) cbBandaPeq.getSelectedItem()); });
             cbModoPeq.addActionListener(e -> { if (!sincronizandoPeq && cbModoPeq.getSelectedItem() != null) elegirModo((String) cbModoPeq.getSelectedItem()); });
             gModos.remove(app.btnDigitales);
+            gModos.remove(btnVozDigital);
             app.btnDigitales.setPreferredSize(new Dimension(110, 30));
             JPanel filaBM = new JPanel(new GridBagLayout());
             filaBM.setOpaque(false);

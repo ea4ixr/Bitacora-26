@@ -190,7 +190,7 @@ public class LibroGuardiaUI extends JFrame {
     };
 
     static final String[] MODOS = {
-            "", "CW", "SSB", "LSB", "USB", "AM", "FM", "FT8", "FT4"
+            "", "CW", "SSB", "LSB", "USB", "AM", "FM", "FT8", "FT4", "DIGITALVOICE", "DMR", "DSTAR"
     };
 
     private static final String[] BANDAS_PUNTOS = {
@@ -2699,7 +2699,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.07";
+    static final String VERSION_APP = "2.08";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
