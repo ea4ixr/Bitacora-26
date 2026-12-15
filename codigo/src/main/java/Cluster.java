@@ -806,6 +806,9 @@ class Cluster {
         private final java.util.List<OpCluster> filas = new ArrayList<>();
         private final java.util.List<ClustersDX.Aviso> filasDx = new ArrayList<>();
         private boolean ultimaConexionBien = true;
+        /** La fila elegida (B26|operador o indicativo|banda): sigue resaltada en ámbar aunque la lista se refresque;
+         *  se quita al elegir otra o al pinchar en este panel fuera de un operador (Javier, 15-dic-2026). */
+        private String elegido;
 
         PanelCluster() { this(false); }
 
@@ -872,10 +875,21 @@ class Cluster {
                 @Override public void mouseClicked(MouseEvent e) {
                     int f = tabla.rowAtPoint(e.getPoint());
                     if (f < 0) return;
+                    elegido = claveFila(f);
+                    if (elegido != null) tabla.setRowSelectionInterval(f, f);
                     if (f < filas.size()) irAOperadorCluster(filas.get(f));
                     else if (f - filas.size() < filasDx.size()) irA(filasDx.get(f - filas.size()));
                 }
             });
+            // Pinchar en este panel fuera de un operador (título, hueco vacío…) quita la marca; las barras de desplazamiento no
+            Toolkit.getDefaultToolkit().addAWTEventListener(ev -> {
+                if (ev.getID() != MouseEvent.MOUSE_PRESSED || elegido == null || !(ev.getSource() instanceof Component src)) return;
+                if (src != PanelCluster.this && !SwingUtilities.isDescendingFrom(src, PanelCluster.this)) return;
+                if (src instanceof JScrollBar || SwingUtilities.getAncestorOfClass(JScrollBar.class, src) != null) return;
+                if (src == tabla && tabla.rowAtPoint(((MouseEvent) ev).getPoint()) >= 0) return;
+                elegido = null;
+                tabla.clearSelection();
+            }, AWTEvent.MOUSE_EVENT_MASK);
             JScrollPane sc = new JScrollPane(tabla, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
             sc.getViewport().setBackground(app.TEMA_FONDO);
             add(sc, BorderLayout.CENTER);
@@ -923,6 +937,18 @@ class Cluster {
             txt = "CLUSTER BITÁCORA 26 · " + (filas.isEmpty() ? "nadie en el aire" : filas.size() + (filas.size() == 1 ? " operador en el aire" : " operadores en el aire"));
             if (!conexionBien) txt += " · " + (motivoCluster.isEmpty() ? "sin conexión" : motivoCluster);
             cabecera.setText(txt);
+            // La lista se vuelve a escribir entera: se vuelve a marcar la fila elegida (si sigue en la lista)
+            tabla.clearSelection();
+            if (elegido != null) for (int i = 0; i < filas.size() + filasDx.size(); i++) {
+                if (elegido.equals(claveFila(i))) { tabla.setRowSelectionInterval(i, i); break; }
+            }
+        }
+
+        private String claveFila(int f) {
+            if (f >= 0 && f < filas.size()) return "B26|" + filas.get(f).op();
+            int d = f - filas.size();
+            if (d >= 0 && d < filasDx.size()) return filasDx.get(d).dx() + "|" + filasDx.get(d).banda();
+            return null;
         }
     }
 }

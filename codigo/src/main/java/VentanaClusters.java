@@ -47,6 +47,9 @@ final class VentanaClusters extends JFrame {
     private int segundos;
     private int ordenCol = 0;          // columna por la que se ordena (0 = UTC)
     private boolean ordenAsc = false;  // al abrir: lo más nuevo arriba
+    /** El aviso elegido (indicativo|banda): sigue resaltado en ámbar aunque la lista se mueva; se quita al elegir otro
+     *  o al pinchar en esta ventana fuera de un aviso (Javier, 15-dic-2026). */
+    private String elegido;
 
     // Colores de la maqueta
     private static final Color FONDO = new Color(17, 25, 38), FONDO_TABLA = new Color(13, 20, 31), BORDE = new Color(38, 51, 72),
@@ -181,8 +184,8 @@ final class VentanaClusters extends JFrame {
         tabla.setGridColor(new Color(36, 48, 66));
         tabla.setShowVerticalLines(false);
         tabla.setIntercellSpacing(new Dimension(0, 1));
-        tabla.setSelectionBackground(new Color(44, 62, 92));
-        tabla.setSelectionForeground(Color.WHITE);
+        tabla.setSelectionBackground(app.TEMA_AMBAR);   // como la fila elegida del LOG
+        tabla.setSelectionForeground(UIManager.getColor("Table.selectionForeground") != null ? UIManager.getColor("Table.selectionForeground") : Color.BLACK);
         tabla.setFont(new Font("Dialog", Font.PLAIN, 12));
         JTableHeader cab = tabla.getTableHeader();
         cab.setDefaultRenderer(new DefaultTableCellRenderer() {
@@ -261,9 +264,22 @@ final class VentanaClusters extends JFrame {
                     catch (Exception ignored) { }
                     return;
                 }
-                if (e.getClickCount() == 1) cluster.irA(a);
+                if (e.getClickCount() == 1) {
+                    elegido = claveElegido(a);
+                    tabla.setRowSelectionInterval(f, f);
+                    cluster.irA(a);
+                }
             }
         });
+        // Pinchar en esta ventana fuera de un aviso (cabecera, filtros, hueco vacío…) quita la marca; las barras de desplazamiento no
+        Toolkit.getDefaultToolkit().addAWTEventListener(ev -> {
+            if (ev.getID() != MouseEvent.MOUSE_PRESSED || elegido == null || !(ev.getSource() instanceof Component src)) return;
+            if (src != VentanaClusters.this && SwingUtilities.getWindowAncestor(src) != VentanaClusters.this) return;
+            if (src instanceof JScrollBar || SwingUtilities.getAncestorOfClass(JScrollBar.class, src) != null) return;
+            if (src == tabla && tabla.rowAtPoint(((MouseEvent) ev).getPoint()) >= 0) return;
+            elegido = null;
+            tabla.clearSelection();
+        }, AWTEvent.MOUSE_EVENT_MASK);
         JScrollPane sc = new JScrollPane(tabla);
         sc.setBorder(BorderFactory.createEmptyBorder());
         sc.getViewport().setBackground(FONDO_TABLA);
@@ -551,6 +567,11 @@ final class VentanaClusters extends JFrame {
                     a.dx(), a.modo(), "", qsl(a), a.comentario(), a.avisa(),
                     String.join("|", quienAvisa.getOrDefault(a.dx() + "|" + a.banda(), Set.of(a.fuente())))});   // en todas las pestañas, todos los clústeres
         }
+        // La lista se vuelve a escribir entera: se vuelve a marcar el aviso elegido (si sigue en la lista)
+        tabla.clearSelection();
+        if (elegido != null) for (int i = 0; i < visibles.size(); i++) {
+            if (elegido.equals(claveElegido(visibles.get(i)))) { tabla.setRowSelectionInterval(i, i); break; }
+        }
         pie.setText("Mostrando " + visibles.size() + " de " + total + " avisos · clic en un aviso: prepara el contacto (y con CAT, la emisora) · doble clic: lo abre en QRZ.com");
         conectadoComo.setText(indicativoHf().isEmpty() ? "" : "<html>Conectado como <b><font color='#ffbe3c'>" + esc(indicativoHf()) + "</font></b></html>");
         pintarPestanas();
@@ -622,6 +643,8 @@ final class VentanaClusters extends JFrame {
         return false;
     }
 
+    private static String claveElegido(ClustersDX.Aviso a) { return a.dx() + "|" + a.banda(); }
+
     private static String claveEnElAire(ClustersDX.Aviso a) { return a.fuente() + "|" + a.dx() + "|" + a.hz() + "|" + a.avisa(); }
 
     private boolean conEqsl(String dx) { return ClustersDX.usaEqsl(dx) || esPropio(propiosEqsl, dx); }
@@ -664,9 +687,9 @@ final class VentanaClusters extends JFrame {
                 fm = g.getFontMetrics();
                 for (String p : partes) {
                     int w = fm.stringWidth(p) + 10, h = 16, y = (getHeight() - h) / 2;
-                    g.setColor(BORDE_CLARO);
+                    g.setColor(sel ? new Color(70, 50, 10) : BORDE_CLARO);
                     g.drawRoundRect(x, y, w, h, 6, 6);
-                    g.setColor(TEXTO_2);
+                    g.setColor(sel ? new Color(40, 28, 5) : TEXTO_2);
                     g.drawString(p, x + 5, y + (h + fm.getAscent() - fm.getDescent()) / 2);
                     x += w + 4;
                 }
