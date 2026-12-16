@@ -28,6 +28,12 @@
             <artifactId>pdfbox</artifactId>
             <version>3.0.1</version>
         </dependency>
+        <!-- 2.21: imágenes SVG en el generador de diplomas (con transparencia) -->
+        <dependency>
+            <groupId>com.github.weisj</groupId>
+            <artifactId>jsvg</artifactId>
+            <version>2.1.0</version>
+        </dependency>
 
         <!-- JACOB: puente COM para controlar OmniRig desde Java.
              Se incluye con system scope porque no está publicado en Maven Central.

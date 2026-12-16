@@ -118,6 +118,7 @@ public class GeneradorDiplomaUI extends JFrame {
         BufferedImage img;          // IMAGEN: ya leída
         boolean sombra = false;
         int opacidad = 100;
+        BufferedImage sombraImg, sombraDe;   // 2.21: sombra con la forma de una imagen transparente (vista previa)
     }
 
     /** Etiqueta de un campo en la vista previa: pinta el fondo (color, transparencia y esquinas redondeadas) como saldrá en el PDF. */
@@ -130,7 +131,14 @@ public class GeneradorDiplomaUI extends JFrame {
             if (prop != null && prop.opacidad < 100) g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, Math.max(0.05f, prop.opacidad / 100f)));
             float radE = prop == null ? 0 : (float) (prop.radioEsquinas * panelDiseno.getEscala()) * 2f;
             // Sombra de imágenes y recuadros
-            if (prop != null && prop.sombra && ("IMAGEN".equals(prop.tipo) || "RECUADRO".equals(prop.tipo))) {
+            if (prop != null && prop.sombra && "IMAGEN".equals(prop.tipo) && ImagenesDiploma.tieneTransparencia(prop.img)) {
+                // 2.21: imagen con transparencia: la sombra tiene la forma del dibujo
+                if (prop.sombraDe != prop.img) { prop.sombraImg = ImagenesDiploma.silueta(prop.img, 90 / 255f); prop.sombraDe = prop.img; }
+                Shape antes = g.getClip();
+                g.clip(new java.awt.geom.RoundRectangle2D.Float(4, 4, getWidth() - 4, getHeight() - 4, radE, radE));
+                g.drawImage(prop.sombraImg, 4, 4, getWidth() - 4, getHeight() - 4, null);
+                g.setClip(antes);
+            } else if (prop != null && prop.sombra && ("IMAGEN".equals(prop.tipo) || "RECUADRO".equals(prop.tipo))) {
                 g.setColor(new Color(0, 0, 0, 90));
                 g.fill(new java.awt.geom.RoundRectangle2D.Float(4, 4, getWidth() - 4, getHeight() - 4, radE, radE));
             }
@@ -335,7 +343,7 @@ public class GeneradorDiplomaUI extends JFrame {
         bAddDato.addActionListener(e -> anadirElemento("DATO", DATOS_DIPLOMA[cbDato.getSelectedIndex()][0]));
         bAddImagen.addActionListener(e -> {
             JFileChooser fc = new JFileChooser();
-            fc.setFileFilter(new FileNameExtensionFilter("Imágenes (JPG, PNG)", "jpg", "jpeg", "png"));
+            fc.setFileFilter(new FileNameExtensionFilter("Imágenes (PNG, JPG, TIFF, SVG, GIF, BMP)", ImagenesDiploma.EXTENSIONES));
             if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) anadirElemento("IMAGEN", fc.getSelectedFile().getAbsolutePath());
         });
         chkColoresAutomaticos = new JCheckBox("Colores por banda y modo", false);
@@ -802,7 +810,7 @@ public class GeneradorDiplomaUI extends JFrame {
             case "DATO" -> { p.campoDato = valor; p.anchoCaja = w / 5; p.altoCaja = h / 18; p.tamanoFuente = Math.max(16, h / 40); }
             case "IMAGEN" -> {
                 p.imagen = valor;
-                try { p.img = ImageIO.read(new File(valor)); } catch (Exception ignored) { }
+                p.img = ImagenesDiploma.leer(new File(valor));   // 2.21: también TIFF y SVG, con transparencia
                 int lado = h / 6;
                 if (p.img != null) { p.anchoCaja = lado * p.img.getWidth() / Math.max(1, p.img.getHeight()); p.altoCaja = lado; }
                 else { p.anchoCaja = lado; p.altoCaja = lado; }
@@ -1066,7 +1074,7 @@ public class GeneradorDiplomaUI extends JFrame {
             String tipo = p.getProperty("f." + id + ".tipo", "TEXTO");
             PropiedadesCampo c = crearElemento(id, tipo);
             c.imagen = p.getProperty("f." + id + ".img", "");
-            if ("IMAGEN".equals(tipo) && !c.imagen.isEmpty()) { try { c.img = ImageIO.read(new File(c.imagen)); } catch (Exception ignored) { } }
+            if ("IMAGEN".equals(tipo) && !c.imagen.isEmpty()) c.img = ImagenesDiploma.leer(new File(c.imagen));
             try { contadorExtras = Math.max(contadorExtras, Integer.parseInt(id.substring(1))); } catch (Exception ignored) { }
         }
         String ord = p.getProperty("orden", "");
@@ -1107,7 +1115,7 @@ public class GeneradorDiplomaUI extends JFrame {
         if (deBitacora) plantillaBitacoraAlDia();
         if (!img.isEmpty() && new File(img).isFile()) {
             try {
-                BufferedImage bi = ImageIO.read(new File(img));
+                BufferedImage bi = ImagenesDiploma.leer(new File(img));
                 if (bi != null) {
                     txtImagen.setText(img);   // así no se pone encima la plantilla de ejemplo
                     panelDiseno.setImagenFondo(bi);
@@ -1777,14 +1785,15 @@ public class GeneradorDiplomaUI extends JFrame {
 
     private void cargarImagenSeleccionada() {
         JFileChooser chooser = new JFileChooser();
-        chooser.setFileFilter(new FileNameExtensionFilter("Imágenes (*.jpg, *.png)", "jpg", "jpeg", "png"));
+        chooser.setFileFilter(new FileNameExtensionFilter("Imágenes (PNG, JPG, TIFF, SVG, GIF, BMP)", ImagenesDiploma.EXTENSIONES));
         if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
 
         String ruta = chooser.getSelectedFile().getAbsolutePath();
 
         BufferedImage img;
         try {
-            img = ImageIO.read(new File(ruta));
+            img = ImagenesDiploma.leer(new File(ruta));
+            if (img == null && !new File(ruta).isFile()) throw new IOException("no se encuentra el archivo");
         } catch (IOException e) {
             JOptionPane.showMessageDialog(this,
                     "No se pudo leer la imagen:\n" + e.getMessage(),
@@ -2154,7 +2163,7 @@ public class GeneradorDiplomaUI extends JFrame {
         try (PDDocument document = new PDDocument()) {
             documentoActual = document;
             fuentesCargadas.clear();
-            PDImageXObject image = PDImageXObject.createFromFile(rutaPlantilla, document);
+            PDImageXObject image = ImagenesDiploma.paraPdf(new File(rutaPlantilla), document);   // 2.21: también TIFF y SVG
             float imgAnchoPx = image.getWidth();
             float imgAltoPx = image.getHeight();
 
@@ -2315,9 +2324,22 @@ public class GeneradorDiplomaUI extends JFrame {
         float y = ctx[1] + (ctx[2] - p.posYOriginal) * escala - h;
         float opac = p.opacidad / 100f;
         float rr = Math.min(p.radioEsquinas * escala, Math.min(w, h) / 2f);
-        org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject im = org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject.createFromFile(p.imagen, docPdf);
+        // 2.21: PNG, TIFF, SVG… entran con su transparencia (JPG como siempre)
+        org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject im = ImagenesDiploma.paraPdf(new File(p.imagen), docPdf);
+        BufferedImage bi = p.img != null ? p.img : ImagenesDiploma.leer(new File(p.imagen));
         stream.saveGraphicsState();
-        if (p.sombra) {
+        if (p.sombra && ImagenesDiploma.tieneTransparencia(bi)) {
+            // Con transparencia, la sombra tiene la forma del dibujo (no un rectángulo detrás)
+            float d = Math.max(1f, Math.min(w, h) * 0.04f);
+            org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject sombra =
+                    org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory.createFromImage(docPdf, ImagenesDiploma.silueta(bi, 0.35f));
+            stream.saveGraphicsState();
+            stream.setGraphicsStateParameters(alfaPdf(opac));
+            rectanguloRedondeado(stream, x + d, y - d, w, h, rr);
+            stream.clip();
+            stream.drawImage(sombra, x + d, y - d, w, h);
+            stream.restoreGraphicsState();
+        } else if (p.sombra) {
             float d = Math.max(1f, Math.min(w, h) * 0.04f);
             stream.setGraphicsStateParameters(alfaPdf(0.35f * opac));
             stream.setNonStrokingColor(0f, 0f, 0f);
