@@ -14320,22 +14320,73 @@ public class LibroGuardiaUI extends JFrame {
             return new File(docsDir, FICHERO);
         }
 
-        private static java.util.Properties cargar() {
-            java.util.Properties props = new java.util.Properties();
-            File f = obtenerFichero();
-            if (!f.exists()) return props;
+        /*
+         * 2.19 (16-dic-2026): la configuración ya no se puede perder ni quedar a medias.
+         * Antes, guardar vaciaba el archivo y lo volvía a escribir; si otra parte del programa lo leía justo en ese
+         * momento (o se guardaba desde dos sitios a la vez), se quedaba con media configuración y la volvía a guardar
+         * así. Un socio perdió su config.properties y el programa repitió las tareas «de una sola vez» (vació la lista
+         * BANDA CIUDADANA). Ahora:
+         *  - leer y guardar van de uno en uno (CANDADO);
+         *  - se escribe en un archivo aparte y luego se cambia por el bueno de golpe (nunca hay un archivo a medias);
+         *  - se guarda una copia (config.properties.bak); si el archivo falta, no se puede leer o ha perdido más de la
+         *    mitad de las líneas, se recupera de la copia (lo que falte).
+         */
+        private static final Object CANDADO = new Object();
+
+        private static File ficheroCopia() { return new File(obtenerFichero().getParentFile(), FICHERO + ".bak"); }
+
+        private static java.util.Properties leerArchivo(File f) {
+            java.util.Properties p = new java.util.Properties();
+            if (!f.isFile()) return null;
             try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
-                props.load(fis);
+                p.load(fis);
+                return p;
             } catch (Exception e) {
-                System.err.println("No se pudo leer " + FICHERO + ": " + e.getMessage());
+                System.err.println("No se pudo leer " + f.getName() + ": " + e.getMessage());
+                return null;
             }
-            return props;
+        }
+
+        private static java.util.Properties cargar() {
+            synchronized (CANDADO) {
+                File f = obtenerFichero();
+                java.util.Properties props = leerArchivo(f);
+                java.util.Properties copia = leerArchivo(ficheroCopia());
+                if (copia != null && copia.size() >= 20 && (props == null || props.size() < copia.size() / 2)) {
+                    // Falta el archivo, no se puede leer o ha perdido más de la mitad: se recupera de la copia lo que falte
+                    int recuperadas = 0;
+                    if (props == null) props = new java.util.Properties();
+                    for (String k : copia.stringPropertyNames()) if (props.getProperty(k) == null) { props.setProperty(k, copia.getProperty(k)); recuperadas++; }
+                    System.err.println("[CONFIGURACION] " + FICHERO + (f.isFile() ? " incompleto" : " no estaba") + ": recuperadas " + recuperadas + " líneas de la copia");
+                    escribir(props);
+                }
+                return props == null ? new java.util.Properties() : props;
+            }
         }
 
         private static void guardar(java.util.Properties props) {
+            synchronized (CANDADO) { escribir(props); }
+        }
+
+        /** Escribe en un archivo aparte y lo cambia por el bueno de golpe; luego actualiza la copia. */
+        private static void escribir(java.util.Properties props) {
             File f = obtenerFichero();
-            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(f)) {
-                props.store(fos, "Configuracion de " + CarpetaDatos.NOMBRE);
+            File tmp = new File(f.getParentFile(), FICHERO + ".tmp");
+            try {
+                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp)) {
+                    props.store(fos, "Configuracion de " + CarpetaDatos.NOMBRE);
+                    fos.getFD().sync();
+                }
+                try {
+                    java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                } catch (java.nio.file.AtomicMoveNotSupportedException sinAtomico) {
+                    java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+                // La copia solo se actualiza si no se ha encogido mucho (así un fallo nunca estropea también la copia)
+                java.util.Properties copia = leerArchivo(ficheroCopia());
+                if (copia == null || props.size() >= copia.size() / 2)
+                    java.nio.file.Files.copy(f.toPath(), ficheroCopia().toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             } catch (Exception e) {
                 System.err.println("No se pudo escribir " + FICHERO + ": " + e.getMessage());
             }
@@ -14347,21 +14398,26 @@ public class LibroGuardiaUI extends JFrame {
         }
 
         public static void put(String clave, String valor) {
-            java.util.Properties props = cargar();
-            String antes = props.getProperty(clave);
-            props.setProperty(clave, valor == null ? "" : valor);
-            guardar(props);
+            String antes;
+            synchronized (CANDADO) {   // leer y guardar de una vez: nadie se mete en medio
+                java.util.Properties props = cargar();
+                antes = props.getProperty(clave);
+                props.setProperty(clave, valor == null ? "" : valor);
+                guardar(props);
+            }
             // Mis ordenadores: se apunta cuándo se ha cambiado (lo que se pone por primera vez cuenta como «de fábrica»)
             if (antes != null && !antes.equals(valor == null ? "" : valor)) ConfigSincronizada.apuntarCambio(clave);
         }
 
         /** Quita una línea de la configuración (para no dejar datos que ya no se usan). */
         public static void quitar(String clave) {
-            java.util.Properties props = cargar();
-            if (props.remove(clave) != null) {
-                guardar(props);
-                ConfigSincronizada.apuntarCambio(clave);
+            boolean quitada;
+            synchronized (CANDADO) {
+                java.util.Properties props = cargar();
+                quitada = props.remove(clave) != null;
+                if (quitada) guardar(props);
             }
+            if (quitada) ConfigSincronizada.apuntarCambio(clave);
         }
 
         /** Toda la configuración (para mandar a mis otros ordenadores lo que viaja). */
@@ -14374,14 +14430,18 @@ public class LibroGuardiaUI extends JFrame {
 
         /** Lo que llega de otro ordenador mío: se guarda sin apuntarlo como cambio de aquí. */
         static void ponerSinAnotar(String clave, String valor) {
-            java.util.Properties props = cargar();
-            props.setProperty(clave, valor == null ? "" : valor);
-            guardar(props);
+            synchronized (CANDADO) {
+                java.util.Properties props = cargar();
+                props.setProperty(clave, valor == null ? "" : valor);
+                guardar(props);
+            }
         }
 
         static void quitarSinAnotar(String clave) {
-            java.util.Properties props = cargar();
-            if (props.remove(clave) != null) guardar(props);
+            synchronized (CANDADO) {
+                java.util.Properties props = cargar();
+                if (props.remove(clave) != null) guardar(props);
+            }
         }
 
         public static int getInt(String clave, int defecto) {
@@ -14395,10 +14455,13 @@ public class LibroGuardiaUI extends JFrame {
         }
 
         public static void putInt(String clave, int valor) {
-            java.util.Properties props = cargar();
-            String antes = props.getProperty(clave);
-            props.setProperty(clave, String.valueOf(valor));
-            guardar(props);
+            String antes;
+            synchronized (CANDADO) {
+                java.util.Properties props = cargar();
+                antes = props.getProperty(clave);
+                props.setProperty(clave, String.valueOf(valor));
+                guardar(props);
+            }
             if (antes != null && !antes.equals(String.valueOf(valor))) ConfigSincronizada.apuntarCambio(clave);
         }
     }
@@ -14518,16 +14581,18 @@ public class LibroGuardiaUI extends JFrame {
                 // llenado de duplicados y de fichas repetidas con acentos y con "(M)", "(T)", "(I)". Se vacía en
                 // todos los ordenadores para empezar de cero. A partir de aquí solo se llena a mano:
                 // "Agregar contacto" o "Importar base de datos".
+                // 2.19 (16-dic-2026): YA NO SE VACÍA. Todos los ordenadores pasaron por la 1.65 hace tiempo (la versión mínima
+                // es la 1.97); si esta marca falta es porque se perdió config.properties, y vaciar la lista aquí borraba la
+                // lista BANDA CIUDADANA buena (le pasó a un socio el 16-dic). Solo se pone la marca.
                 if (ConfigApp.get("CB_LIMPIEZA_165", "").isEmpty()) {
                     try (Statement st4 = conn.createStatement()) {
-                        st4.execute("DELETE FROM cb_directorio");
                         ConfigApp.put("CB_LIMPIEZA_165", "1");
                         try (ResultSet rsq = st4.executeQuery("SELECT COALESCE(MAX(id), 0) FROM qsos")) {
                             if (rsq.next()) ConfigApp.put("CB_DESDE_QSO", String.valueOf(rsq.getLong(1)));
                         }
-                        System.out.println("[BANDA CIUDADANA] lista vaciada para empezar de cero");
+                        System.out.println("[BANDA CIUDADANA] marca de la 1.65 puesta (la lista no se toca)");
                     } catch (Exception fallo) {
-                        System.err.println("[BANDA CIUDADANA] no se pudo vaciar la lista: " + fallo);
+                        System.err.println("[BANDA CIUDADANA] no se pudo poner la marca de la 1.65: " + fallo);
                     }
                 }
 

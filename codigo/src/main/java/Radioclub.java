@@ -728,6 +728,7 @@ class Radioclub {
                 st.execute("UPDATE rc_cargos SET uuid = lower(hex(randomblob(16))) WHERE uuid IS NULL OR uuid = ''");
                 st.execute("UPDATE qsos SET uuid = lower(hex(randomblob(16))) WHERE uuid IS NULL OR uuid = ''");
             }
+            repararListaCB(conn);   // 2.19: si la lista de aquí se ha quedado muy corta, se vuelve a poner la del radioclub
             // La lista BANDA CIUDADANA ya NO se rellena sola aquí: si se hiciera, en cada sincronización
             // volverían a salir las fichas que se acaban de quitar a mano. Las fichas entran al guardar un
             // contacto nuevo de CB, al añadirlas o importarlas, y con el botón «Actualizar base de datos».
@@ -1683,6 +1684,12 @@ class Radioclub {
         Thread t = new Thread(() -> {
             int puestos = 0;
             try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar()) {
+                // 2.19 (16-dic-2026): si este ordenador ya ha recibido la lista del radioclub, la lista la manda el radioclub
+                // y aquí no se mete nada (a un socio que perdió config.properties le dejó solo los socios, con acentos)
+                try (Statement st = conn.createStatement();
+                     ResultSet rs = st.executeQuery("SELECT 1 FROM sync_ver WHERE tipo = 'LISTACB' LIMIT 1")) {
+                    if (rs.next()) { LibroGuardiaUI.ConfigApp.put("CB_DIRECTORIO_COMPLETADO", "1"); return; }
+                } catch (Exception sinTabla) { /* sin sincronización todavía: se sigue */ }
                 java.util.List<String[]> pendientes = new ArrayList<>();
                 for (String id : app.obtenerListaOperadores()) {
                     String[] d = app.leerDatosOperador(id);
@@ -3571,6 +3578,107 @@ class Radioclub {
         sincronizarPronto();
     }
 
+    /**
+     * Deja aquí la lista BANDA CIUDADANA entera del radioclub (1 = puesta, 2 = no se pone). proteger: si la que llega es
+     * mucho más corta que la de aquí, no se pone. 2.19: la última lista puesta se guarda en la base de datos
+     * (rc_listacb_ultima), para volver a ponerla si un día aquí se queda mucho más corta.
+     */
+    private int aplicarListaCB(Connection conn, String lista, boolean proteger, long f) throws Exception {
+                    java.util.List<String[]> fichas = new ArrayList<>();
+                    for (String linea : lista.split("\n")) {
+                        if (linea.isBlank()) continue;
+                        String[] p = linea.split("\u0001", -1);
+                        if (p.length < 3) continue;
+                        String ind = app.txtCB(p[0]);
+                        if (!ind.isEmpty()) fichas.add(new String[]{ind, app.txtCB(p[1]), app.txtCB(p[2])});
+                    }
+                    if (fichas.isEmpty()) return 2;   // por si llega vacía por un fallo: no se borra la lista
+                    // Si la que llega es mucho más corta que la de aquí, no se aplica sola (protección: el 5-dic-2026
+                    // un ordenador nuevo publicó 11 fichas y borró 245 en los demás).
+                    int aqui = 0;
+                    try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM cb_directorio WHERE eliminado = 0")) {
+                        if (rs.next()) aqui = rs.getInt(1);
+                    }
+                    if (proteger && aqui >= 30 && fichas.size() < aqui / 2) {
+                        System.out.println("[BANDA CIUDADANA] lista recibida con " + fichas.size() + " fichas y aquí hay " + aqui + ": NO se aplica");
+                        return 2;
+                    }
+                    boolean antesAuto = conn.getAutoCommit();
+                    conn.setAutoCommit(false);
+                    try {
+                        try (Statement st = conn.createStatement()) { st.execute("DELETE FROM cb_directorio"); }
+                        try (PreparedStatement ps = conn.prepareStatement(
+                                "INSERT OR IGNORE INTO cb_directorio (indicativo, nombre, qth, eliminado, corte) VALUES (?, ?, ?, 0, 0)")) {
+                            for (String[] fch : fichas) {
+                                ps.setString(1, fch[0]); ps.setString(2, fch[1]); ps.setString(3, fch[2]);
+                                ps.addBatch();
+                            }
+                            ps.executeBatch();
+                        }
+                        conn.commit();
+                    } catch (Exception ex) {
+                        conn.rollback();
+                        throw ex;
+                    } finally {
+                        conn.setAutoCommit(antesAuto);
+                    }
+                    // A partir de aquí solo los contactos NUEVOS pueden añadir fichas: si no, los contactos
+                    // antiguos volverían a meter lo que el radioclub acaba de quitar.
+                    LibroGuardiaUI.ConfigApp.put("CB_DESDE_QSO", String.valueOf(app.maxIdQsos(conn)));
+                    System.out.println("[BANDA CIUDADANA] lista del radioclub recibida: " + fichas.size() + " fichas");
+                    SwingUtilities.invokeLater(() -> { if (app.estaEnVistaBandaCiudadana()) app.cargarVistaBandaCiudadana(); });
+                    try (Statement st = conn.createStatement()) {
+                        st.execute("CREATE TABLE IF NOT EXISTS rc_listacb_ultima (id INTEGER PRIMARY KEY, f INTEGER, n INTEGER, lista TEXT)");
+                    }
+                    try (PreparedStatement ps = conn.prepareStatement("INSERT OR REPLACE INTO rc_listacb_ultima (id, f, n, lista) VALUES (1, ?, ?, ?)")) {
+                        ps.setLong(1, f); ps.setInt(2, fichas.size()); ps.setString(3, lista); ps.executeUpdate();
+                    }
+                    return 1;
+    }
+
+    /**
+     * 2.19 (16-dic-2026): si la lista BANDA CIUDADANA de aquí se ha quedado en mucho menos que la última que llegó del
+     * radioclub (por ejemplo porque se perdió config.properties y el programa la vació), se vuelve a poner sola.
+     * Si es de antes de la 2.19 (no hay copia guardada) y aquí hay muy pocas fichas, se vuelve a leer todo una vez.
+     */
+    private void repararListaCB(Connection conn) {
+        try {
+            // Los ordenadores que mandan la lista (PC Radioclub o Super Admin) no: allí quitar fichas es a propósito
+            if (puedeEnviarListaCB(conn)) return;
+            int aqui = 0;
+            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM cb_directorio WHERE eliminado = 0")) {
+                if (rs.next()) aqui = rs.getInt(1);
+            }
+            try (Statement st = conn.createStatement()) {
+                st.execute("CREATE TABLE IF NOT EXISTS rc_listacb_ultima (id INTEGER PRIMARY KEY, f INTEGER, n INTEGER, lista TEXT)");
+            }
+            String lista = null; int n = 0; long f = 0;
+            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT f, n, lista FROM rc_listacb_ultima WHERE id = 1")) {
+                if (rs.next()) { f = rs.getLong(1); n = rs.getInt(2); lista = rs.getString(3); }
+            }
+            if (lista != null) {
+                if (n >= 30 && aqui < n / 2) {
+                    int r = aplicarListaCB(conn, lista, false, f);
+                    System.out.println("[BANDA CIUDADANA] aquí había " + aqui + " fichas y la última lista del radioclub tiene " + n
+                            + ": " + (r == 1 ? "vuelta a poner" : "no se ha podido poner"));
+                    if (r == 1) SwingUtilities.invokeLater(() -> { if (app.estaEnVistaBandaCiudadana()) app.cargarVistaBandaCiudadana(); });
+                }
+                return;
+            }
+            boolean recibida;
+            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT 1 FROM sync_ver WHERE tipo = 'LISTACB' LIMIT 1")) {
+                recibida = rs.next();
+            }
+            if (recibida && aqui < 30 && LibroGuardiaUI.ConfigApp.get("RC_LISTACB_RELEER_219", "").isEmpty()) {
+                try (Statement st = conn.createStatement()) { st.execute("DELETE FROM sync_leido"); }
+                LibroGuardiaUI.ConfigApp.put("RC_LISTACB_RELEER_219", "1");
+                System.out.println("[BANDA CIUDADANA] solo hay " + aqui + " fichas: se vuelve a leer todo el radioclub una vez para recuperar la lista");
+            }
+        } catch (Exception e) {
+            System.err.println("[BANDA CIUDADANA] no se pudo revisar la lista: " + e.getMessage());
+        }
+    }
+
     private int aplicarLinea(Connection conn, String linea, String miPub, Set<String> tocados) {
         try {
             java.util.SortedMap<String, String> m = decodificar(linea);
@@ -3796,49 +3904,7 @@ class Radioclub {
                 case "LISTACB" -> {
                     // La lista ENTERA del radioclub: aquí se deja igual que allí (se quita lo que allí ya no está)
                     if (borrar) return 2;
-                    java.util.List<String[]> fichas = new ArrayList<>();
-                    for (String linea : x.getOrDefault("lista", "").split("\n")) {
-                        if (linea.isBlank()) continue;
-                        String[] p = linea.split("\u0001", -1);
-                        if (p.length < 3) continue;
-                        String ind = app.txtCB(p[0]);
-                        if (!ind.isEmpty()) fichas.add(new String[]{ind, app.txtCB(p[1]), app.txtCB(p[2])});
-                    }
-                    if (fichas.isEmpty()) return 2;   // por si llega vacía por un fallo: no se borra la lista
-                    // Si la que llega es mucho más corta que la de aquí, no se aplica sola (protección: el 5-dic-2026
-                    // un ordenador nuevo publicó 11 fichas y borró 245 en los demás).
-                    int aqui = 0;
-                    try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM cb_directorio WHERE eliminado = 0")) {
-                        if (rs.next()) aqui = rs.getInt(1);
-                    }
-                    if (aqui >= 30 && fichas.size() < aqui / 2) {
-                        System.out.println("[BANDA CIUDADANA] lista recibida con " + fichas.size() + " fichas y aquí hay " + aqui + ": NO se aplica");
-                        return 2;
-                    }
-                    boolean antesAuto = conn.getAutoCommit();
-                    conn.setAutoCommit(false);
-                    try {
-                        try (Statement st = conn.createStatement()) { st.execute("DELETE FROM cb_directorio"); }
-                        try (PreparedStatement ps = conn.prepareStatement(
-                                "INSERT OR IGNORE INTO cb_directorio (indicativo, nombre, qth, eliminado, corte) VALUES (?, ?, ?, 0, 0)")) {
-                            for (String[] fch : fichas) {
-                                ps.setString(1, fch[0]); ps.setString(2, fch[1]); ps.setString(3, fch[2]);
-                                ps.addBatch();
-                            }
-                            ps.executeBatch();
-                        }
-                        conn.commit();
-                    } catch (Exception ex) {
-                        conn.rollback();
-                        throw ex;
-                    } finally {
-                        conn.setAutoCommit(antesAuto);
-                    }
-                    // A partir de aquí solo los contactos NUEVOS pueden añadir fichas: si no, los contactos
-                    // antiguos volverían a meter lo que el radioclub acaba de quitar.
-                    LibroGuardiaUI.ConfigApp.put("CB_DESDE_QSO", String.valueOf(app.maxIdQsos(conn)));
-                    System.out.println("[BANDA CIUDADANA] lista del radioclub recibida: " + fichas.size() + " fichas");
-                    SwingUtilities.invokeLater(() -> { if (app.estaEnVistaBandaCiudadana()) app.cargarVistaBandaCiudadana(); });
+                    if (aplicarListaCB(conn, x.getOrDefault("lista", ""), true, versionActualRol) != 1) return 2;
                 }
                 case "CB" -> {
                     // Fichas sueltas que publican otros ordenadores. YA NO SE APLICAN: la lista que vale es la

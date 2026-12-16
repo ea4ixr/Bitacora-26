@@ -478,7 +478,14 @@ public class GeneradorDiplomaUI extends JFrame {
         String sub = subcarpetaRadioclub(numeral);
         btnSubirRC.setVisible(false);   // ya no hace falta: «Guardar» también lo sube al radioclub
         String subDis = carpetaDisenoRadioclub(numeral);
-        if (subDis != null) cargarConfiguracionRadioclub(subDis);
+        // 2.19: se baja por detrás (antes se bajaba aquí y, si el FTP iba lento, la ventana se quedaba congelada)
+        if (subDis != null) {
+            log("Cargando el diseño del diploma del radioclub…");
+            String miDestino = txtDestino.getText().trim();
+            Thread t = new Thread(() -> cargarConfiguracionRadioclub(subDis, miDestino), "DisenoDiplomaRC");
+            t.setDaemon(true);
+            t.start();
+        }
         String modo = LibroGuardiaUI.ConfigApp.get("DIPLOMA_MODO_" + numeral, "");
         if ("AUTO".equals(modo)) log("Este diploma se crea automáticamente al añadir cada contacto (se guarda en: " + txtDestino.getText().trim() + ").");
         else if ("LOTE".equals(modo)) log("Este diploma se crea con el botón \"Generar Diplomas PDF\" (todos a la vez).");
@@ -632,11 +639,13 @@ public class GeneradorDiplomaUI extends JFrame {
     }
 
     /** Al configurar el diploma de una actividad del radioclub: se carga el diseño y el fondo que haya subido un socio. */
-    private void cargarConfiguracionRadioclub(String sub) {
+    /** Fuera de la ventana: baja el diseño; lo que toca la ventana se hace en la ventana (SwingUtilities). */
+    private void cargarConfiguracionRadioclub(String sub, String miDestino) {
+        java.util.function.Consumer<String> logEnVentana = t -> SwingUtilities.invokeLater(() -> log(t));
         try {
-            if (!Radioclub.dipEnFtp() && !Radioclub.dipEnDrive()) { log("Radioclub: no está configurado dónde se guardan los diplomas (Gestión del radioclub)."); return; }
+            if (!Radioclub.dipEnFtp() && !Radioclub.dipEnDrive()) { logEnVentana.accept("Radioclub: no está configurado dónde se guardan los diplomas (Gestión del radioclub)."); return; }
             byte[] b = Radioclub.leerArchivoDiplomaRC(sub, "diseno.cfg");
-            if (b == null) { log(Radioclub.ultimoErrorDiplomaRC != null ? "No se ha podido leer el diseño del radioclub (" + Radioclub.ultimoErrorDiplomaRC + ")." : "Todavía no hay un diseño de este diploma subido al radioclub."); return; }
+            if (b == null) { String err = Radioclub.ultimoErrorDiplomaRC; logEnVentana.accept(err != null ? "No se ha podido leer el diseño del radioclub (" + err + ")." : "Todavía no hay un diseño de este diploma subido al radioclub."); return; }
             String[] partes = new String(b, StandardCharsets.UTF_8).split("\n", 4);
             if (partes.length < 4) return;
             byte[] img = Radioclub.leerArchivoDiplomaRC(sub, partes[0].trim());
@@ -648,18 +657,17 @@ public class GeneradorDiplomaUI extends JFrame {
             java.util.Properties p = new java.util.Properties();
             p.load(new java.io.StringReader(new String(java.util.Base64.getDecoder().decode(partes[3].trim()), StandardCharsets.UTF_8)));
             p.setProperty("img", fondo.getAbsolutePath());
-            String miDestino = txtDestino.getText().trim();   // la carpeta de guardado es la de este ordenador
-            if (!miDestino.isEmpty()) p.setProperty("dest", miDestino);
+            if (!miDestino.isEmpty()) p.setProperty("dest", miDestino);   // la carpeta de guardado es la de este ordenador
             java.io.StringWriter sw = new java.io.StringWriter();
             p.store(sw, null);
             String cfg = java.util.Base64.getEncoder().encodeToString(sw.toString().getBytes(StandardCharsets.UTF_8));
-            aplicarConfiguracion(cfg);
             LibroGuardiaUI.ConfigApp.put("DIPLOMA_CFG_" + numeralConfig, cfg);
             String cuando = "";
             try { cuando = new java.text.SimpleDateFormat("dd/MM HH:mm").format(new java.util.Date(Long.parseLong(partes[2].trim()))); } catch (Exception ignored) { }
-            log("Configuración del radioclub cargada" + (partes[1].isBlank() ? "" : " (subida por " + partes[1].trim() + (cuando.isEmpty() ? "" : ", " + cuando) + ")") + ".");
+            String aviso = "Configuración del radioclub cargada" + (partes[1].isBlank() ? "" : " (subida por " + partes[1].trim() + (cuando.isEmpty() ? "" : ", " + cuando) + ")") + ".";
+            SwingUtilities.invokeLater(() -> { aplicarConfiguracion(cfg); log(aviso); });
         } catch (Exception e) {
-            log("No se ha podido cargar la configuración del radioclub: " + e.getMessage());
+            logEnVentana.accept("No se ha podido cargar la configuración del radioclub: " + e.getMessage());
         }
     }
 
