@@ -1,0 +1,27 @@
+name: Prueba 2.21 diplomas
+on:
+  push:
+    branches: [prueba-221]
+jobs:
+  probar:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: codigo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Compilar
+        run: mvn -B -q compile dependency:build-classpath "-Dmdep.outputFile=cp.txt"
+      - name: Probar
+        run: |
+          $cp = "target/classes;" + (Get-Content cp.txt -Raw).Trim()
+          javac -cp $cp -d prueba-out prueba/PruebaDiploma.java
+          if ($LASTEXITCODE -ne 0) { throw "no compila la prueba" }
+          java -cp "prueba-out;$cp" PruebaDiploma
+          if ($LASTEXITCODE -ne 0) { throw "la prueba falla" }
