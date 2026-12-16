@@ -1127,7 +1127,8 @@ public class LibroGuardiaUI extends JFrame {
         ButtonGroup grupoVerBanda = new ButtonGroup();
         filaBuscar.add(Box.createHorizontalStrut(24));
         for (String[] op : new String[][]{{"TODOS", "Ver todos los contactos"}, {"HF", "Ver solo los contactos de radioaficionado (todas las bandas menos CB)"},
-                {"CB", "Ver solo los contactos de Banda Ciudadana"}}) {
+                {"CB", "Ver solo los contactos de Banda Ciudadana"},
+                {"CONFIRMADOS", "Ver solo los contactos confirmados (los que tienen la ★)"}}) {   // 2.21 (Javier)
             JToggleButton b = cat.botonSeleccion(op[0]);
             b.setFocusable(false);
             b.setMargin(new Insets(3, 18, 3, 18));
@@ -11789,8 +11790,12 @@ public class LibroGuardiaUI extends JFrame {
         // Columna "Banda" de los logs (el directorio de BANDA CIUDADANA no tiene: ahí no se filtra por banda)
         int colBanda = tablaQSOs.getModel() == modeloCB || tablaQSOs.getModel() instanceof javax.swing.table.AbstractTableModel == false ? -1
                 : ((javax.swing.table.AbstractTableModel) tablaQSOs.getModel()).findColumn("Banda");
-        final boolean porBanda = colBanda >= 0 && !"TODOS".equals(verBanda);
-        if (buscado.isEmpty() && !porBanda) {
+        // 2.21: «CONFIRMADOS» = solo los que tienen la ★ (columna Confirmación; la lista BANDA CIUDADANA no la tiene)
+        final boolean porConf = "CONFIRMADOS".equals(verBanda);
+        final int colConf = porConf && tablaQSOs.getModel() == modeloTabla && modeloTabla.getColumnCount() > COL_ESTANDAR_CONFIRMACION
+                ? COL_ESTANDAR_CONFIRMACION : -1;
+        final boolean porBanda = colBanda >= 0 && !"TODOS".equals(verBanda) && !porConf;
+        if (buscado.isEmpty() && !porBanda && colConf < 0) {
             srt.setRowFilter(null);
         } else {
             srt.setRowFilter(new RowFilter<javax.swing.table.TableModel, Integer>() {
@@ -11799,6 +11804,7 @@ public class LibroGuardiaUI extends JFrame {
                         boolean esCB = "CB".equalsIgnoreCase(e.getStringValue(colBanda).trim());
                         if ("CB".equals(verBanda) != esCB) return false;
                     }
+                    if (colConf >= 0 && !e.getStringValue(colConf).trim().startsWith("★")) return false;
                     if (buscado.isEmpty()) return true;
                     int columnas = e.getModel() == modeloCB ? 3 : e.getValueCount();
                     for (int c = 0; c < columnas; c++) if (sinTildes(e.getStringValue(c)).contains(buscado)) return true;
@@ -12254,7 +12260,27 @@ public class LibroGuardiaUI extends JFrame {
     private javax.swing.table.TableCellRenderer rendererIndicativoConEstrella() {
         if (rendererIndicativo != null) return rendererIndicativo;
         javax.swing.table.DefaultTableCellRenderer base = new javax.swing.table.DefaultTableCellRenderer();
-        JLabel estrella = new JLabel("★");
+        // 2.21 (Javier): en la fila seleccionada (fondo ámbar) la estrella confirmada lleva un borde negro para que se vea
+        boolean[] conBorde = {false};
+        JLabel estrella = new JLabel("★") {
+            @Override protected void paintComponent(Graphics g0) {
+                if (!conBorde[0]) { super.paintComponent(g0); return; }
+                Graphics2D g = (Graphics2D) g0.create();
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                java.awt.font.GlyphVector gv = getFont().createGlyphVector(g.getFontRenderContext(), "★");
+                java.awt.geom.Rectangle2D b = gv.getVisualBounds();
+                Insets in = getInsets();
+                float x = (float) (in.left - b.getX());
+                float y = (float) ((getHeight() - b.getHeight()) / 2 - b.getY());
+                Shape forma = gv.getOutline(x, y);
+                g.setColor(TEMA_AMBAR);
+                g.fill(forma);
+                g.setColor(Color.BLACK);
+                g.setStroke(new BasicStroke(1.3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.draw(forma);
+                g.dispose();
+            }
+        };
         estrella.setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 6));
         JPanel celda = new JPanel(new BorderLayout());
         celda.setOpaque(true);
@@ -12270,6 +12296,7 @@ public class LibroGuardiaUI extends JFrame {
             boolean confirmado = conf.startsWith("★");
             estrella.setFont(new Font("Dialog", Font.BOLD, t.getFont().getSize() + 1));   // en Windows, Arial no tiene la estrella
             estrella.setForeground(confirmado ? TEMA_AMBAR : new Color(120, 130, 145));
+            conBorde[0] = confirmado && sel;
             celda.setToolTipText(confirmado ? "Confirmado por la otra estación (Bitácora 26)" : "Sin confirmar");
             celda.removeAll();
             celda.add(comp, BorderLayout.CENTER);
@@ -13632,6 +13659,39 @@ public class LibroGuardiaUI extends JFrame {
             addMouseListener(raton);
             addMouseMotionListener(raton);
             addMouseWheelListener(raton);
+            // 2.21 (Javier): botones + y − para acercar y alejar sin ratón (portátil con el panel táctil)
+            setLayout(null);
+            add(botonZoom("+", 1, "Acercar el mapa"));
+            add(botonZoom("−", -1, "Alejar el mapa"));
+        }
+
+        private JButton botonZoom(String txt, int paso, String ayuda) {
+            JButton b = new JButton(txt);
+            b.setFont(new Font("Dialog", Font.BOLD, 15));
+            b.setMargin(new Insets(0, 0, 0, 0));
+            b.setFocusable(false);
+            b.setToolTipText(ayuda);
+            b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            b.addActionListener(e -> zoomCentro(paso));
+            return b;
+        }
+
+        /** Acerca (+1) o aleja (−1) dejando quieto el centro del mapa. */
+        private void zoomCentro(int paso) {
+            int nuevo = Math.max(1, Math.min(17, zoom + paso));
+            if (nuevo == zoom) return;
+            double f = tam(nuevo) / tam(zoom);
+            cx *= f;
+            cy *= f;
+            zoom = nuevo;
+            vistaManual = true;
+            repaint();
+        }
+
+        @Override public void doLayout() {
+            int lado = 26, x = getWidth() - lado - 6;
+            Component[] cs = getComponents();
+            for (int i = 0; i < cs.length; i++) cs[i].setBounds(x, 6 + i * (lado + 4), lado, lado);
         }
 
         private static double tam(int z) { return 256.0 * (1 << z); }
