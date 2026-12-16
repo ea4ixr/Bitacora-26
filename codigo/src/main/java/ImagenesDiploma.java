@@ -56,8 +56,8 @@ final class ImagenesDiploma {
         com.github.weisj.jsvg.parser.SVGLoader loader = new com.github.weisj.jsvg.parser.SVGLoader();
         com.github.weisj.jsvg.SVGDocument doc = loader.load(f.toURI().toURL());
         if (doc == null) return null;
-        com.github.weisj.jsvg.geometry.size.FloatSize t = doc.size();
-        double w = t.width > 0 ? t.width : 500, h = t.height > 0 ? t.height : 500;
+        var t = doc.size();
+        double w = t.getWidth() > 0 ? t.getWidth() : 500, h = t.getHeight() > 0 ? t.getHeight() : 500;
         double escala = 2000.0 / Math.max(w, h);
         int iw = Math.max(1, (int) Math.round(w * escala)), ih = Math.max(1, (int) Math.round(h * escala));
         BufferedImage im = new BufferedImage(iw, ih, BufferedImage.TYPE_INT_ARGB);
@@ -65,7 +65,7 @@ final class ImagenesDiploma {
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
         g.scale(escala, escala);
-        doc.render((Component) null, g);
+        doc.render((javax.swing.JComponent) null, g);
         g.dispose();
         return im;
     }
