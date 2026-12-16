@@ -901,6 +901,10 @@ class Radioclub {
                     if ("?".equals(permiso)) continue;
                     // Lista BANDA CIUDADANA: lo que se quita de la lista en un ordenador sin permiso no se quita en los demás
                     if (tipo.equals("CB") && borrar && !rolTiene(miRolAhora, "LISTACB")) { guardarPublicado(conn, tipo, clave, null); continue; }
+                    // 2.20 (16-dic-2026): una ficha de CB cambiada aquí sin permiso LISTACB tampoco se manda. Las fichas sueltas ya
+                    // nadie las aplica (manda la lista entera), así que no se queda «pendiente» para siempre: se da por publicada.
+                    // (A un socio le salían «7 pendientes» que eran fichas que la lista del radioclub le había corregido.)
+                    if (tipo.equals("CB") && "LISTACB".equals(permiso) && !rolTiene(miRolAhora, "LISTACB")) { guardarPublicado(conn, tipo, clave, datos); continue; }
                     // Permisos y papeles de los ordenadores: solo los anuncia el PC Radioclub (los demás los reciben o los calculan)
                     if (tipo.equals("ROL") && !soyRadioclub) { guardarPublicado(conn, tipo, clave, datos); continue; }
                     if (tipo.equals("PERM") && !rolTiene(miRolAhora, "PERMISOS")) { guardarPublicado(conn, tipo, clave, datos); continue; }
