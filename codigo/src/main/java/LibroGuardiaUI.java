@@ -2733,7 +2733,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.21";
+    static final String VERSION_APP = "2.22";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -3880,6 +3880,24 @@ public class LibroGuardiaUI extends JFrame {
                         "Web de Bitácora 26", JOptionPane.INFORMATION_MESSAGE);
             }
         });
+        // 2.22 (Javier): registro de fallos
+        menuAcercaDe.addSeparator();
+        JMenuItem itemRegistro = new JMenuItem("Enviar el registro de fallos…");
+        itemRegistro.setToolTipText("Si algo no funciona como esperas, manda lo que ha hecho el programa para poder arreglarlo");
+        itemRegistro.addActionListener(e -> Registro.enviarAMano(this));
+        menuAcercaDe.add(itemRegistro);
+        JCheckBoxMenuItem itemAuto = new JCheckBoxMenuItem("Enviar los fallos automáticamente", Registro.autoActivado());
+        itemAuto.setToolTipText("Si el programa tiene un fallo, manda solo lo último del registro a Bitácora 26 (como mucho una vez por hora)");
+        itemAuto.addActionListener(e -> ConfigApp.put(Registro.CLAVE_AUTO, itemAuto.isSelected() ? "1" : "0"));
+        menuAcercaDe.add(itemAuto);
+        JMenuItem itemCarpetaReg = new JMenuItem("Abrir la carpeta de registros");
+        itemCarpetaReg.addActionListener(e -> {
+            try { Desktop.getDesktop().open(Registro.carpeta()); } catch (Exception ex) {
+                JOptionPane.showMessageDialog(this, "La carpeta es:\n" + Registro.carpeta(), "Registros", JOptionPane.INFORMATION_MESSAGE);
+            }
+        });
+        menuAcercaDe.add(itemCarpetaReg);
+        menuAcercaDe.addSeparator();
         JMenuItem itemInformacion = new JMenuItem("Información de la aplicación");
         itemInformacion.addActionListener(e -> abrirVentanaAcercaDe());
         menuAcercaDe.add(itemInformacion);

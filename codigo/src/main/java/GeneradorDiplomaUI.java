@@ -2160,10 +2160,16 @@ public class GeneradorDiplomaUI extends JFrame {
         String nombreArchivo = !activacionLimpia.isEmpty() ? callLimpio + " - " + activacionLimpia + ".pdf" : callLimpio + ".pdf";
         String archivoDestino = carpetaSalida + File.separator + nombreArchivo;
 
+        // 2.22 (Javier): el diploma tiene que caber en 2 MB para mandarlo por Bitácora 26. Si pasa, se vuelve a hacer
+        // con las imágenes un poco más ligeras (hasta 3 veces).
+        for (int nivel = 0; ; nivel++) {
+        ImagenesDiploma.ppp = ImagenesDiploma.PPP_NIVELES[nivel];
+        ImagenesDiploma.calidadJpg = ImagenesDiploma.JPG_NIVELES[nivel];
         try (PDDocument document = new PDDocument()) {
             documentoActual = document;
             fuentesCargadas.clear();
-            PDImageXObject image = ImagenesDiploma.paraPdf(new File(rutaPlantilla), document);   // 2.21: también TIFF y SVG
+            // 2.21: también TIFF y SVG · 2.22: reducida a lo que hace falta para una hoja A4 (para no pasar de 2 MB)
+            PDImageXObject image = ImagenesDiploma.paraPdf(new File(rutaPlantilla), document, 297f * 72f / 25.4f, 297f * 72f / 25.4f);
             float imgAnchoPx = image.getWidth();
             float imgAltoPx = image.getHeight();
 
@@ -2210,9 +2216,16 @@ public class GeneradorDiplomaUI extends JFrame {
             }
 
             document.save(archivoDestino);
-            copiarACarpetaWeb(new File(archivoDestino));
-            log("Generado: " + nombreArchivo);
+        } finally {
+            ImagenesDiploma.ppp = ImagenesDiploma.PPP_NIVELES[0];
+            ImagenesDiploma.calidadJpg = ImagenesDiploma.JPG_NIVELES[0];
         }
+        long tam = new File(archivoDestino).length();
+        if (tam <= 1_950_000L || nivel >= ImagenesDiploma.PPP_NIVELES.length - 1) break;
+        Registro.info("Diploma " + nombreArchivo + ": " + (tam / 1024) + " KB; se vuelve a hacer con imágenes más ligeras");
+        }
+        copiarACarpetaWeb(new File(archivoDestino));
+        log("Generado: " + nombreArchivo);
         // Si el contacto usa Bitácora 26, se le manda también por aquí (en segundo plano)
         LibroGuardiaUI ui = CuentaBitacora.instanciaB26;
         if (ui != null && enviarPorBitacora) ui.cuentaB26.enviarDiploma(call, qso.getOrDefault("BAND", ""), activacion, new File(archivoDestino), this::logSeguro);
@@ -2325,8 +2338,9 @@ public class GeneradorDiplomaUI extends JFrame {
         float opac = p.opacidad / 100f;
         float rr = Math.min(p.radioEsquinas * escala, Math.min(w, h) / 2f);
         // 2.21: PNG, TIFF, SVG… entran con su transparencia (JPG como siempre)
-        org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject im = ImagenesDiploma.paraPdf(new File(p.imagen), docPdf);
-        BufferedImage bi = p.img != null ? p.img : ImagenesDiploma.leer(new File(p.imagen));
+        // 2.22: reducida al tamaño al que se dibuja (para no pasar de 2 MB)
+        org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject im = ImagenesDiploma.paraPdf(new File(p.imagen), docPdf, w, h);
+        BufferedImage bi = ImagenesDiploma.reducir(p.img != null ? p.img : ImagenesDiploma.leer(new File(p.imagen)), w, h);
         stream.saveGraphicsState();
         if (p.sombra && ImagenesDiploma.tieneTransparencia(bi)) {
             // Con transparencia, la sombra tiene la forma del dibujo (no un rectángulo detrás)

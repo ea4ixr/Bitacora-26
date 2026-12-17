@@ -72,12 +72,61 @@ final class ImagenesDiploma {
 
     static boolean tieneTransparencia(BufferedImage b) { return b != null && b.getColorModel().hasAlpha(); }
 
-    /** La imagen para el PDF: JPG como siempre; lo demás con su transparencia. */
+    /**
+     * 2.22 (Javier): calidad de las imágenes del PDF. El diploma tiene que caber en 2 MB para mandarlo por Bitácora 26:
+     * cada imagen se reduce a los puntos que hacen falta para el tamaño al que se dibuja (PPP puntos por pulgada) y,
+     * si no tiene transparencia, va como JPG. Si aun así el PDF pasa de 2 MB, se vuelve a hacer con menos calidad.
+     */
+    static volatile int ppp = 200;
+    static volatile float calidadJpg = 0.85f;
+    static final int[] PPP_NIVELES = {200, 150, 110};
+    static final float[] JPG_NIVELES = {0.85f, 0.75f, 0.65f};
+
+    /** La imagen para el PDF (sin reducir): como antes. */
     static PDImageXObject paraPdf(File f, PDDocument doc) throws IOException {
-        if (esJpg(f)) return PDImageXObject.createFromFile(f.getAbsolutePath(), doc);
+        return paraPdf(f, doc, 0, 0);
+    }
+
+    /** La imagen para el PDF, para dibujarla en una caja de anchoPt × altoPt puntos (0 = sin reducir). */
+    static PDImageXObject paraPdf(File f, PDDocument doc, float anchoPt, float altoPt) throws IOException {
         BufferedImage b = leer(f);
-        if (b == null) throw new IOException("no se puede leer la imagen " + f.getName());
-        return LosslessFactory.createFromImage(doc, b);
+        if (b == null) {
+            if (esJpg(f)) return PDImageXObject.createFromFile(f.getAbsolutePath(), doc);
+            throw new IOException("no se puede leer la imagen " + f.getName());
+        }
+        BufferedImage r = reducir(b, anchoPt, altoPt);
+        if (tieneTransparencia(r)) return LosslessFactory.createFromImage(doc, r);
+        // Sin transparencia: JPG. Un JPG que ya es pequeño y no hay que reducir entra tal cual (como antes).
+        if (r == b && esJpg(f) && f.length() < 600 * 1024) return PDImageXObject.createFromFile(f.getAbsolutePath(), doc);
+        return org.apache.pdfbox.pdmodel.graphics.image.JPEGFactory.createFromImage(doc, sinAlfa(r), calidadJpg);
+    }
+
+    /** Reduce (nunca agranda) la imagen a los puntos que hacen falta para la caja. */
+    static BufferedImage reducir(BufferedImage b, float anchoPt, float altoPt) {
+        if (b == null || anchoPt <= 0 || altoPt <= 0) return b;
+        double maxW = anchoPt / 72.0 * ppp, maxH = altoPt / 72.0 * ppp;
+        // La imagen se estira a la caja: hacen falta como mucho maxW × maxH puntos
+        double f = Math.min(1.0, Math.max(maxW / b.getWidth(), maxH / b.getHeight()));
+        if (f >= 0.98) return b;
+        int w = Math.max(1, (int) Math.round(b.getWidth() * f)), h = Math.max(1, (int) Math.round(b.getHeight() * f));
+        BufferedImage r = new BufferedImage(w, h, tieneTransparencia(b) ? BufferedImage.TYPE_INT_ARGB : BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = r.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+        g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+        g.drawImage(b, 0, 0, w, h, null);
+        g.dispose();
+        return r;
+    }
+
+    private static BufferedImage sinAlfa(BufferedImage b) {
+        if (b.getType() == BufferedImage.TYPE_INT_RGB) return b;
+        BufferedImage r = new BufferedImage(b.getWidth(), b.getHeight(), BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = r.createGraphics();
+        g.setColor(Color.WHITE);
+        g.fillRect(0, 0, r.getWidth(), r.getHeight());
+        g.drawImage(b, 0, 0, null);
+        g.dispose();
+        return r;
     }
 
     /** Sombra con la forma de la imagen (negra, con la transparencia de la imagen × alfa). */

@@ -158,6 +158,9 @@ public class Main {
             return;
         }
 
+        // 2.22: registro de lo que hace el programa (un archivo por día, 7 días) y envío de fallos
+        Registro.iniciar();
+
         // === CARGA DE JACOB (busca la DLL junto a la aplicacion y en el directorio de trabajo) ===
         try {
             boolean cargada = false;
