@@ -101,6 +101,15 @@ final class ImagenesDiploma {
         return org.apache.pdfbox.pdmodel.graphics.image.JPEGFactory.createFromImage(doc, sinAlfa(r), calidadJpg);
     }
 
+    /** El fondo del diploma: ocupa una hoja A4 entera, tumbada o de pie según sea la imagen. */
+    static PDImageXObject paraPdfHoja(File f, PDDocument doc) throws IOException {
+        BufferedImage b = leer(f);
+        float largo = 297f * 72f / 25.4f, corto = 210f * 72f / 25.4f;
+        if (b == null) return paraPdf(f, doc, 0, 0);
+        boolean tumbada = b.getWidth() >= b.getHeight();
+        return paraPdf(f, doc, tumbada ? largo : corto, tumbada ? corto : largo);
+    }
+
     /** Reduce (nunca agranda) la imagen a los puntos que hacen falta para la caja. */
     static BufferedImage reducir(BufferedImage b, float anchoPt, float altoPt) {
         if (b == null || anchoPt <= 0 || altoPt <= 0) return b;

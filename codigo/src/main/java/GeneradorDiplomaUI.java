@@ -2169,7 +2169,7 @@ public class GeneradorDiplomaUI extends JFrame {
             documentoActual = document;
             fuentesCargadas.clear();
             // 2.21: también TIFF y SVG · 2.22: reducida a lo que hace falta para una hoja A4 (para no pasar de 2 MB)
-            PDImageXObject image = ImagenesDiploma.paraPdf(new File(rutaPlantilla), document, 297f * 72f / 25.4f, 297f * 72f / 25.4f);
+            PDImageXObject image = ImagenesDiploma.paraPdfHoja(new File(rutaPlantilla), document);
             float imgAnchoPx = image.getWidth();
             float imgAltoPx = image.getHeight();
 
