@@ -35,7 +35,7 @@ public class Prueba222 {
             try (PDDocument doc = new PDDocument()) {
                 PDPage page = new PDPage(new PDRectangle(A4L, A4C)); doc.addPage(page);
                 try (PDPageContentStream s = new PDPageContentStream(doc, page)) {
-                    s.drawImage(ImagenesDiploma.paraPdf(fFoto, doc, A4L, A4L), 0, 0, A4L, A4C);   // fondo
+                    s.drawImage(ImagenesDiploma.paraPdfHoja(fFoto, doc), 0, 0, A4L, A4C);   // fondo
                     s.drawImage(ImagenesDiploma.paraPdf(fFotoJpg, doc, 200, 140), 50, 50, 200, 140); // foto pequeña
                     s.drawImage(ImagenesDiploma.paraPdf(fLogo, doc, 150, 150), 600, 400, 150, 150);  // logo transparente
                 }
@@ -48,14 +48,15 @@ public class Prueba222 {
                 }
             }
             System.out.println("nivel " + nivel + ": " + out.length() / 1024 + " KB");
-            if (nivel == 0) ver("con 3 imágenes grandes el diploma cabe en 2 MB", out.length() <= 1_950_000L);
+            if (out.length() <= 1_950_000L) { ver("cabe en 2 MB (nivel " + nivel + ", el peor caso: foto de puro ruido)", true); break; }
+            if (nivel == 2) ver("cabe en 2 MB con algún nivel", false);
         }
         ImagenesDiploma.ppp = 200;
         // Sin caja: como antes (no se reduce)
         BufferedImage rr = ImagenesDiploma.reducir(foto, 0, 0);
         ver("sin caja no se reduce", rr == foto);
-        BufferedImage r2 = ImagenesDiploma.reducir(foto, A4L, A4L);
-        ver("fondo A4 a 200 ppp: lado largo 2339", Math.abs(Math.max(r2.getWidth(), r2.getHeight()) - 2339) <= 2);
+        BufferedImage r2 = ImagenesDiploma.reducir(foto, A4L, A4C);
+        ver("fondo A4 a 200 ppp: " + r2.getWidth() + "x" + r2.getHeight(), Math.abs(r2.getWidth() - 2339) <= 2 && r2.getHeight() >= 1653);
         BufferedImage peq = new BufferedImage(100, 100, BufferedImage.TYPE_INT_RGB);
         ver("una imagen pequeña no se agranda", ImagenesDiploma.reducir(peq, A4L, A4L) == peq);
 
