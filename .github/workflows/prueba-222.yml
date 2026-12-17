@@ -23,5 +23,5 @@ jobs:
           $cp = "target/classes;" + (Get-Content cp.txt -Raw).Trim()
           javac -cp $cp -d prueba-out prueba/Prueba222.java
           if ($LASTEXITCODE -ne 0) { throw "no compila la prueba" }
-          java -Djava.awt.headless=true -cp "prueba-out;$cp" Prueba222
+          java -cp "prueba-out;$cp" Prueba222
           if ($LASTEXITCODE -ne 0) { throw "la prueba falla" }
