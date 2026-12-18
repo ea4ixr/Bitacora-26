@@ -697,6 +697,7 @@ final class RigDirecto implements RigCat {
             } else if (cmd == 0x1C && datos >= 2 && (t[5] & 0xFF) == 0x00) {
                 tx = (t[6] & 0xFF) != 0;
             }
+            else if (cmd == 0x27 && datos >= 4 && (t[5] & 0xFF) == 0x00) EspectroIcom.trama(t);   // 2.24: espectro para la cascada
         } catch (RuntimeException ignored) { }
     }
 

@@ -4492,8 +4492,69 @@ public class ControlEmisora {
         return cacheFuente.computeIfAbsent("E" + claveCascada(e), k -> LibroGuardiaUI.ConfigApp.get("CASCADA_ENTRADA_" + claveCascada(e), ""));
     }
     private static String firmaFuente(EmisoraConfig e) {
-        return "AUDIO".equals(fuenteCascada(e)) ? "AUDIO|" + entradaCascada(e) : "SDR";
+        String f = fuenteCascada(e);
+        if ("EMISORA".equals(f)) return "EMISORA";   // 2.24: el espectro de la propia emisora (Icom)
+        return "AUDIO".equals(f) ? "AUDIO|" + entradaCascada(e) : "SDR";
     }
+
+    // ---- 2.24: cascada con el espectro de la propia emisora Icom (CI-V 27 00, por el CAT directo) ----
+    private volatile long espectroPedidoMs = 0;
+    private volatile EspectroIcom.Espectro ultimoEspectro = null;
+
+    /** ¿Se puede pedir el espectro a la emisora en uso? (Icom por el CAT directo, ya conectado) */
+    private boolean espectroPosible(EmisoraConfig em) {
+        return em != null && app.catConectado && em.directa() && RigDirecto.familia(em.modelo) == RigDirecto.Familia.ICOM;
+    }
+
+    /** Pide a la emisora que mande su espectro (se repite si deja de llegar). */
+    private void pedirEspectroEmisora() {
+        EmisoraConfig em = emisoraActiva();
+        espectroPedidoMs = System.currentTimeMillis();
+        if (!espectroPosible(em)) return;
+        byte[][] tramas = EspectroIcom.encender(direccionCiv(em.modelo));
+        ordenesCat.add(rig -> { for (byte[] t : tramas) rig.ordenBytes(t); });
+        System.out.println("[Cascada] Espectro de la emisora pedido a " + em.modelo + String.format(" (CI-V %02Xh, %d baudios)", direccionCiv(em.modelo), em.baudios));
+    }
+
+    /** Deja de recibir el espectro de la emisora (y le dice que deje de mandarlo). */
+    private void pararEspectroEmisora() {
+        if (EspectroIcom.oyente == null) return;
+        EspectroIcom.oyente = null;
+        ultimoEspectro = null;
+        EmisoraConfig em = emisoraActiva();
+        if (espectroPosible(em)) {
+            byte[] t = EspectroIcom.apagar(direccionCiv(em.modelo));
+            ordenesCat.add(rig -> rig.ordenBytes(t));
+        }
+        System.out.println("[Cascada] Espectro de la emisora parado (" + EspectroIcom.tramasRecibidas + " tramas recibidas)");
+    }
+
+    /** Coloca el espectro de la emisora en su sitio de la cascada, alrededor del dial (como la del RTL-SDR). */
+    private float[] lineaEspectroEnBanda(EspectroIcom.Espectro e) {
+        int w = panelCascada.anchoUtil();
+        float[] linea = new float[w];
+        if (e.valores.length == 0) return linea;
+        double ancho = panelCascada.anchoHz();
+        long dial = herciosDeCampo(app.txtFreqTx);
+        if (dial <= 0) dial = (e.desde + e.hasta) / 2;
+        double vista = LibroGuardiaUI.PanelCascada.vistaHz;
+        int[] v = e.valores;
+        double hzPunto = (e.hasta - e.desde) / (double) v.length;
+        int[] orden = v.clone();
+        java.util.Arrays.sort(orden);
+        float fondo = orden[(int) (orden.length * 0.3)] * DB_POR_PUNTO - 6f;   // fuera de lo que manda la emisora: por debajo del ruido
+        for (int x = 0; x < w; x++) {
+            double hz = dial + vista + (x + 0.5 - w / 2.0) * ancho / w;
+            double k = (hz - e.desde) / hzPunto - 0.5;
+            if (k < -0.5 || k > v.length - 0.5) { linea[x] = fondo; continue; }
+            int k0 = Math.max(0, Math.min(v.length - 1, (int) Math.floor(k))), k1 = Math.min(v.length - 1, k0 + 1);
+            double t = Math.max(0, Math.min(1, k - k0));
+            linea[x] = (float) ((v[k0] * (1 - t) + v[k1] * t) * DB_POR_PUNTO);
+        }
+        return linea;
+    }
+    /** La IC-7300 manda de 0 a 160 por su pantalla: se toma como medio dB por punto. */
+    private static final float DB_POR_PUNTO = 0.5f;
 
     /** Arranca la fuente de la cascada que toca a la emisora en uso (y para la otra). */
     private void arrancarFuenteCascada() {
@@ -4501,7 +4562,26 @@ public class ControlEmisora {
         String firma = firmaFuente(em);
         fuenteEnMarcha = firma;
         colaLineasCascada.clear();
-        if (firma.startsWith("AUDIO")) {
+        if (!"EMISORA".equals(firma)) pararEspectroEmisora();
+        if ("EMISORA".equals(firma)) {
+            lectorCascada.parar();
+            cascadaAudio.parar();
+            panelCascada.setModoAudio(false);
+            panelCascada.reiniciar();
+            EspectroIcom.oyente = esp -> {
+                ultimoEspectro = esp;
+                SwingUtilities.invokeLater(() -> {
+                    if (!"EMISORA".equals(fuenteEnMarcha)) return;
+                    if (esp.fueraDeRango) { panelCascada.setAviso("La emisora dice que su espectro está fuera de rango"); return; }
+                    panelCascada.nuevaLinea(lineaEspectroEnBanda(esp));
+                });
+            };
+            if (!espectroPosible(em)) panelCascada.setAviso(em != null && em.directa()
+                    ? "Conecta el CAT para ver el espectro de la " + em.modelo
+                    : "El espectro de la emisora necesita el CAT directo (sin OmniRig): Mi Estación → Emisora");
+            else panelCascada.setAviso("Esperando el espectro de la " + em.modelo + "…");
+            pedirEspectroEmisora();
+        } else if (firma.startsWith("AUDIO")) {
             lectorCascada.parar();
             panelCascada.setModoAudio(false);
             panelCascada.reiniciar();
@@ -4598,6 +4678,25 @@ public class ControlEmisora {
                 String ent = entradaCascada(emF);
                 panelCascada.setPie((emF != null ? emF.nombre + " · " : "") + "audio 0-3 kHz"
                         + (ent.isBlank() ? "" : " (" + ent + ")") + " · lo que deja pasar el filtro de la emisora");
+                return;
+            }
+            if ("EMISORA".equals(fuenteEnMarcha)) {
+                long hzE = herciosDeCampo(app.txtFreqTx);
+                panelCascada.setCentro(hzE > 0 ? hzE : 0);
+                panelCascada.setModo(app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString());
+                long ahoraMs = System.currentTimeMillis();
+                boolean llega = ahoraMs - EspectroIcom.ultimaTramaMs < 3000;
+                // No llega nada: se vuelve a pedir cada 4 s (por ejemplo, si el CAT se ha conectado después de abrir la cascada)
+                if (!llega && ahoraMs - espectroPedidoMs > 4000) {
+                    pedirEspectroEmisora();
+                    if (espectroPosible(emF) && EspectroIcom.ultimaTramaMs == 0 && ahoraMs - espectroPedidoMs < 100)
+                        panelCascada.setAviso("La " + emF.modelo + " no manda su espectro. En la emisora: MENU → SET → Conectores → "
+                                + "CI-V → CI-V USB Port = Unlink from [REMOTE] y CI-V USB Baud Rate = 115200 (y en Bitácora 26, 115200 baudios)");
+                }
+                EspectroIcom.Espectro esp = ultimoEspectro;
+                String rango = esp == null ? "" : String.format(java.util.Locale.GERMANY, " · la emisora manda %,.3f – %,.3f MHz", esp.desde / 1e6, esp.hasta / 1e6);
+                panelCascada.setPie((emF != null ? emF.nombre + " · " : "") + "espectro de la emisora · ±"
+                        + (int) (panelCascada.anchoHz() / 2000) + " kHz" + rango + (app.catConectado ? "" : " · sin CAT"));
                 return;
             }
             long hz = herciosDeCampo(app.txtFreqTx);
@@ -4698,6 +4797,7 @@ public class ControlEmisora {
             fuenteEnMarcha = null;
             lectorCascada.parar();
             cascadaAudio.parar();
+            pararEspectroEmisora();
         }
         app.cluster.actualizarClusterIncrustado();
         app.revalidate();
@@ -4836,8 +4936,13 @@ public class ControlEmisora {
         java.util.List<Runnable> guardarFuentes = new ArrayList<>();
         for (EmisoraConfig em : emisorasCas) {
             JToggleButton tSdr = new JToggleButton("RTL-SDR (IF OUT)"), tAudio = new JToggleButton("Audio");
+            JToggleButton tEmi = new JToggleButton("Espectro de la emisora");   // 2.24: Icom con pantalla, por el CAT directo
+            boolean icom = RigDirecto.familia(em.modelo) == RigDirecto.Familia.ICOM;
+            tEmi.setToolTipText(icom ? "La cascada sale de la pantalla de espectro de la " + em.modelo + " (sin RTL-SDR). Necesita el CAT directo; "
+                    + "en la emisora: CI-V USB Port = Unlink from [REMOTE] y 115200 baudios."
+                    : "Solo para emisoras Icom con pantalla de espectro, conectadas con el CAT directo");
             ButtonGroup bg = new ButtonGroup();
-            for (JToggleButton t : new JToggleButton[]{tSdr, tAudio}) {
+            for (JToggleButton t : new JToggleButton[]{tSdr, tAudio, tEmi}) {
                 estiloCtrl(t);
                 t.setFont(new Font("Arial", Font.BOLD, 12));
                 t.setMargin(new Insets(3, 10, 3, 10));
@@ -4851,24 +4956,27 @@ public class ControlEmisora {
             }
             JLabel lEnt = new JLabel("Entrada:");
             boolean audio = "AUDIO".equals(fuenteCascada(em));
-            (audio ? tAudio : tSdr).setSelected(true);
+            boolean deEmisora = "EMISORA".equals(fuenteCascada(em)) && icom;
+            (deEmisora ? tEmi : audio ? tAudio : tSdr).setSelected(true);
+            if (!icom) tEmi.setEnabled(false);
             Runnable ver = () -> { cbEnt.setEnabled(tAudio.isSelected()); lEnt.setEnabled(tAudio.isSelected()); };
             tSdr.addActionListener(ev -> ver.run());
             tAudio.addActionListener(ev -> ver.run());
+            tEmi.addActionListener(ev -> ver.run());
             ver.run();
             JPanel fila = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
             fila.setOpaque(false);
-            fila.add(tSdr); fila.add(tAudio); fila.add(Box.createHorizontalStrut(6)); fila.add(lEnt); fila.add(cbEnt);
+            fila.add(tSdr); fila.add(tAudio); if (icom) fila.add(tEmi); fila.add(Box.createHorizontalStrut(6)); fila.add(lEnt); fila.add(cbEnt);
             filasFuente.add(new Object[]{em.nombre, fila});
             guardarFuentes.add(() -> {
-                LibroGuardiaUI.ConfigApp.put("CASCADA_FUENTE_" + claveCascada(em), tAudio.isSelected() ? "AUDIO" : "SDR");
+                LibroGuardiaUI.ConfigApp.put("CASCADA_FUENTE_" + claveCascada(em), tEmi.isSelected() ? "EMISORA" : tAudio.isSelected() ? "AUDIO" : "SDR");
                 String e2 = cbEnt.getSelectedIndex() <= 0 ? "" : String.valueOf(cbEnt.getSelectedItem());
                 LibroGuardiaUI.ConfigApp.put("CASCADA_ENTRADA_" + claveCascada(em), e2);
             });
         }
         if (filasFuente.isEmpty()) filasFuente.add(new Object[]{null, new JLabel("Sin emisoras en «Mis emisoras»: la cascada sale del RTL-SDR.")});
         p.add(pasoCascada("1 · Fuente de cada emisora", filasFuente.toArray(new Object[0][]),
-                "Al cambiar de emisora en uso, la cascada cambia sola. Audio: lo que deja pasar el filtro (0-3 kHz)."));
+                "Al cambiar de emisora en uso, la cascada cambia sola. Audio: lo que deja pasar el filtro (0-3 kHz). Espectro de la emisora: Icom con pantalla, por el CAT directo."));
         p.add(Box.createVerticalStrut(10));
         p.add(pasoCascada("2 · Emisora con RTL-SDR", new Object[][]{
                 {"Frecuencia intermedia (FI), Hz", txtFi}, {null, chkInv}},
