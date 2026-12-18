@@ -2733,7 +2733,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.22";
+    static final String VERSION_APP = "2.23";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -3935,9 +3935,22 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     static String campoJson(String o, String k) {
-        Matcher m = Pattern.compile("\"" + k + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(o);
-        if (!m.find()) return "";
-        String t = m.group(1).replace("\\\"", "\"").replace("\\\\", "\\");
+        // 2.23: sin la expresión «((?:[^"\\]|\\.)*)», que con textos de más de ~5000 letras (diseños de diploma
+        // con imágenes, listas largas…) reventaba con StackOverflowError y paraba la sincronización al arrancar.
+        // Ahora se busca la clave y se recorre el texto a mano hasta la comilla de cierre. Devuelve lo mismo que antes.
+        String crudo = null;
+        Matcher m = Pattern.compile("\"" + k + "\"\\s*:\\s*\"").matcher(o);
+        while (crudo == null && m.find()) {
+            int i = m.end();
+            while (i < o.length()) {
+                char c = o.charAt(i);
+                if (c == '\\') { if (i + 1 >= o.length()) break; i += 2; continue; }
+                if (c == '"') { crudo = o.substring(m.end(), i); break; }
+                i++;
+            }
+        }
+        if (crudo == null) return "";
+        String t = crudo.replace("\\\"", "\"").replace("\\\\", "\\");
         Matcher u = Pattern.compile("\\\\u([0-9a-fA-F]{4})").matcher(t);
         StringBuilder b = new StringBuilder();
         while (u.find()) u.appendReplacement(b, Matcher.quoteReplacement(String.valueOf((char) Integer.parseInt(u.group(1), 16))));
