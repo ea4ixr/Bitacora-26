@@ -671,7 +671,8 @@ public class ControlEmisora {
         for (Object[] f : filas) {
             g.gridy = y++;
             if (f[0] == null) {
-                g.gridx = 0; g.gridwidth = 2; g.fill = GridBagConstraints.NONE; g.weightx = 0;
+                boolean llenar = f[1] instanceof JComponent jl && Boolean.TRUE.equals(jl.getClientProperty("llenar"));   // 2.30: la mini cascada, a todo lo ancho
+                g.gridx = 0; g.gridwidth = 2; g.fill = llenar ? GridBagConstraints.HORIZONTAL : GridBagConstraints.NONE; g.weightx = llenar ? 1 : 0;
                 cuerpo.add((Component) f[1], g);
                 g.gridwidth = 1;
                 continue;
@@ -5571,17 +5572,22 @@ public class ControlEmisora {
             }
         };
         mini.setPreferredSize(new Dimension(640, 150));
+        mini.setMinimumSize(new Dimension(640, 150));   // 2.30: si no, cuando falta sitio se queda en un puntito
+        mini.putClientProperty("llenar", Boolean.TRUE);
         javax.swing.Timer refrescoMini = new javax.swing.Timer(250, ev -> mini.repaint());
         refrescoMini.start();
         JLabel lblMini = new JLabel();
-        javax.swing.Timer textoMini = new javax.swing.Timer(500, ev -> {
+        lblMini.putClientProperty("llenar", Boolean.TRUE);
+        java.awt.event.ActionListener ponerTextoMini = ev -> {
             EmisoraConfig emM = emisoraActiva();
             if (emM == null) { lblMini.setText(" "); return; }
             String f = fuenteCascada(emM);
             String que = "EMISORA".equals(f) ? "el espectro de la propia emisora" : "AUDIO".equals(f) ? "el audio de la emisora" : "el RTL-SDR";
             lblMini.setText("<html><div style='width:620px'>Así se ve ahora la <b>" + emM.nombre + "</b> con <b>" + que + "</b>. Si ves el ruido y las señales moverse, funciona. "
                     + "Si no, prueba otra opción arriba y mira aquí.</div></html>");
-        });
+        };
+        ponerTextoMini.actionPerformed(null);   // 2.30: el texto ya puesto ANTES de calcular el tamaño de la ventana
+        javax.swing.Timer textoMini = new javax.swing.Timer(500, ponerTextoMini);
         textoMini.start();
         p.add(Box.createVerticalStrut(8));
         p.add(pasoCascada("¿Funciona? (mini cascada)", new Object[][]{{null, lblMini}, {null, mini}}, null));
