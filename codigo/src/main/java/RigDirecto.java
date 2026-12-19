@@ -167,7 +167,9 @@ final class RigDirecto implements RigCat {
             if (m.contains("FT-710")) { p.bitsParada = 1; p.clarYaesu = "CF710"; return p; }
             // FTX-1 (según Hamlib, ftx1.c y newcat.c): 8N1, clarificador con CF (como la FT-710), split con FT0/FT1,
             // VFO con VS. Su respuesta a IF tiene 30 caracteres (memoria de 5 cifras). Necesita el firmware 1.08 o posterior.
-            if (m.contains("FTX-1")) { p.bitsParada = 1; p.clarYaesu = "CF710"; p.splitYaesu = "FT01"; return p; }
+            // 2.26: el informe 8e0a767c (FTX-1 de EA7KWF) enseña que FT0/FT1 cambia también el VFO en uso (contesta VS1 y FT1 a la vez):
+            // no es un split. El SPLIT de verdad de la FTX-1 es ST0/ST1 (RX en MAIN, TX en SUB).
+            if (m.contains("FTX-1")) { p.bitsParada = 1; p.clarYaesu = "CF710"; p.splitYaesu = "ST"; return p; }
             if (m.contains("FTDX10") || m.contains("FTDX101")) return p;   // ST0/ST1
             if (m.contains("FT-450")) { p.splitYaesu = "FT01"; p.clarYaesu = "RT_SIN_XT"; p.cifrasYaesu = 8; return p; }
             if (m.contains("DX9000")) { p.splitYaesu = "FT01"; return p; }
