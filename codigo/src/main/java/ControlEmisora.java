@@ -4500,6 +4500,8 @@ public class ControlEmisora {
     // ---- 2.24: cascada con el espectro de la propia emisora Icom (CI-V 27 00, por el CAT directo) ----
     private volatile long espectroPedidoMs = 0;
     private volatile EspectroIcom.Espectro ultimoEspectro = null;
+    /** 2.25: el SPAN que se ha mandado a la emisora (0 = ninguno todavía: se manda al abrir la cascada y al conectar el CAT). */
+    private volatile long spanMandado = 0;
 
     /** ¿Se puede pedir el espectro a la emisora en uso? (Icom por el CAT directo, ya conectado) */
     private boolean espectroPosible(EmisoraConfig em) {
@@ -4568,6 +4570,7 @@ public class ControlEmisora {
             cascadaAudio.parar();
             panelCascada.setModoAudio(false);
             panelCascada.reiniciar();
+            spanMandado = 0;
             EspectroIcom.oyente = esp -> {
                 ultimoEspectro = esp;
                 SwingUtilities.invokeLater(() -> {
@@ -4693,10 +4696,22 @@ public class ControlEmisora {
                         panelCascada.setAviso("La " + emF.modelo + " no manda su espectro. En la emisora: MENU → SET → Conectores → "
                                 + "CI-V → CI-V USB Port = Unlink from [REMOTE] y CI-V USB Baud Rate = 115200 (y en Bitácora 26, 115200 baudios)");
                 }
+                // 2.25: el SPAN de la emisora, al ancho de la cascada (al abrirla, al conectar el CAT y al cambiar el ancho)
+                if (!espectroPosible(emF)) spanMandado = 0;
+                else {
+                    long quiero = EspectroIcom.spanPara(panelCascada.anchoHz() / 2);
+                    if (quiero != spanMandado) {
+                        spanMandado = quiero;
+                        byte[] t = EspectroIcom.span(direccionCiv(emF.modelo), quiero);
+                        ordenesCat.add(rig -> rig.ordenBytes(t));
+                        System.out.println("[Cascada] SPAN de la emisora: ±" + (quiero / 1000.0) + " kHz (cascada de " + (int) (panelCascada.anchoHz() / 1000) + " kHz)");
+                    }
+                }
                 EspectroIcom.Espectro esp = ultimoEspectro;
+                String fijo = esp != null && !esp.centrado ? " · la emisora está en FIX: pon CENTER en su espectro para que siga el dial" : "";
                 String rango = esp == null ? "" : String.format(java.util.Locale.GERMANY, " · la emisora manda %,.3f – %,.3f MHz", esp.desde / 1e6, esp.hasta / 1e6);
                 panelCascada.setPie((emF != null ? emF.nombre + " · " : "") + "espectro de la emisora · ±"
-                        + (int) (panelCascada.anchoHz() / 2000) + " kHz" + rango + (app.catConectado ? "" : " · sin CAT"));
+                        + (int) (panelCascada.anchoHz() / 2000) + " kHz" + rango + fijo + (app.catConectado ? "" : " · sin CAT"));
                 return;
             }
             long hz = herciosDeCampo(app.txtFreqTx);

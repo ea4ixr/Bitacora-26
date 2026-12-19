@@ -16,8 +16,9 @@ final class EspectroIcom {
         final long desde, hasta;
         final int[] valores;
         final boolean fueraDeRango;
-        Espectro(long desde, long hasta, int[] valores, boolean fuera) {
-            this.desde = desde; this.hasta = hasta; this.valores = valores; this.fueraDeRango = fuera;
+        final boolean centrado;   // 2.25: modo CENTER de la emisora (el SPAN solo vale en ese modo)
+        Espectro(long desde, long hasta, int[] valores, boolean fuera, boolean centrado) {
+            this.desde = desde; this.hasta = hasta; this.valores = valores; this.fueraDeRango = fuera; this.centrado = centrado;
         }
     }
 
@@ -77,7 +78,7 @@ final class EspectroIcom {
             for (int k = 0; k < p.length; k++) v[k] = p[k] & 0xFF;
             java.util.function.Consumer<Espectro> o = oyente;
             if (o != null && hasta > desde && (v.length > 0 || fuera)) {
-                try { o.accept(new Espectro(desde, hasta, v, fuera)); } catch (Throwable ex) { System.err.println("[Espectro Icom] " + ex); }
+                try { o.accept(new Espectro(desde, hasta, v, fuera, centrado)); } catch (Throwable ex) { System.err.println("[Espectro Icom] " + ex); }
             }
         }
     }
@@ -92,6 +93,24 @@ final class EspectroIcom {
 
     /** Tramas para que la emisora encienda su espectro y lo mande por el cable. */
     static byte[][] encender(int dir) { return new byte[][]{civ(dir, 0x27, 0x10, 0x01), civ(dir, 0x27, 0x11, 0x01)}; }
+
+    /** 2.25: los SPAN (medio ancho, en Hz) que tienen las Icom con pantalla de espectro. */
+    static final long[] SPANS = {2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000};
+
+    /** 2.25: el SPAN más pequeño que llena un medio ancho de la cascada. */
+    static long spanPara(double medioAnchoHz) {
+        for (long sp : SPANS) if (sp >= medioAnchoHz - 1) return sp;
+        return SPANS[SPANS.length - 1];
+    }
+
+    /** 2.25: trama para poner el SPAN (27 15: principal + 5 bytes BCD, las unidades primero). */
+    static byte[] span(int dir, long hz) {
+        int[] d = new int[8];
+        d[0] = 0x27; d[1] = 0x15; d[2] = 0x00;
+        long f = hz;
+        for (int k = 0; k < 5; k++) { int u = (int) (f % 10); f /= 10; int dd = (int) (f % 10); f /= 10; d[3 + k] = (dd << 4) | u; }
+        return civ(dir, d);
+    }
 
     /** Trama para que deje de mandarlo (el espectro de su pantalla sigue). */
     static byte[] apagar(int dir) { return civ(dir, 0x27, 0x11, 0x00); }
