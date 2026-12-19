@@ -288,8 +288,29 @@ final class PruebaAudio {
             return;
         }
         if ("CAT".equals(ptt) && (cat == null || !cat.catConectado())) {
-            JOptionPane.showMessageDialog(d, "Para transmitir hace falta el CAT conectado (pulsa «Conectar CAT» en la ventana principal).\n"
-                    + "Si tu emisora transmite con VOX o con RTS/DTR, elígelo en DIGITALES → AJUSTES → PTT.", "Probar el audio", JOptionPane.WARNING_MESSAGE);
+            // 2.29: se conecta desde aquí mismo (si se está probando el audio, es que se está preparando la emisora)
+            Object[] opciones = {"Conectar CAT", "Cancelar"};
+            int o = JOptionPane.showOptionDialog(d, "Para transmitir hace falta el CAT conectado.\n"
+                            + "Si tu emisora transmite con VOX o con RTS/DTR, elígelo en DIGITALES → AJUSTES → PTT.",
+                    "Probar el audio", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, opciones, opciones[0]);
+            if (o != 0 || cat == null) return;
+            cat.conectarCat();
+            estado.setText("Conectando el CAT…");
+            btn.setEnabled(false);
+            long hasta = System.currentTimeMillis() + 20000;
+            javax.swing.Timer espera = new javax.swing.Timer(300, null);
+            espera.addActionListener(ev -> {
+                if (cat.catConectado()) {
+                    espera.stop();
+                    btn.setEnabled(true);
+                    estado.setText("CAT conectado. Ya puedes pulsar «Transmitir».");
+                } else if (System.currentTimeMillis() > hasta || !d.isDisplayable()) {
+                    espera.stop();
+                    btn.setEnabled(true);
+                    estado.setText("No se ha podido conectar el CAT: mira el aviso de la ventana principal.");
+                }
+            });
+            espera.start();
             return;
         }
         if (cat != null && cat.transmitiendoAhora()) {
