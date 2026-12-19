@@ -4090,6 +4090,7 @@ public class LibroGuardiaUI extends JFrame {
                         lblEstado.setText("CAT Conectado a OmniRig (" + nombreRig + ")");
                     });
 
+                    long sinRespuestaDesde = 0;
                     while (catConectado && miSesion == cat.sesionCat) {
                         try {
                             leerEmisoraUnaVez(new RigCat.RigOmni(omnirig.getProperty(nombreRig).toDispatch()));
@@ -4098,6 +4099,12 @@ public class LibroGuardiaUI extends JFrame {
                         } catch (Exception ex) {
                             ex.printStackTrace();
                         }
+                        // 2.26 (Javier): si OmniRig dice que la emisora no está en línea (apagada), el CAT se desconecta solo
+                        boolean enLinea;
+                        try { enLinea = Dispatch.get(omnirig.getProperty(nombreRig).toDispatch(), "Status").getInt() == 4; } catch (Exception ex) { enLinea = true; }
+                        if (enLinea || cat.txPedidoSend || cat.txDigitales) sinRespuestaDesde = 0;   // transmitiendo no se cuenta
+                        else if (sinRespuestaDesde == 0) sinRespuestaDesde = System.currentTimeMillis();
+                        else if (System.currentTimeMillis() - sinRespuestaDesde > CAT_SIN_RESPUESTA_MS) { catPerdido(miSesion); break; }
                     }
                     // Seguridad: si se había pulsado SEND, al desconectar la emisora vuelve a recepción
                     if (cat.txPedidoSend || cat.txDigitales) {
@@ -4150,6 +4157,26 @@ public class LibroGuardiaUI extends JFrame {
     }
 
 
+    /** 2.26: tiempo sin que la emisora conteste para dar el CAT por perdido (apagada o sin cable). */
+    private static final long CAT_SIN_RESPUESTA_MS = 10_000;
+
+    /** 2.26: la emisora ya no contesta: se desconecta el CAT como si se hubiera pulsado «Desconectar CAT». */
+    private void catPerdido(int miSesion) {
+        if (miSesion != cat.sesionCat) return;
+        catConectado = false;
+        cat.sesionCat++;
+        cat.registroCat("CAT desconectado solo: la emisora no contesta desde hace " + (CAT_SIN_RESPUESTA_MS / 1000) + " s (¿apagada o sin cable?)");
+        System.out.println("[CAT] Desconectado solo: la emisora no contesta (¿apagada?)");
+        SwingUtilities.invokeLater(() -> {
+            if (lblAvisoCat != null) lblAvisoCat.setVisible(false);
+            avisoCatMostrado = false;
+            btnCatToggle.setText("Conectar CAT");
+            btnCatToggle.setBackground(new Color(0, 150, 0));
+            actualizarEstado();
+            lblEstado.setText("CAT desconectado: la emisora no contesta (¿apagada o sin cable?)");
+        });
+    }
+
     /** CAT directo (sin OmniRig): abre el puerto de la emisora, espera a que conteste y la va leyendo. */
     private void conectarCatDirecto(ControlEmisora.EmisoraConfig em, boolean automatica, int miSesion) {
         RigDirecto rig = null;
@@ -4195,6 +4222,7 @@ public class LibroGuardiaUI extends JFrame {
                 btnCatToggle.setBackground(new Color(200, 0, 0));
                 lblEstado.setText("CAT Conectado directo a la emisora (" + em.puerto + ")");
             });
+            long sinRespuestaDesde = 0;
             while (catConectado && miSesion == cat.sesionCat) {
                 try {
                     leerEmisoraUnaVez(rig);
@@ -4204,6 +4232,10 @@ public class LibroGuardiaUI extends JFrame {
                     ex.printStackTrace();
                     Thread.sleep(500);
                 }
+                // 2.26 (Javier): si la emisora deja de contestar (apagada o sin cable), el CAT se desconecta solo
+                if (rig.contesta() || cat.txPedidoSend || cat.txDigitales) sinRespuestaDesde = 0;   // transmitiendo no se cuenta
+                else if (sinRespuestaDesde == 0) sinRespuestaDesde = System.currentTimeMillis();
+                else if (System.currentTimeMillis() - sinRespuestaDesde > CAT_SIN_RESPUESTA_MS) { catPerdido(miSesion); break; }
             }
             // Seguridad: si se había pulsado SEND, al desconectar la emisora vuelve a recepción
             if (cat.txPedidoSend || cat.txDigitales) {
