@@ -4663,6 +4663,10 @@ public class ControlEmisora {
 
     /** 2.27: emisoras (por su clave) en las que el RTL-SDR no se ha podido abrir desde que se abrió la cascada. */
     private final java.util.Set<String> sinSdr = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** 2.27: emisoras que, en automático, no han mandado su espectro en 12 s (se pasa al RTL-SDR o al audio). */
+    private final java.util.Set<String> sinEspectro = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** 2.27: desde cuándo se está pidiendo el espectro con el CAT conectado (0 = no se pide). */
+    private volatile long espectroDesdeMs = 0;
     /** 2.27: por qué el automático no usa el RTL-SDR (para el pie de la cascada). */
     private volatile String motivoSinSdr = "";
 
@@ -4676,7 +4680,7 @@ public class ControlEmisora {
         if ("RTL".equals(f)) return "SDR";
         if (!"AUTO".equals(f)) return f;
         if (e == null) return "SDR";
-        if (RigDirecto.tieneEspectro(e.modelo) && e.directa()) return "EMISORA";
+        if (RigDirecto.tieneEspectro(e.modelo) && e.directa() && !sinEspectro.contains(claveCascada(e))) return "EMISORA";
         return sinSdr.contains(claveCascada(e)) ? "AUDIO" : "SDR";
     }
 
@@ -4691,7 +4695,9 @@ public class ControlEmisora {
         if (e == null || !"AUTO".equals(fuenteElegida(e))) return "";
         String f = fuenteCascada(e);
         if ("EMISORA".equals(f)) return " · automático";
-        if ("AUDIO".equals(f)) return " · automático: " + (motivoSinSdr.isBlank() ? "sin RTL-SDR" : motivoSinSdr) + ", se usa el audio";
+        if ("AUDIO".equals(f)) return " · automático: " + (sinEspectro.contains(claveCascada(e)) ? "la emisora no manda su espectro y " : "")
+                + (motivoSinSdr.isBlank() ? "sin RTL-SDR" : motivoSinSdr) + ", se usa el audio";
+        if (sinEspectro.contains(claveCascada(e))) return " · automático: la " + e.modelo + " no manda su espectro (mira su menú), se usa el RTL-SDR";
         if (RigDirecto.tieneEspectro(e.modelo)) return " · automático (con el CAT directo verías el espectro de la propia " + e.modelo + ")";
         return " · automático";
     }
@@ -4948,6 +4954,17 @@ public class ControlEmisora {
                                 : "La " + emF.modelo + " no manda su espectro. En la emisora: MENU → SET → Conectores → "
                                 + "CI-V → CI-V USB Port = Unlink from [REMOTE] y CI-V USB Baud Rate = 115200 (y en Bitácora 26, 115200 baudios)");
                 }
+                // 2.27: en automático, si la emisora no manda nada en 12 s con el CAT conectado, se pasa al RTL-SDR (o al audio)
+                if (!espectroPosible(emF)) espectroDesdeMs = 0;
+                else if (espectroDesdeMs == 0) espectroDesdeMs = ahoraMs;
+                else if (ahoraMs - espectroDesdeMs > 12000 && EspectroIcom.ultimaTramaMs < espectroDesdeMs
+                        && "AUTO".equals(fuenteElegida(emF))) {
+                    sinEspectro.add(claveCascada(emF));
+                    espectroDesdeMs = 0;
+                    System.out.println("[Cascada] La " + emF.modelo + " no manda su espectro en 12 s → automático pasa al RTL-SDR o al audio");
+                    arrancarFuenteCascada();
+                    return;
+                }
                 // 2.25: el SPAN de la emisora, al ancho de la cascada (al abrirla, al conectar el CAT y al cambiar el ancho)
                 if (!espectroPosible(emF)) spanMandado = 0;
                 else {
@@ -5068,6 +5085,8 @@ public class ControlEmisora {
         LibroGuardiaUI.ConfigApp.put("CASCADA_VISIBLE", ver ? "1" : "0");
         if (ver) {
             sinSdr.clear();   // 2.27: al abrir la cascada se vuelve a probar el RTL-SDR (puede que ya esté enchufado)
+            sinEspectro.clear();
+            espectroDesdeMs = 0;
             motivoSinSdr = "";
             arrancarFuenteCascada();
         } else {
@@ -5316,6 +5335,7 @@ public class ControlEmisora {
             for (Runnable r : guardarFuentes) r.run();
             cacheFuente.clear();
             sinSdr.clear();
+            sinEspectro.clear();
             motivoSinSdr = "";
             panelCascada.setAncho(anchos[cbAncho.getSelectedIndex()] * 1000.0);
             d.dispose();
