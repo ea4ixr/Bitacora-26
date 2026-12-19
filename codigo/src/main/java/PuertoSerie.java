@@ -15,7 +15,7 @@ import java.util.function.Consumer;
  * Y PowerShell contesta:                 OK / ERR texto       (a O y C)
  *                                        R 4946...3B           (bytes que llegan de la emisora)
  */
-final class PuertoSerie implements AutoCloseable {
+class PuertoSerie implements AutoCloseable {   // 2.27: no final, para la conexión por red (IcomRed)
 
     private final Process proceso;
     private final BufferedWriter entrada;
@@ -86,6 +86,17 @@ final class PuertoSerie implements AutoCloseable {
             "  if (-not $hubo) { [System.Threading.Thread]::Sleep(4) }",
             "}",
             "if ($p -ne $null) { try { $p.Close() } catch { } }");
+
+    /** 2.27: para IcomRed (conexión por red): sin PowerShell; escribe, cierra y dice si está vivo a su manera. */
+    protected PuertoSerie(boolean sinPowerShell) {
+        proceso = null;
+        entrada = null;
+    }
+
+    /** 2.27: lo que llega (lo usa IcomRed con los datos de la red). */
+    protected void entregar(byte[] b) {
+        try { alRecibir.accept(b); } catch (Throwable ex) { System.err.println("[CAT directo] " + ex); }
+    }
 
     PuertoSerie() throws Exception {
         String codificado = Base64.getEncoder().encodeToString(SCRIPT.getBytes(StandardCharsets.UTF_16LE));

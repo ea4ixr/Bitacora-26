@@ -1323,15 +1323,17 @@ public class LibroGuardiaUI extends JFrame {
             JComboBox<String> combo = new JComboBox<>(lista.toArray(new String[0]));
             combo.setSelectedItem(propuesto);
             JPasswordField pf = new JPasswordField(16);
-            int r = JOptionPane.showConfirmDialog(null, new Object[]{"Operador:", combo, "Contraseña:", pf}, NOMBRE_VISIBLE + " — Entrar",
+            int r = JOptionPane.showConfirmDialog(null, new Object[]{"Operador:", combo, "Contraseña (si tiene):", pf}, NOMBRE_VISIBLE + " — Entrar",
                     JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
             if (r != JOptionPane.OK_OPTION) System.exit(0);
             String op = String.valueOf(combo.getSelectedItem());
             if (!radioclub.operadorTieneClave(op)) {
-                // Aún no tiene contraseña: se la pone ahora
-                char[] nueva = radioclub.pedirClaveNueva(null, "Contraseña de " + op, "<html>El operador <b>" + op + "</b> todavía no tiene contraseña. Ponle una:</html>");
-                if (nueva == null) continue;
-                radioclub.guardarClaveOperador(op, nueva);
+                // 2.27: sin contraseña y sin cuenta Bitácora 26 se entra sin más; con cuenta, se la pone ahora (es la de la cuenta)
+                if (!cuentaB26.cuentaB26DeOperador(op).isEmpty()) {
+                    char[] nueva = radioclub.pedirClaveNueva(null, "Contraseña de " + op, "<html>El operador <b>" + op + "</b> todavía no tiene contraseña. Ponle una:</html>");
+                    if (nueva == null) continue;
+                    radioclub.guardarClaveOperador(op, nueva);
+                }
             } else if (!radioclub.claveOperadorCorrecta(op, pf.getPassword())) {
                 JOptionPane.showMessageDialog(null, "Contraseña incorrecta.", NOMBRE_VISIBLE, JOptionPane.WARNING_MESSAGE);
                 continue;
@@ -2308,7 +2310,9 @@ public class LibroGuardiaUI extends JFrame {
         gbc.gridx = 1;
         panel.add(pfClave2, gbc);
         gbc.gridy = 9; gbc.gridx = 0; gbc.gridwidth = 3;
-        JLabel notaClave = new JLabel(nuevoOperador ? "<html><font size='2'>Se pedirá al elegir este operador. Nadie más podrá usarlo ni cambiar sus contactos.</font></html>"
+        // 2.27: sin cuenta Bitácora 26 la contraseña es opcional (vacía = el operador se usa sin contraseña)
+        JLabel notaClave = new JLabel(nuevoOperador ? "<html><font size='2'>Opcional (sin cuenta Bitácora 26): si la pones, se pedirá al elegir este operador y nadie más<br>"
+                + "podrá usarlo ni cambiar sus contactos. Si la dejas vacía, no se pedirá nunca. Con cuenta es obligatoria.</font></html>"
                 : "<html><font size='2'>Déjala vacía para no cambiarla.</font></html>");
         panel.add(notaClave, gbc);
         gbc.gridwidth = 1;
@@ -2374,7 +2378,7 @@ public class LibroGuardiaUI extends JFrame {
         gbc.gridy = 13; gbc.gridx = 0; gbc.gridwidth = 3;
         gbc.insets = new Insets(12, 4, 4, 4);
         panel.add(cuentaB26.panelCuentaB26Operador(campos, pfClave, pfClave2, notaClave, nuevoOperador
-                ? "Se pedirá al elegir este operador. Nadie más podrá usarlo ni cambiar sus contactos." : "Déjala vacía para no cambiarla."), gbc);
+                ? "Opcional sin cuenta: si la pones, se pedirá al elegir este operador; vacía, no se pide nunca." : "Déjala vacía para no cambiarla."), gbc);
         gbc.insets = new Insets(4, 4, 4, 4);
         gbc.gridwidth = 1;
 
@@ -2401,8 +2405,9 @@ public class LibroGuardiaUI extends JFrame {
                 continue;
             }
             char[] c1 = pfClave.getPassword(), c2 = pfClave2.getPassword();
-            if (nuevoOperador && c1.length == 0) {
-                JOptionPane.showMessageDialog(padre, "Ponle una contraseña al operador.", "Falta la contraseña", JOptionPane.WARNING_MESSAGE);
+            // 2.27: sin cuenta Bitácora 26 se puede dejar vacía; con cuenta (es la misma contraseña) sigue haciendo falta
+            if (nuevoOperador && c1.length == 0 && (claveInicioCuenta != null || (!idEditado.isEmpty() && !cuentaB26.cuentaB26DeOperador(idEditado).isEmpty()))) {
+                JOptionPane.showMessageDialog(padre, "Este operador tiene cuenta Bitácora 26: ponle su contraseña (la misma de la cuenta).", "Falta la contraseña", JOptionPane.WARNING_MESSAGE);
                 continue;
             }
             if (c1.length > 0 && c1.length < 4) {
@@ -4180,10 +4185,15 @@ public class LibroGuardiaUI extends JFrame {
     /** CAT directo (sin OmniRig): abre el puerto de la emisora, espera a que conteste y la va leyendo. */
     private void conectarCatDirecto(ControlEmisora.EmisoraConfig em, boolean automatica, int miSesion) {
         RigDirecto rig = null;
-        String donde = em.puerto + " a " + em.baudios + " baudios";
+        String donde = em.donde();   // 2.27: «COM3 a 19200 baudios» o «la red (192.168.1.50)»
         try {
             long t0 = System.currentTimeMillis();
             cat.registroCat("Conectando el CAT directo (sin OmniRig): " + em.modelo + " por " + donde + "…");
+            if (em.red()) {   // 2.27: por red (WiFi o cable de red)
+                SwingUtilities.invokeLater(() -> lblEstado.setText("Conectando con la emisora por la red (" + em.ipRed() + ")…"));
+                rig = RigDirecto.abrirRed(em.modelo, em.ipRed(), em.puertoRed(), ControlEmisora.usuarioRed(em), ControlEmisora.contrasenaRed(em),
+                        t -> SwingUtilities.invokeLater(() -> lblEstado.setText("Red: " + t)));
+            } else
             rig = RigDirecto.abrir(em.modelo, em.puerto, em.baudios);
             catConectado = true;
             boolean contesta = false;
@@ -4220,7 +4230,7 @@ public class LibroGuardiaUI extends JFrame {
             SwingUtilities.invokeLater(() -> {
                 btnCatToggle.setText("Desconectar CAT");
                 btnCatToggle.setBackground(new Color(200, 0, 0));
-                lblEstado.setText("CAT Conectado directo a la emisora (" + em.puerto + ")");
+                lblEstado.setText(em.red() ? "CAT conectado por la red (" + em.ipRed() + ")" : "CAT Conectado directo a la emisora (" + em.puerto + ")");
             });
             long sinRespuestaDesde = 0;
             while (catConectado && miSesion == cat.sesionCat) {
@@ -4252,7 +4262,7 @@ public class LibroGuardiaUI extends JFrame {
                 if (automatica) { avisarFalloCatAutomatico(msg); return; }
                 Object[] op = {"Aceptar", "Enviar informe del fallo"};
                 int r = JOptionPane.showOptionDialog(this,
-                        "No se pudo conectar con la emisora por " + em.puerto + ".\n\n" + msg
+                        "No se pudo conectar con la emisora por " + (em.red() ? "la red (" + em.ipRed() + ")" : em.puerto) + ".\n\n" + msg
                                 + "\n\nSi no sabes por qué, pulsa «Enviar informe del fallo» y lo revisamos.",
                         "Error CAT", JOptionPane.DEFAULT_OPTION, JOptionPane.ERROR_MESSAGE, null, op, op[0]);
                 if (r == 1) cat.enviarInformeCat(this);

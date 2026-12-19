@@ -4876,6 +4876,8 @@ class Radioclub {
     boolean comprobarClaveOperador(Component padre, String id, String para) {
         if (id == null || id.isBlank()) return false;
         if (!operadorTieneClave(id)) {
+            // 2.27: sin cuenta Bitácora 26 la contraseña es opcional: si no tiene, se sigue sin pedir nada
+            if (app.cuentaB26.cuentaB26DeOperador(id).isEmpty()) return true;
             char[] nueva = pedirClaveNueva(padre, "Contraseña de " + id, "<html>El operador <b>" + id + "</b> todavía no tiene contraseña.<br>"
                     + "Ponle una: se pedirá al elegirlo, para que nadie use un operador que no es el suyo.</html>");
             if (nueva == null) return false;

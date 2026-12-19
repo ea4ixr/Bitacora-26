@@ -366,6 +366,42 @@ final class RigDirecto implements RigCat {
         return r;
     }
 
+    /** 2.27: ¿Tiene esta emisora conexión por red (el «idioma de red» de Icom)? */
+    static boolean admiteRed(String m) {
+        if (m == null || familia(m) != Familia.ICOM) return false;
+        for (String x : new String[]{"IC-705", "IC-9700", "IC-7610", "IC-905", "IC-7760", "IC-7851", "IC-7300MK2", "X6100"}) if (m.contains(x)) return true;
+        return false;
+    }
+
+    /** 2.27: abre la emisora POR RED (WiFi o cable de red) y empieza a leerla, igual que por el puerto COM. */
+    static RigDirecto abrirRed(String modelo, String ip, int puerto, String usuario, String clave, Consumer<String> avance) throws Exception {
+        Perfil pf = perfil(modelo);
+        if (pf == null || pf.fam != Familia.ICOM) throw new Exception("la " + modelo + " no se puede conectar por red");
+        IcomRed red = IcomRed.conectar(ip, puerto, usuario, clave, avance);
+        RigDirecto r = new RigDirecto(red, modelo, pf);
+        ControlEmisora.registroCat("CAT por red: " + modelo + " · " + ip + ":" + (puerto <= 0 ? IcomRed.PUERTO_DE_FABRICA : puerto)
+                + String.format(" · CI-V %02Xh", pf.civ));
+        Thread sondeo = new Thread(r::sondear, "CatRed-" + ip);
+        sondeo.setDaemon(true);
+        sondeo.start();
+        return r;
+    }
+
+    /** 2.27: prueba la conexión por red: se conecta, lee la frecuencia y se desconecta. Devuelve la frecuencia en Hz. */
+    static long probarRed(String modelo, String ip, int puerto, String usuario, String clave, Consumer<String> avance) throws Exception {
+        RigDirecto r = abrirRed(modelo, ip, puerto, usuario, clave, avance);
+        try {
+            if (avance != null) avance.accept("Conectado: leyendo la frecuencia…");
+            for (int i = 0; i < 40; i++) {
+                if (r.freq > 0) return r.freq;
+                Thread.sleep(100);
+            }
+            throw new Exception("conecta, pero la emisora no contesta a las órdenes CI-V (mira su dirección CI-V y que el CI-V por red esté activado)");
+        } finally {
+            r.cerrar();
+        }
+    }
+
     /**
      * Busca la velocidad: pregunta la frecuencia con cada una hasta que la emisora contesta.
      * Devuelve {baudios, frecuencia en Hz} o lanza una excepción con lo que ha pasado.

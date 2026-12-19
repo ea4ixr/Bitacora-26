@@ -153,10 +153,22 @@ public class ControlEmisora {
         String nombre, modelo;
         int rig;
         boolean activa = true;   // activa = tiene su propia pestaña junto al MAPA
-        // Conexión: "O" = por OmniRig (como siempre), "D" = directa por su puerto COM (sin OmniRig)
+        // Conexión: "O" = por OmniRig (como siempre), "D" = directa por su puerto COM (sin OmniRig),
+        // "R" = 2.27: por red (WiFi o cable de red; Icom con red y Xiegu X6100). En «puerto» va «IP:puerto».
         String conexion = "O", puerto = "";
         int baudios = 0;
-        boolean directa() { return "D".equals(conexion) && RigDirecto.admite(modelo) && !puerto.isBlank() && baudios > 0; }
+        boolean directa() {
+            return ("D".equals(conexion) && RigDirecto.admite(modelo) && !puerto.isBlank() && baudios > 0) || red();
+        }
+        /** 2.27: va por red (con su IP puesta). Para el resto del programa es como la directa (Bitácora 26 habla con ella). */
+        boolean red() { return "R".equals(conexion) && RigDirecto.admiteRed(modelo) && !ipRed().isBlank(); }
+        String ipRed() { int i = puerto.lastIndexOf(':'); return (i > 0 ? puerto.substring(0, i) : puerto).trim(); }
+        int puertoRed() {
+            int i = puerto.lastIndexOf(':');
+            try { return i > 0 ? Integer.parseInt(puerto.substring(i + 1).trim()) : IcomRed.PUERTO_DE_FABRICA; } catch (NumberFormatException e) { return IcomRed.PUERTO_DE_FABRICA; }
+        }
+        /** Cómo se dice dónde está: «COM3 a 19200 baudios» o «la red (192.168.1.50)». */
+        String donde() { return red() ? "la red (" + ipRed() + ")" : puerto + " a " + baudios + " baudios"; }
         EmisoraConfig(String nombre, String modelo, int rig) { this.nombre = nombre; this.modelo = modelo; this.rig = rig; }
         boolean es570() { return modelo.contains("570") || esKenwoodNuevo(modelo); }   // las Kenwood modernas usan sus mismos filtros
         boolean es891() { return modelo.contains("FT-891"); }   // solo la FT-891 tiene sus mandos y órdenes propias
@@ -196,6 +208,30 @@ public class ControlEmisora {
     private JPanel panelEmisoraActual;
     private final java.util.List<JComponent> controlesPanelEmisora = new ArrayList<>();
 
+    // ---- 2.27: usuario y contraseña de la conexión por red de cada emisora (solo en este ordenador; no van en «Mis ordenadores»)
+    private static String claveRed(EmisoraConfig e) { return "RED_" + e.nombre.toUpperCase().replaceAll("[^A-Z0-9]", "_"); }
+    static String usuarioRed(EmisoraConfig e) { return LibroGuardiaUI.ConfigApp.get(claveRed(e) + "_USUARIO", ""); }
+    static String contrasenaRed(EmisoraConfig e) { return desordenar(LibroGuardiaUI.ConfigApp.get(claveRed(e) + "_CLAVE", "")); }
+    static void guardarAccesoRed(EmisoraConfig e, String usuario, String contrasena) {
+        LibroGuardiaUI.ConfigApp.put(claveRed(e) + "_USUARIO", usuario == null ? "" : usuario.trim());
+        LibroGuardiaUI.ConfigApp.put(claveRed(e) + "_CLAVE", ordenar(contrasena == null ? "" : contrasena));
+    }
+    /** La contraseña de la red no se guarda tal cual en config.properties (no es un cifrado fuerte: solo para que no se lea a simple vista). */
+    private static String ordenar(String t) {
+        if (t.isEmpty()) return "";
+        byte[] b = t.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        for (int i = 0; i < b.length; i++) b[i] ^= (byte) (0x5A + 7 * i);
+        return "~" + java.util.Base64.getEncoder().encodeToString(b);
+    }
+    private static String desordenar(String t) {
+        if (!t.startsWith("~")) return t;
+        try {
+            byte[] b = java.util.Base64.getDecoder().decode(t.substring(1));
+            for (int i = 0; i < b.length; i++) b[i] ^= (byte) (0x5A + 7 * i);
+            return new String(b, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception ex) { return ""; }
+    }
+
     /** 2.27: las emisoras de «Mis emisoras» (para el audio de cada una). */
     static java.util.List<EmisoraConfig> listaEmisoras() { return cargarEmisoras(); }
 
@@ -210,7 +246,7 @@ public class ControlEmisora {
             EmisoraConfig e = new EmisoraConfig(c[0], c[1], Math.max(1, Math.min(4, rig)));
             if (c.length >= 4) e.activa = !"0".equals(c[3].trim());
             if (c.length >= 7) {
-                e.conexion = "D".equals(c[4].trim()) ? "D" : "O";
+                e.conexion = "D".equals(c[4].trim()) ? "D" : "R".equals(c[4].trim()) ? "R" : "O";
                 e.puerto = c[5].trim();
                 try { e.baudios = Integer.parseInt(c[6].trim()); } catch (NumberFormatException ignored) { }
             }
@@ -231,7 +267,7 @@ public class ControlEmisora {
         for (EmisoraConfig e : lista) {
             if (sb.length() > 0) sb.append("\n");
             sb.append(e.nombre.replace("|", " ").replace("\n", " ")).append("|").append(e.modelo).append("|").append(e.rig).append("|").append(e.activa ? "1" : "0");
-            if ("D".equals(e.conexion) || !e.puerto.isBlank())
+            if ("D".equals(e.conexion) || "R".equals(e.conexion) || !e.puerto.isBlank())
                 sb.append("|").append(e.conexion).append("|").append(e.puerto).append("|").append(e.baudios);
         }
         LibroGuardiaUI.ConfigApp.put("EMISORAS", sb.toString());
@@ -370,7 +406,7 @@ public class ControlEmisora {
             JLabel n = new JLabel(em == null ? String.valueOf(valor) : em.nombre);
             n.setFont(new Font("Arial", Font.PLAIN, 14));
             n.setForeground(new Color(232, 238, 248));
-            JLabel sub = new JLabel(em == null ? "" : em.directa() ? "Directa · " + em.puerto + " · " + em.baudios : "OmniRig · Rig " + em.rig);
+            JLabel sub = new JLabel(em == null ? "" : em.red() ? "Por red · " + em.ipRed() : em.directa() ? "Directa · " + em.puerto + " · " + em.baudios : "OmniRig · Rig " + em.rig);
             sub.setFont(new Font("Arial", Font.PLAIN, 12));
             sub.setForeground(SUAVE);
             textos.add(n); textos.add(sub);
@@ -924,8 +960,9 @@ public class ControlEmisora {
         java.util.concurrent.CountDownLatch soltarOmni = new java.util.concurrent.CountDownLatch(1);
         // Conexión: directa (recomendada, si el modelo ya la tiene) o por OmniRig
         JToggleButton tgDirectaA = new JToggleButton("Directa (recomendada)"), tgOmniA = new JToggleButton("Por OmniRig");
+        JToggleButton tgRedA = new JToggleButton("Por red (WiFi o cable)");   // 2.27
         ButtonGroup grupoConA = new ButtonGroup();
-        for (JToggleButton t : new JToggleButton[]{tgDirectaA, tgOmniA}) {
+        for (JToggleButton t : new JToggleButton[]{tgDirectaA, tgOmniA, tgRedA}) {
             estiloCtrl(t);
             t.setFont(new Font("Arial", Font.BOLD, 12));
             t.setMargin(new Insets(4, 10, 4, 10));
@@ -942,19 +979,30 @@ public class ControlEmisora {
         filaPuertoA.add(new JLabel("Puerto:"));
         filaPuertoA.add(cbPuertoA);
         JPanel[] filaOmniA = new JPanel[1];
+        DatosRed datosRedA = panelRed(null, () -> String.valueOf(cbModelo.getSelectedItem()));   // 2.27: por red
+        datosRedA.probar.setVisible(false);   // aquí se prueba en el paso 3
+        datosRedA.resultado.setVisible(false);
+        JComponent[] soloCable = new JComponent[4];   // lo del puerto COM (se esconde si va por red)
         Runnable verConexion = () -> {
-            boolean puede = RigDirecto.admite(String.valueOf(cbModelo.getSelectedItem()));
+            String mSel = String.valueOf(cbModelo.getSelectedItem());
+            boolean puede = RigDirecto.admite(mSel), puedeRed = RigDirecto.admiteRed(mSel);
             tgDirectaA.setEnabled(puede);
             tgDirectaA.setToolTipText(puede ? null : "La conexión directa llegará más adelante para este modelo. De momento, por OmniRig.");
-            if (!puede) tgOmniA.setSelected(true);
+            tgRedA.setVisible(puedeRed);
+            if (!puedeRed && tgRedA.isSelected()) (puede ? tgDirectaA : tgOmniA).setSelected(true);
+            if (!puede && !tgRedA.isSelected()) tgOmniA.setSelected(true);
+            boolean red = tgRedA.isSelected();
             boolean dir = tgDirectaA.isSelected();
+            datosRedA.panel.setVisible(red);
+            for (JComponent c : soloCable) if (c != null) c.setVisible(!red);
             filaPuertoA.setVisible(dir);
             lblDirecta.setVisible(dir);
-            lblQuePoner.setVisible(!dir);
-            if (filaOmniA[0] != null) filaOmniA[0].setVisible(!dir);
+            lblQuePoner.setVisible(!dir && !red);
+            if (filaOmniA[0] != null) filaOmniA[0].setVisible(!dir && !red);
         };
         tgDirectaA.addActionListener(e -> verConexion.run());
         tgOmniA.addActionListener(e -> verConexion.run());
+        tgRedA.addActionListener(e -> verConexion.run());
         Runnable buscarPuertos = () -> {
             java.util.List<String> l = puertosSerie();
             Object antes = cbPuertoA.getSelectedItem();
@@ -1016,12 +1064,14 @@ public class ControlEmisora {
             t.start();
         });
         filaOmniA[0] = filaH.apply(new JComponent[]{bOmni, lblOmni});
+        soloCable[0] = texto.apply("Conecta la emisora con su cable y enciéndela. Busco el puerto (COM) donde está:");
+        soloCable[1] = lblPuertos;
+        soloCable[2] = filaH.apply(new JComponent[]{bDetectar, bBuscar});
+        soloCable[3] = texto.apply("<font color='#9aa5b5'>Si no sabes cuál es tu puerto, pulsa «Detectar mi emisora…»: te pediré desenchufar y enchufar el cable USB.</font>");
         JPanel p2 = columna.apply(new JComponent[]{
-                filaH.apply(new JComponent[]{tgDirectaA, tgOmniA}),
-                texto.apply("Conecta la emisora con su cable y enciéndela. Busco el puerto (COM) donde está:"),
-                lblPuertos, filaH.apply(new JComponent[]{bDetectar, bBuscar}),
-                texto.apply("<font color='#9aa5b5'>Si no sabes cuál es tu puerto, pulsa «Detectar mi emisora…»: te pediré desenchufar y enchufar el cable USB.</font>"),
-                filaPuertoA, lblDirecta, lblQuePoner, filaOmniA[0]});
+                filaH.apply(new JComponent[]{tgDirectaA, tgOmniA, tgRedA}),
+                soloCable[0], soloCable[1], soloCable[2], soloCable[3],
+                filaPuertoA, lblDirecta, lblQuePoner, filaOmniA[0], datosRedA.panel});
         pasos.add(p2, "2");
 
         // ---- Paso 3: Probar (se lee la frecuencia; no se manda nada a la emisora)
@@ -1037,6 +1087,34 @@ public class ControlEmisora {
             bProbar.setEnabled(false);
             lblPrueba.setForeground(app.TEMA_TEXTO);
             lblPrueba.setText("Leyendo la emisora…");
+            if (tgRedA.isSelected() && tgRedA.isVisible()) {   // 2.27: por red
+                String mod = String.valueOf(cbModelo.getSelectedItem()), ip = datosRedA.ip.getText().trim(), us = datosRedA.usuario.getText().trim(), cl = datosRedA.clave();
+                int pu = datosRedA.puertoNum();
+                Thread t = new Thread(() -> {
+                    String res;
+                    boolean bien = false;
+                    try {
+                        if (ip.isEmpty()) throw new Exception("escribe la IP de la emisora (paso 2)");
+                        if (app.catConectado && RigDirecto.actual != null) throw new Exception("primero desconecta el CAT");
+                        long f = RigDirecto.probarRed(mod, ip, pu, us, cl, txt -> SwingUtilities.invokeLater(() -> lblPrueba.setText(txt)));
+                        bien = true;
+                        res = "✓ Funciona por la red: leo " + String.format(java.util.Locale.GERMANY, "%,d", f) + " Hz (" + ip + ")";
+                    } catch (Exception ex) {
+                        res = "✗ " + ex.getMessage();
+                    }
+                    final String fres = res;
+                    final boolean fbien = bien;
+                    SwingUtilities.invokeLater(() -> {
+                        probadaBien[0] = fbien;
+                        bProbar.setEnabled(true);
+                        lblPrueba.setForeground(fbien ? VERDE_ENCENDIDO : new Color(255, 120, 110));
+                        lblPrueba.setText("<html><div style='width:470px'>" + fres + "</div></html>");
+                    });
+                }, "AsistenteProbarRed");
+                t.setDaemon(true);
+                t.start();
+                return;
+            }
             if (tgDirectaA.isSelected()) {
                 Object com = cbPuertoA.getSelectedItem();
                 String mod = String.valueOf(cbModelo.getSelectedItem());
@@ -1132,7 +1210,7 @@ public class ControlEmisora {
             bAtras.setEnabled(paso[0] > 1);
             bSig.setText(paso[0] == 3 ? "Terminar" : "Siguiente");
             if (paso[0] == 2) {
-                if (tgDirectaA.getSelectedObjects() == null && tgOmniA.getSelectedObjects() == null) tgDirectaA.setSelected(true);
+                if (tgDirectaA.getSelectedObjects() == null && tgOmniA.getSelectedObjects() == null && tgRedA.getSelectedObjects() == null) tgDirectaA.setSelected(true);
                 buscarPuertos.run();
                 verConexion.run();
             }
@@ -1146,6 +1224,12 @@ public class ControlEmisora {
                     "Añadir mi emisora", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
             EmisoraConfig nueva = new EmisoraConfig(txtNombre.getText().trim().replace("|", " ").toUpperCase(), String.valueOf(cbModelo.getSelectedItem()), rig);
             nueva.activa = true;
+            if (tgRedA.isSelected() && tgRedA.isVisible() && !datosRedA.ip.getText().isBlank()) {   // 2.27: por red
+                nueva.conexion = "R";
+                nueva.puerto = datosRedA.direccion();
+                nueva.baudios = 0;
+                guardarAccesoRed(nueva, datosRedA.usuario.getText(), datosRedA.clave());
+            } else
             if (tgDirectaA.isSelected() && tgDirectaA.isEnabled() && cbPuertoA.getSelectedItem() != null) {
                 nueva.conexion = "D";
                 nueva.puerto = cbPuertoA.getSelectedItem().toString();
@@ -1186,8 +1270,9 @@ public class ControlEmisora {
         g.fill = GridBagConstraints.HORIZONTAL;
         // ---- Conexión: directa (Bitácora 26 habla con la emisora por su cable) u OmniRig
         JToggleButton tgDirecta = new JToggleButton("Directa (sin OmniRig)"), tgOmni = new JToggleButton("OmniRig");
+        JToggleButton tgRed = new JToggleButton("Por red (WiFi o cable)");   // 2.27
         ButtonGroup grupoCon = new ButtonGroup();
-        for (JToggleButton t : new JToggleButton[]{tgDirecta, tgOmni}) {
+        for (JToggleButton t : new JToggleButton[]{tgDirecta, tgOmni, tgRed}) {
             estiloCtrl(t);
             t.setFont(new Font("Arial", Font.BOLD, 12));
             t.setMargin(new Insets(4, 10, 4, 10));
@@ -1196,6 +1281,7 @@ public class ControlEmisora {
         JPanel filaCon = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         filaCon.add(tgDirecta);
         filaCon.add(tgOmni);
+        filaCon.add(tgRed);
         JComboBox<String> cbPuerto = new JComboBox<>();
         cbPuerto.setPrototypeDisplayValue("COM888");
         for (String c : puertosSerie()) cbPuerto.addItem(c);
@@ -1245,6 +1331,8 @@ public class ControlEmisora {
         JPanel huecoCon = new JPanel(cartasCon);
         huecoCon.add(cartaD, "D");
         huecoCon.add(cartaO, "O");
+        DatosRed datosRed = panelRed(actual, () -> String.valueOf(cbModelo.getSelectedItem()));   // 2.27
+        huecoCon.add(datosRed.panel, "R");
         bProbar.addActionListener(ev -> {
             Object com = cbPuerto.getSelectedItem();
             if (com == null) { lblProbar.setForeground(new Color(255, 120, 110)); lblProbar.setText("✗ No hay ningún puerto COM: revisa el cable"); return; }
@@ -1340,11 +1428,19 @@ public class ControlEmisora {
             tgDirecta.setEnabled(puedeDirecta);
             tgDirecta.setToolTipText(puedeDirecta ? "Bitácora 26 habla con la emisora por su cable: no hace falta OmniRig"
                     : "La conexión directa llegará más adelante para este modelo. De momento, por OmniRig.");
-            if (!puedeDirecta) tgOmni.setSelected(true);
-            cartasCon.show(huecoCon, tgDirecta.isSelected() ? "D" : "O");
+            boolean puedeRed = RigDirecto.admiteRed(m);   // 2.27
+            tgRed.setVisible(puedeRed);
+            if (!puedeDirecta && !(puedeRed && tgRed.isSelected())) tgOmni.setSelected(true);
+            if (!puedeRed && tgRed.isSelected()) (puedeDirecta ? tgDirecta : tgOmni).setSelected(true);
+            cartasCon.show(huecoCon, tgRed.isSelected() ? "R" : tgDirecta.isSelected() ? "D" : "O");
             String ambar = String.format("#%06X", app.TEMA_AMBAR.getRGB() & 0xFFFFFF);
             boolean enPruebas = !m.startsWith("Otra") && !RigDirecto.probada(m);
             String lineaPruebas = enPruebas ? "<br><font color='" + ambar + "'><b>EN PRUEBAS:</b> hecha según el manual, aún sin probar con esta emisora.</font>" : "";
+            if (tgRed.isSelected()) {
+                nota.setText("<html>Por red: Bitácora 26 habla con la emisora por la WiFi o el cable de red, sin cable USB ni OmniRig."
+                        + "<br>Solo un programa puede manejarla por la red a la vez." + lineaPruebas + "</html>");
+                return;
+            }
             if (tgDirecta.isSelected()) {
                 nota.setText("<html>Conexión directa: Bitácora 26 habla con la emisora por su cable, sin OmniRig."
                         + "<br>Ningún otro programa puede tener abierto ese puerto a la vez." + lineaPruebas + "</html>");
@@ -1357,13 +1453,14 @@ public class ControlEmisora {
                     + lineaPruebas + "</html>");
         };
         boolean empiezaDirecta = actual == null ? RigDirecto.admite(String.valueOf(cbModelo.getSelectedItem())) : "D".equals(actual.conexion);
-        (empiezaDirecta ? tgDirecta : tgOmni).setSelected(true);
+        (actual != null && "R".equals(actual.conexion) ? tgRed : empiezaDirecta ? tgDirecta : tgOmni).setSelected(true);
         cbModelo.addActionListener(e -> {
             if (actual == null || actual.baudios <= 0) cbBaud.setSelectedItem(RigDirecto.baudiosDeFabrica(String.valueOf(cbModelo.getSelectedItem())));
             ponerNota.run();
         });
         tgDirecta.addActionListener(e -> ponerNota.run());
         tgOmni.addActionListener(e -> ponerNota.run());
+        tgRed.addActionListener(e -> ponerNota.run());
         ponerNota.run();
         g.gridy = 6; g.gridx = 0; g.gridwidth = 2;
         p.add(nota, g);
@@ -1376,22 +1473,111 @@ public class ControlEmisora {
                 JOptionPane.showMessageDialog(padre, "Escribe un nombre para la emisora.");
                 continue;
             }
-            boolean directa = tgDirecta.isSelected() && tgDirecta.isEnabled();
+            boolean porRed = tgRed.isSelected() && tgRed.isVisible();   // 2.27
+            if (porRed && datosRed.ip.getText().isBlank()) {
+                JOptionPane.showMessageDialog(padre, "Escribe la dirección IP de la emisora (o elige otra conexión).");
+                continue;
+            }
+            boolean directa = !porRed && tgDirecta.isSelected() && tgDirecta.isEnabled();
             if (directa && cbPuerto.getSelectedItem() == null) {
                 JOptionPane.showMessageDialog(padre, "Elige el puerto COM de la emisora (o la conexión por OmniRig).");
                 continue;
             }
             EmisoraConfig nueva = new EmisoraConfig(nombre, String.valueOf(cbModelo.getSelectedItem()), cbRigE.getSelectedIndex() + 1);
             nueva.activa = chkActiva.isSelected();
-            nueva.conexion = directa ? "D" : "O";
-            nueva.puerto = cbPuerto.getSelectedItem() == null ? "" : cbPuerto.getSelectedItem().toString();
-            nueva.baudios = cbBaud.getSelectedItem() == null ? 0 : (Integer) cbBaud.getSelectedItem();
+            nueva.conexion = porRed ? "R" : directa ? "D" : "O";
+            nueva.puerto = porRed ? datosRed.direccion() : cbPuerto.getSelectedItem() == null ? "" : cbPuerto.getSelectedItem().toString();
+            nueva.baudios = porRed ? 0 : cbBaud.getSelectedItem() == null ? 0 : (Integer) cbBaud.getSelectedItem();
+            if (porRed) guardarAccesoRed(nueva, datosRed.usuario.getText(), datosRed.clave());
             // La antena se apunta aparte (EMISORA_ANTENA_<nombre>), así la lista de emisoras no cambia de forma
             Object an = cbAntena.getSelectedItem();
             if (actual != null && !actual.nombre.equals(nombre)) MisAntenas.ponerAntenaDeEmisora(actual.nombre, "");
             MisAntenas.ponerAntenaDeEmisora(nombre, an instanceof MisAntenas.Antena a ? a.id : "");
             return nueva;
         }
+    }
+
+    // ---------------------------------------------------------------- 2.27: conexión por red (WiFi o cable de red)
+    /** Los datos de la conexión por red y su botón «Probar». */
+    final class DatosRed {
+        final JTextField ip = new JTextField(14), puerto = new JTextField(String.valueOf(IcomRed.PUERTO_DE_FABRICA), 6), usuario = new JTextField(12);
+        final JPasswordField clave = new JPasswordField(12);
+        final JButton probar = new JButton("Probar por la red");
+        final JTextArea resultado = new JTextArea(" ");
+        final JPanel panel = new JPanel(new GridBagLayout());
+        volatile boolean bien = false;
+        String direccion() { return ip.getText().trim() + ":" + puertoNum(); }
+        int puertoNum() { try { return Integer.parseInt(puerto.getText().trim()); } catch (Exception e) { return IcomRed.PUERTO_DE_FABRICA; } }
+        String clave() { return new String(clave.getPassword()); }
+    }
+
+    /** El panel de la conexión por red. modelo: el modelo elegido en la ventana (para probar). */
+    DatosRed panelRed(EmisoraConfig actual, java.util.function.Supplier<String> modelo) {
+        DatosRed d = new DatosRed();
+        if (actual != null && "R".equals(actual.conexion)) {
+            d.ip.setText(actual.ipRed());
+            d.puerto.setText(String.valueOf(actual.puertoRed()));
+            d.usuario.setText(usuarioRed(actual));
+            d.clave.setText(contrasenaRed(actual));
+        }
+        d.resultado.setFont(new Font("Dialog", Font.BOLD, 12));
+        d.resultado.setLineWrap(true);
+        d.resultado.setWrapStyleWord(true);
+        d.resultado.setEditable(false);
+        d.resultado.setFocusable(false);
+        d.resultado.setOpaque(false);
+        d.resultado.setBorder(null);
+        d.resultado.setPreferredSize(new Dimension(430, 50));
+        GridBagConstraints g = new GridBagConstraints();
+        g.insets = new Insets(2, 0, 2, 6);
+        g.anchor = GridBagConstraints.WEST;
+        g.gridy = 0;
+        d.panel.add(new JLabel("IP de la emisora:"), g); d.panel.add(d.ip, g); d.panel.add(new JLabel("Puerto:"), g); d.panel.add(d.puerto, g);
+        g.gridy = 1;
+        d.panel.add(new JLabel("Usuario:"), g); d.panel.add(d.usuario, g); d.panel.add(new JLabel("Contraseña:"), g); d.panel.add(d.clave, g);
+        g.gridy = 2; g.gridx = 0; g.gridwidth = 4;
+        JLabel ayuda = new JLabel("<html><div style='width:430px'><font color='#9aa5b5'>En la emisora, activa la conexión por red y mira su dirección IP "
+                + "(Icom: su menú WLAN / red; Xiegu X6100: SYSTEM SETTING → WFSERVER → START). Usuario y contraseña: los que tenga la emisora "
+                + "en su menú de red («Network User»); en la X6100, déjalos vacíos. El puerto normal es " + IcomRed.PUERTO_DE_FABRICA + ".</font></div></html>");
+        d.panel.add(ayuda, g);
+        g.gridy = 3;
+        JPanel filaP = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        filaP.add(d.probar);
+        d.panel.add(filaP, g);
+        g.gridy = 4;
+        d.panel.add(d.resultado, g);
+        d.probar.addActionListener(ev -> {
+            if (d.ip.getText().isBlank()) { d.resultado.setForeground(new Color(255, 120, 110)); d.resultado.setText("✗ Escribe la IP de la emisora"); return; }
+            if (app.catConectado && RigDirecto.actual != null) { d.resultado.setForeground(new Color(255, 120, 110)); d.resultado.setText("✗ Primero desconecta el CAT"); return; }
+            String mod = modelo.get(), ip = d.ip.getText().trim(), us = d.usuario.getText().trim(), cl = d.clave();
+            int pu = d.puertoNum();
+            d.probar.setEnabled(false);
+            d.resultado.setForeground(app.TEMA_TEXTO);
+            d.resultado.setText("Buscando la emisora en " + ip + "…");
+            Thread t = new Thread(() -> {
+                String res;
+                boolean ok = false;
+                try {
+                    long f = RigDirecto.probarRed(mod, ip, pu, us, cl, txt -> SwingUtilities.invokeLater(() -> d.resultado.setText(txt)));
+                    ok = true;
+                    res = "✓ Funciona por la red: leo " + String.format(java.util.Locale.GERMANY, "%,d", f) + " Hz";
+                } catch (Exception ex) {
+                    res = "✗ " + ex.getMessage();
+                }
+                final String fr = res;
+                final boolean fok = ok;
+                SwingUtilities.invokeLater(() -> {
+                    d.bien = fok;
+                    d.probar.setEnabled(true);
+                    d.resultado.setForeground(fok ? VERDE_ENCENDIDO : new Color(255, 120, 110));
+                    d.resultado.setText(fr);
+                    d.resultado.setToolTipText(fok ? null : fr);
+                });
+            }, "ProbarEmisoraRed");
+            t.setDaemon(true);
+            t.start();
+        });
+        return d;
     }
 
     /** Guarda cuál es la emisora en uso, pone su Rig y monta los mandos de la pestaña EMISORA para ella. */
@@ -4948,7 +5134,9 @@ public class ControlEmisora {
                 if (!llega && ahoraMs - espectroPedidoMs > 4000) {
                     pedirEspectroEmisora();
                     if (espectroPosible(emF) && EspectroIcom.ultimaTramaMs == 0 && ahoraMs - espectroPedidoMs < 100)
-                        panelCascada.setAviso(esTs890(emF)
+                        panelCascada.setAviso(emF.red()
+                                ? "La " + emF.modelo + " no manda su espectro por la red: que se vea su pantalla de espectro (en la X6100, con WFSERVER en marcha)"
+                                : esTs890(emF)
                                 ? "La TS-890S no manda su espectro. En la emisora: que se vea el bandscope en la pantalla y el menú 7-01 "
                                 + "(Baud Rate, Virtual Standard COM) a 115200; y en Bitácora 26, 115200 baudios"
                                 : "La " + emF.modelo + " no manda su espectro. En la emisora: MENU → SET → Conectores → "
