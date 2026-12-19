@@ -1718,6 +1718,18 @@ public class ControlEmisora {
         pestanasEmisoras.repaint();
     }
 
+    /** 2.28: «Usar» en Configurar audio: pasa a usar esta emisora (como al pulsar su pestaña, sin cambiar lo que se ve). */
+    void usarEmisora(EmisoraConfig e) {
+        java.util.List<EmisoraConfig> lista = cargarEmisoras();
+        for (int i = 0; i < lista.size(); i++) {
+            if (lista.get(i).nombre.equals(e.nombre)) {
+                aplicarEmisoraActiva(app, i, lista.get(i));
+                rehacerPestanasEmisora();
+                return;
+            }
+        }
+    }
+
     /** Al pulsar la pestaña de una emisora: se pasa a comunicar con ella y se ven sus mandos. */
     private void seleccionarPestanaEmisora(int indice) {
         java.util.List<EmisoraConfig> lista = cargarEmisoras();

@@ -185,6 +185,10 @@ final class AudioEmisora {
         g.fill = GridBagConstraints.HORIZONTAL;
         JLabel aviso = new JLabel(" ");
         aviso.setForeground(new Color(200, 140, 0));
+        // 2.28: «Usar»: pasa a usar la emisora elegida en la lista (para poder hacer la prueba de audio con ella)
+        JButton btnUsar = new JButton("Usar");
+        btnUsar.setToolTipText("Pasa a usar esta emisora (como al pulsar su pestaña)");
+        JLabel notaProbar = new JLabel("<html><font color='#ffbe3c'>Para hacer la prueba de audio, la emisora tiene que estar en uso: pulsa «Usar».</font></html>");
         // 2.27: «Probar el audio» (recibir y transmitir), con la emisora que está en uso
         JButton btnProbar = new JButton("Probar el audio…");
         btnProbar.setFont(btnProbar.getFont().deriveFont(Font.BOLD));
@@ -218,9 +222,14 @@ final class AudioEmisora {
             aviso.setText(txtAviso);
             p.removeAll();
             int y = 0;
+            boolean esLaDeUso = e == null || enUsoAhora() == null || clave(enUsoAhora()).equals(clave(e));
             if (!emisoras.isEmpty()) {
                 g.gridx = 0; g.gridy = y; g.gridwidth = 1; g.weightx = 0; p.add(new JLabel("Emisora:"), g);
-                g.gridx = 1; g.gridwidth = 2; g.weightx = 1; p.add(cbEmisora, g);
+                g.gridx = 1; g.weightx = 1; p.add(cbEmisora, g);
+                g.gridx = 2; g.weightx = 0;
+                btnUsar.setEnabled(!esLaDeUso);
+                btnUsar.setText(esLaDeUso ? "En uso" : "Usar");
+                p.add(btnUsar, g);
                 y++;
             }
             Object[][] filas = {{"Entrada (lo que se oye):", combos[0], combos[1]}, {"Salida (lo que se transmite):", combos[2], combos[3]}};
@@ -231,11 +240,12 @@ final class AudioEmisora {
                 y++;
             }
             g.gridx = 0; g.gridy = y++; g.gridwidth = 3; p.add(aviso, g);
-            boolean esLaDeUso = e == null || enUsoAhora() == null || clave(enUsoAhora()).equals(clave(e));
             btnProbar.setEnabled(esLaDeUso);
             btnProbar.setToolTipText(esLaDeUso ? "Escucha todas las entradas a la vez y hace una prueba de transmisión de 5 s"
                     : "Solo con la emisora que está en uso (cámbiala con su pestaña)");
-            g.gridy = y++; g.fill = GridBagConstraints.NONE; p.add(btnProbar, g); g.gridy = y++; g.fill = GridBagConstraints.HORIZONTAL;
+            g.gridy = y++; g.fill = GridBagConstraints.NONE; p.add(btnProbar, g);
+            if (!esLaDeUso) { g.gridy = y++; p.add(notaProbar, g); }
+            g.gridy = y++; g.fill = GridBagConstraints.HORIZONTAL;
             p.add(new JLabel("<html><span style='color:gray'>Elige la tarjeta de sonido que va a ESTA emisora (la de la propia emisora,<br>"
                     + "normalmente «USB Audio CODEC», o la del interfaz externo). Cada emisora guarda la suya:<br>"
                     + "al cambiar de emisora en uso, cambia sola. Lo usan DIGITALES (FT8, FT4, RTTY), CW, WSPR y la cascada de audio.<br>"
@@ -246,6 +256,23 @@ final class AudioEmisora {
             if (w != null) w.pack();
         };
         cbEmisora.addActionListener(ev -> rellenar.run());
+        btnUsar.addActionListener(ev -> {
+            if (emisoras.isEmpty() || ControlEmisora.actual == null) return;
+            ControlEmisora.EmisoraConfig e = emisoras.get(Math.max(0, cbEmisora.getSelectedIndex()));
+            // lo que ya se haya cambiado en los desplegables no se pierde: se vuelve a poner después
+            String[] elegidos = {elegido(combos[0]), ConfigAudio.codigoCanal(combos[1]), elegido(combos[2]), ConfigAudio.codigoCanal(combos[3])};
+            boolean tocado = !elegidos[0].equals(entradaDe(e)) || !elegidos[2].equals(salidaDe(e));
+            ControlEmisora.actual.usarEmisora(e);
+            rellenar.run();
+            if (tocado) {
+                for (int[] par : new int[][]{{0, 0}, {2, 2}}) {
+                    JComboBox<String> c = combos[par[0]];
+                    String v = elegidos[par[1]];
+                    if (v.isEmpty()) c.setSelectedIndex(0); else c.setSelectedItem(v);
+                }
+            }
+            aviso.setText("Ahora está en uso la " + e.nombre + ". Ya puedes probar su audio.");
+        });
         rellenar.run();
         String titulo = recienAnadida ? "Audio de la emisora nueva" : "Configurar audio";
         int r = JOptionPane.showConfirmDialog(padre, p, titulo, JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
