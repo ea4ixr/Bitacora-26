@@ -233,7 +233,11 @@ class VentanaDigitales extends JFrame {
         txHz = LibroGuardiaUI.ConfigApp.getInt("DIGITALES_TX_HZ", 1500);
         motor = new MotorDigitales(new MotorDigitales.Oyente() {
             @Override public void lineaCascada(float[] db, double hz) { cascada.anadirLinea(db, hz); }
-            @Override public void nivel(double db) { medidor.ponerNivel(db); }
+            @Override public void nivel(double db) {
+                medidor.ponerNivel(db);
+                // 2.25: nivel de lo que llega, para el registro de fallos (mínimo, máximo y media de cada periodo)
+                nivelMin = Math.min(nivelMin, db); nivelMax = Math.max(nivelMax, db); nivelSuma += db; nivelN++;
+            }
             @Override public void resultados(long inicio, GeneradorFtx.Modo m, List<DescodificadorFt8.Resultado> r, long ms) {
                 SwingUtilities.invokeLater(() -> mostrarResultados(inicio, m, r, ms));
             }
@@ -960,6 +964,10 @@ class VentanaDigitales extends JFrame {
                 + (NINGUNO.equals(a) ? "" : " · " + nombreActividad(a)) + ".</span></html>");
     }
 
+    // 2.25: para el registro de fallos
+    private volatile double nivelMin = 999, nivelMax = -999, nivelSuma = 0;
+    private volatile int nivelN = 0;
+
     // ------------------------------------------------------------------ escuchar
     private void escuchar(boolean si) {
         if (!si) {
@@ -975,13 +983,20 @@ class VentanaDigitales extends JFrame {
             lblEstado.setText("  No se encuentra ninguna entrada de sonido en este ordenador: conecta el cable de audio de la emisora.");
             return;
         }
+        System.out.println("[Digitales] Escuchar " + motor.modo() + " · entrada elegida: " + (entrada.isEmpty() ? "(la de Windows por defecto)" : "«" + entrada + "»")
+                + " · canal " + canalEntrada() + " · entradas que hay: " + MotorDigitales.entradas());
         try {
             motor.arrancar(MotorDigitales.tarjeta(entrada, canalEntrada()));
             emisor.ponerEsperarDescodificacion(true);
-            lblEstado.setText("  Escuchando " + (entrada.isEmpty() ? "la entrada de sonido por defecto" : entrada)
-                    + " · los contactos de FT8/FT4 hechos con WSJT-X siguen llegando solos al LOG");
+            nivelMin = 999; nivelMax = -999; nivelSuma = 0; nivelN = 0;
+            if (MotorDigitales.ENTRADA_NO_ENCONTRADA)
+                lblEstado.setText("  No encuentro la entrada «" + entrada + "»: escucho la de Windows por defecto. Elige la de la emisora en AJUSTES.");
+            else
+                lblEstado.setText("  Escuchando " + (entrada.isEmpty() ? "la entrada de sonido por defecto" : entrada)
+                        + " · los contactos de FT8/FT4 hechos con WSJT-X siguen llegando solos al LOG");
         } catch (Exception ex) {
             btnEscuchar.setSelected(false);
+            System.out.println("[Digitales] No se pudo escuchar: " + ex.getMessage());
             lblEstado.setText("  " + ex.getMessage() + ". Elige la entrada de la emisora en AJUSTES.");
         }
     }
@@ -1319,6 +1334,12 @@ class VentanaDigitales extends JFrame {
         secuencia(inicio, r);
         emisor.descodificado(inicio);
         if (meLlaman && LibroGuardiaUI.ConfigApp.getInt("DIGITALES_SONIDO_LLAMADA", 1) == 1) Toolkit.getDefaultToolkit().beep();
+        // 2.25: cada periodo, al registro de fallos: señales, nivel del sonido y frecuencia de la emisora
+        int nn = nivelN;
+        System.out.println(String.format(java.util.Locale.ROOT, "[Digitales] %s %s · %d señales · %.1f s · nivel %s · %s%s", m, hora, nuevos, ms / 1000.0,
+                nn == 0 ? "sin sonido" : String.format(java.util.Locale.ROOT, "%.0f/%.0f/%.0f dB (mín/media/máx)", nivelMin, nivelSuma / nn, nivelMax),
+                emisor.transmitiendo() ? "transmitiendo" : "escuchando", txActivo ? " · TX activo" : ""));
+        nivelMin = 999; nivelMax = -999; nivelSuma = 0; nivelN = 0;
         if (!emisor.transmitiendo()) lblEstado.setText(String.format("  %s %s · %d señales · descodificado en %.1f s · %s", m, hora, nuevos, ms / 1000.0,
                 motor.enMarcha() ? (txActivo ? "TX activo" : "escuchando") : "parado") + (avisoSecuencia == null ? "" : " · " + avisoSecuencia));
     }

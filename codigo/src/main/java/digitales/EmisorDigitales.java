@@ -199,6 +199,8 @@ public final class EmisorDigitales {
                     SourceDataLine l = (SourceDataLine) (mixer != null ? mixer.getLine(info) : AudioSystem.getLine(info));
                     l.open(f, tasa * canales * 2 / 5);   // 0,2 s de búfer
                     l.start();
+                    System.out.println("[Digitales] Salida abierta: " + (mixer != null ? nombre : "la de Windows por defecto")
+                            + " · " + tasa + " Hz · " + (canales == 2 ? "estéreo" : "mono"));   // 2.25: para el registro de fallos
                     return l;
                 } catch (Exception e) { ultimo = e; }
             }

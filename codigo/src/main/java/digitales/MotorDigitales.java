@@ -156,6 +156,9 @@ public final class MotorDigitales {
         }
     }
 
+    /** 2.25: la entrada elegida no se encontró y se está usando la de Windows por defecto. */
+    public static volatile boolean ENTRADA_NO_ENCONTRADA = false;
+
     /** Fuente que lee de una entrada de la tarjeta de sonido (por nombre; vacío = la de por defecto). */
     public static Fuente tarjeta(String nombre) throws Exception { return tarjeta(nombre, null); }
 
@@ -164,6 +167,9 @@ public final class MotorDigitales {
         Mixer mixer = null;
         if (nombre != null && !nombre.isBlank())
             for (Mixer.Info mi : AudioSystem.getMixerInfo()) if (mi.getName().equals(nombre)) mixer = AudioSystem.getMixer(mi);
+        // 2.25: si la entrada guardada ya no está (Windows le cambia el nombre), se avisa en el registro y en la ventana
+        ENTRADA_NO_ENCONTRADA = nombre != null && !nombre.isBlank() && mixer == null;
+        if (ENTRADA_NO_ENCONTRADA) System.out.println("[Digitales] No encuentro la entrada «" + nombre + "»: se usa la de Windows por defecto");
         int[] tasas = {12000, 48000, 24000, 96000, 44100, 32000, 22050, 16000, 8000};
         Exception ultimo = null;
         for (int canales : new int[]{2, 1}) {   // estéreo primero: se usa el canal por el que llega el audio (izquierdo o derecho)
@@ -176,6 +182,8 @@ public final class MotorDigitales {
                     linea.start();
                     FuenteTarjeta ft = new FuenteTarjeta(linea, tasa, canales);
                     ft.canal = canal;
+                    System.out.println("[Digitales] Entrada abierta: " + (mixer != null ? nombre : "la de Windows por defecto")
+                            + " · " + tasa + " Hz · " + (canales == 2 ? "estéreo" : "mono") + " · canal " + (canal == null ? CANAL : canal));
                     return ft;
                 } catch (Exception e) { ultimo = e; }
             }
