@@ -2598,8 +2598,24 @@ class VentanaDigitales extends JFrame {
         JComboBox<String> canEnt = ConfigAudio.comboCanal(canalEntrada()), canSal = ConfigAudio.comboCanal(canalSalida());
         canEnt.setToolTipText("Canal de la entrada: Mono, Izquierdo, Derecho o Automático (el que más suena)");
         canSal.setToolTipText("Canal de la salida: Mono, Izquierdo, Derecho o Automático (por los dos)");
+        // 2.27: «Probar el audio»: escucha todas las entradas a la vez y hace una prueba de transmisión de 5 s
+        JButton btnProbarAudio = boton("PROBAR EL AUDIO…");
+        btnProbarAudio.setToolTipText("Escucha todas las entradas a la vez (la que se mueve es la de la emisora) y hace una prueba de transmisión de 5 s");
+        btnProbarAudio.addActionListener(ev -> {
+            String[] r = PruebaAudio.abrir(d, entrada.getSelectedIndex() <= 0 ? "" : (String) entrada.getSelectedItem(),
+                    salida.getSelectedIndex() <= 0 ? "" : (String) salida.getSelectedItem());
+            if (r == null) return;
+            for (Object[] par : new Object[][]{{entrada, r[0]}, {salida, r[1]}}) {
+                @SuppressWarnings("unchecked") JComboBox<String> c = (JComboBox<String>) par[0];
+                String v = (String) par[1];
+                if (v.isEmpty()) c.setSelectedIndex(0);
+                else { boolean hay = false; for (int i = 0; i < c.getItemCount(); i++) if (v.equals(c.getItemAt(i))) hay = true; if (!hay) c.addItem(v); c.setSelectedItem(v); }
+            }
+            try { sNivel.setValue(Integer.parseInt(r[2])); } catch (Exception ignored) { }
+        });
         rg.gridx = 0; rg.gridy = 0; rg.weighty = 0;
         raiz.add(caja("SONIDO (la tarjeta de la emisora)", columna(
+                btnProbarAudio,
                 fila("Entrada (lo que se oye)", dosCombos(entrada, canEnt)),
                 fila("Salida (lo que se transmite)", dosCombos(salida, canSal)),
                 lbl("<html><span style='color:#8fa6c8'>Es el audio de la emisora en uso («" + AudioEmisora.nombre() + "»): el mismo que «Archivo → Configurar audio».<br>"

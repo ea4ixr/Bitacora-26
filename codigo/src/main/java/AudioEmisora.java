@@ -32,6 +32,8 @@ final class AudioEmisora {
 
     static void olvidarCache() { cache.clear(); }
 
+    private static ControlEmisora.EmisoraConfig enUsoAhora() { return ControlEmisora.emisoraActiva(); }
+
     static String clave(ControlEmisora.EmisoraConfig e) { return e.nombre.toUpperCase().replaceAll("[^A-Z0-9]", "_"); }
     private static String k(ControlEmisora.EmisoraConfig e, String campo) { return "AUDIO_EMISORA_" + clave(e) + "_" + campo; }
 
@@ -163,6 +165,7 @@ final class AudioEmisora {
      * El audio de una emisora (null = la que está en uso; se puede cambiar en la lista).
      * recienAnadida: viene de «Añadir mi emisora» (se propone la tarjeta que parece de la emisora).
      */
+    @SuppressWarnings("unchecked")
     static void abrir(Window padre, ControlEmisora.EmisoraConfig deEsta, boolean recienAnadida) {
         List<ControlEmisora.EmisoraConfig> emisoras = ControlEmisora.listaEmisoras();
         ControlEmisora.EmisoraConfig enUso = deEsta != null ? deEsta : ControlEmisora.emisoraActiva();
@@ -182,6 +185,21 @@ final class AudioEmisora {
         g.fill = GridBagConstraints.HORIZONTAL;
         JLabel aviso = new JLabel(" ");
         aviso.setForeground(new Color(200, 140, 0));
+        // 2.27: «Probar el audio» (recibir y transmitir), con la emisora que está en uso
+        JButton btnProbar = new JButton("Probar el audio…");
+        btnProbar.setFont(btnProbar.getFont().deriveFont(Font.BOLD));
+        btnProbar.addActionListener(ev -> {
+            String[] r = PruebaAudio.abrir(SwingUtilities.getWindowAncestor(p), elegido(combos[0]), elegido(combos[2]));
+            if (r == null) return;
+            for (int[] par : new int[][]{{0, 0}, {2, 1}}) {
+                JComboBox<String> c = combos[par[0]];
+                String v = r[par[1]];
+                if (v.isEmpty()) c.setSelectedIndex(0);
+                else { boolean hay = false; for (int i = 0; i < c.getItemCount(); i++) if (v.equals(c.getItemAt(i))) hay = true; if (!hay) c.addItem(v); c.setSelectedItem(v); }
+            }
+            try { guardarNivelTx(Integer.parseInt(r[2])); } catch (Exception ignored) { }
+            aviso.setText("Elegido en la prueba. Pulsa Aceptar para guardarlo.");
+        });
         Runnable rellenar = () -> {
             ControlEmisora.EmisoraConfig e = emisoras.isEmpty() ? null : emisoras.get(Math.max(0, cbEmisora.getSelectedIndex()));
             String ent = entradaDe(e), sal = salidaDe(e);
@@ -213,6 +231,11 @@ final class AudioEmisora {
                 y++;
             }
             g.gridx = 0; g.gridy = y++; g.gridwidth = 3; p.add(aviso, g);
+            boolean esLaDeUso = e == null || enUsoAhora() == null || clave(enUsoAhora()).equals(clave(e));
+            btnProbar.setEnabled(esLaDeUso);
+            btnProbar.setToolTipText(esLaDeUso ? "Escucha todas las entradas a la vez y hace una prueba de transmisión de 5 s"
+                    : "Solo con la emisora que está en uso (cámbiala con su pestaña)");
+            g.gridy = y++; g.fill = GridBagConstraints.NONE; p.add(btnProbar, g); g.gridy = y++; g.fill = GridBagConstraints.HORIZONTAL;
             p.add(new JLabel("<html><span style='color:gray'>Elige la tarjeta de sonido que va a ESTA emisora (la de la propia emisora,<br>"
                     + "normalmente «USB Audio CODEC», o la del interfaz externo). Cada emisora guarda la suya:<br>"
                     + "al cambiar de emisora en uso, cambia sola. Lo usan DIGITALES (FT8, FT4, RTTY), CW, WSPR y la cascada de audio.<br>"

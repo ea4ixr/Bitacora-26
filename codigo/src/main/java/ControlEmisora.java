@@ -69,7 +69,14 @@ public class ControlEmisora {
 
     ControlEmisora(LibroGuardiaUI app) {
         this.app = app;
+        actual = this;
     }
+
+    /** 2.27: el control de la emisora del programa (para «Probar el audio»). */
+    static volatile ControlEmisora actual;
+    boolean catConectado() { return app.catConectado; }
+    boolean transmitiendoAhora() { return emisoraTransmitiendo; }
+    boolean bandaCB() { return esBandaCB(); }
 
     // ======================= EMISORAS CONFIGURADAS (Configuración > Emisoras) =======================
     // Versión 1.49: todas las emisoras, con conexión directa (sin OmniRig). Las que no están probadas con la emisora
@@ -3004,6 +3011,61 @@ public class ControlEmisora {
             }
         }
         return -1;
+    }
+
+    /**
+     * 2.27: «Probar el audio» → bajar la potencia a 10 W para la prueba de transmisión, con las mismas órdenes que ACOPLAR.
+     * Devuelve {1 si ha bajado (o ya estaba a 10 W o menos), potencia de antes (-1 = no se sabe)}; {0, -1} si no se ha podido
+     * (sin CAT, modelo sin orden de potencia o no se ha podido comprobar): entonces la baja el usuario a mano.
+     * Se llama fuera del hilo de Swing.
+     */
+    int[] bajarPotenciaPrueba() throws InterruptedException {
+        EmisoraConfig em = emisoraActiva();
+        if (!app.catConectado || em == null) return new int[]{0, -1};
+        String m = em.modelo;
+        RigDirecto.Familia f = RigDirecto.familia(m);
+        if (f == RigDirecto.Familia.ICOM && RigDirecto.icomConMandos(m)) {
+            JSlider sp = slPotencia;
+            int antes = sp != null && sp.getClientProperty("usadoMs") != null ? sp.getValue() : -1;   // nivel 0-255
+            int n10 = Math.round(POTENCIA_ACOPLAR * 255f / vatiosMaxIcom(m));
+            if (antes < 0 || antes > n10) {
+                int[] n = bcdNivel(n10);
+                ordenIcomAcoplar("Potencia " + POTENCIA_ACOPLAR + " W (probar el audio)", m, 0x14, 0x0A, n[0], n[1]);
+                Thread.sleep(600);
+            }
+            return new int[]{1, antes};
+        }
+        if ((f == RigDirecto.Familia.KENWOOD || f == RigDirecto.Familia.YAESU) && !m.contains("FTX-1")) {
+            int antes = leerPotencia();
+            if (antes < 0) return new int[]{0, -1};
+            if (antes > POTENCIA_ACOPLAR) {
+                ordenTextoAcoplar("Potencia " + POTENCIA_ACOPLAR + " W (probar el audio)", String.format("PC%03d;", POTENCIA_ACOPLAR));
+                Thread.sleep(400);
+                int ahora = leerPotencia();
+                if (ahora < 0 || ahora > POTENCIA_ACOPLAR) {
+                    ordenTextoAcoplar("Potencia otra vez a " + antes + " W", String.format("PC%03d;", antes));
+                    return new int[]{0, -1};
+                }
+            }
+            return new int[]{1, antes};
+        }
+        return new int[]{0, -1};
+    }
+
+    /** 2.27: después de la prueba, la potencia que había (si se sabe y se había bajado). */
+    void volverPotenciaPrueba(int antes) {
+        EmisoraConfig em = emisoraActiva();
+        if (!app.catConectado || em == null || antes < 0) return;
+        String m = em.modelo;
+        RigDirecto.Familia f = RigDirecto.familia(m);
+        if (f == RigDirecto.Familia.ICOM && RigDirecto.icomConMandos(m)) {
+            if (antes > Math.round(POTENCIA_ACOPLAR * 255f / vatiosMaxIcom(m))) {
+                int[] n = bcdNivel(antes);
+                ordenIcomAcoplar("Potencia otra vez (probar el audio)", m, 0x14, 0x0A, n[0], n[1]);
+            }
+        } else if (antes > POTENCIA_ACOPLAR) {
+            ordenTextoAcoplar("Potencia otra vez a " + antes + " W", String.format("PC%03d;", antes));
+        }
     }
 
     /** ¿Lo último que dijo la emisora del acoplador es «sintonizando»? */
