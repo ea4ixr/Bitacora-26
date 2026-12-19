@@ -264,8 +264,10 @@ final class RigDirecto implements RigCat {
     /**
      * 2.27: ¿Manda esta emisora su propia pantalla de espectro por el cable (CI-V 27 00)?
      * Según los manuales de Icom: IC-7300, IC-7300MK2, IC-705, IC-9700, IC-7610, IC-905, IC-7760 e IC-7851.
+     * Y la Kenwood TS-890S (su bandscope por COM/USB con DD0 5 → DD4).
      */
     static boolean tieneEspectro(String m) {
+        if (m != null && m.contains("TS-890") && familia(m) == Familia.KENWOOD) return true;   // 2.27: DD0 5 / DD4, a 115200
         if (m == null || familia(m) != Familia.ICOM) return false;
         for (String x : new String[]{"IC-7300", "IC-705", "IC-9700", "IC-7610", "IC-905", "IC-7760", "IC-7851"}) if (m.contains(x)) return true;
         return false;
@@ -632,6 +634,7 @@ final class RigDirecto implements RigCat {
         for (String r : completas) {
             if (r.length() < 3 || r.startsWith("?")) continue;
             ultimaRespuestaMs = System.currentTimeMillis();
+            if (r.startsWith("DD4")) { EspectroIcom.tramaKenwood(r); continue; }   // 2.27: bandscope de la TS-890S (no va al registro: llegan muchas)
             if (r.startsWith("IF")) { leerIf(r); continue; }
             if (yaesu && r.length() == 4 && r.startsWith("TX")) tx = r.charAt(2) != '0';
             if (pf.txPorTq && r.length() == 4 && r.startsWith("TQ")) { tx = r.charAt(2) == '1'; continue; }

@@ -4722,7 +4722,13 @@ public class ControlEmisora {
 
     /** ¿Se puede pedir el espectro a la emisora en uso? (Icom por el CAT directo, ya conectado) */
     private boolean espectroPosible(EmisoraConfig em) {
-        return em != null && app.catConectado && em.directa() && RigDirecto.familia(em.modelo) == RigDirecto.Familia.ICOM;
+        return em != null && app.catConectado && em.directa()
+                && (RigDirecto.familia(em.modelo) == RigDirecto.Familia.ICOM || esTs890(em));
+    }
+
+    /** 2.27: la Kenwood TS-890S manda su bandscope por el CAT (DD0 5 → DD4). */
+    private static boolean esTs890(EmisoraConfig em) {
+        return em != null && em.modelo.contains("TS-890") && RigDirecto.familia(em.modelo) == RigDirecto.Familia.KENWOOD;
     }
 
     /** Pide a la emisora que mande su espectro (se repite si deja de llegar). */
@@ -4730,6 +4736,11 @@ public class ControlEmisora {
         EmisoraConfig em = emisoraActiva();
         espectroPedidoMs = System.currentTimeMillis();
         if (!espectroPosible(em)) return;
+        if (esTs890(em)) {   // 2.27: «DD05;» = bandscope por COM/USB, sin el AI (unas 3 veces por segundo)
+            ordenesCat.add(rig -> rig.orden("DD05;"));
+            System.out.println("[Cascada] Espectro de la emisora pedido a " + em.modelo + " (DD05, " + em.baudios + " baudios)");
+            return;
+        }
         byte[][] tramas = EspectroIcom.encender(direccionCiv(em.modelo));
         ordenesCat.add(rig -> { for (byte[] t : tramas) rig.ordenBytes(t); });
         System.out.println("[Cascada] Espectro de la emisora pedido a " + em.modelo + String.format(" (CI-V %02Xh, %d baudios)", direccionCiv(em.modelo), em.baudios));
@@ -4742,8 +4753,11 @@ public class ControlEmisora {
         ultimoEspectro = null;
         EmisoraConfig em = emisoraActiva();
         if (espectroPosible(em)) {
-            byte[] t = EspectroIcom.apagar(direccionCiv(em.modelo));
-            ordenesCat.add(rig -> rig.ordenBytes(t));
+            if (esTs890(em)) ordenesCat.add(rig -> rig.orden("DD00;"));
+            else {
+                byte[] t = EspectroIcom.apagar(direccionCiv(em.modelo));
+                ordenesCat.add(rig -> rig.ordenBytes(t));
+            }
         }
         System.out.println("[Cascada] Espectro de la emisora parado (" + EspectroIcom.tramasRecibidas + " tramas recibidas)");
     }
@@ -4761,14 +4775,14 @@ public class ControlEmisora {
         double hzPunto = (e.hasta - e.desde) / (double) v.length;
         int[] orden = v.clone();
         java.util.Arrays.sort(orden);
-        float fondo = orden[(int) (orden.length * 0.3)] * DB_POR_PUNTO - 6f;   // fuera de lo que manda la emisora: por debajo del ruido
+        float fondo = orden[(int) (orden.length * 0.3)] * e.dbPorPunto - 6f;   // fuera de lo que manda la emisora: por debajo del ruido
         for (int x = 0; x < w; x++) {
             double hz = dial + vista + (x + 0.5 - w / 2.0) * ancho / w;
             double k = (hz - e.desde) / hzPunto - 0.5;
             if (k < -0.5 || k > v.length - 0.5) { linea[x] = fondo; continue; }
             int k0 = Math.max(0, Math.min(v.length - 1, (int) Math.floor(k))), k1 = Math.min(v.length - 1, k0 + 1);
             double t = Math.max(0, Math.min(1, k - k0));
-            linea[x] = (float) ((v[k0] * (1 - t) + v[k1] * t) * DB_POR_PUNTO);
+            linea[x] = (float) ((v[k0] * (1 - t) + v[k1] * t) * e.dbPorPunto);
         }
         return linea;
     }
@@ -4928,22 +4942,33 @@ public class ControlEmisora {
                 if (!llega && ahoraMs - espectroPedidoMs > 4000) {
                     pedirEspectroEmisora();
                     if (espectroPosible(emF) && EspectroIcom.ultimaTramaMs == 0 && ahoraMs - espectroPedidoMs < 100)
-                        panelCascada.setAviso("La " + emF.modelo + " no manda su espectro. En la emisora: MENU → SET → Conectores → "
+                        panelCascada.setAviso(esTs890(emF)
+                                ? "La TS-890S no manda su espectro. En la emisora: que se vea el bandscope en la pantalla y el menú 7-01 "
+                                + "(Baud Rate, Virtual Standard COM) a 115200; y en Bitácora 26, 115200 baudios"
+                                : "La " + emF.modelo + " no manda su espectro. En la emisora: MENU → SET → Conectores → "
                                 + "CI-V → CI-V USB Port = Unlink from [REMOTE] y CI-V USB Baud Rate = 115200 (y en Bitácora 26, 115200 baudios)");
                 }
                 // 2.25: el SPAN de la emisora, al ancho de la cascada (al abrirla, al conectar el CAT y al cambiar el ancho)
                 if (!espectroPosible(emF)) spanMandado = 0;
                 else {
                     long quiero = EspectroIcom.spanPara(panelCascada.anchoHz() / 2);
+                    if (esTs890(emF)) quiero = -(long) panelCascada.anchoHz();   // 2.27: la TS-890S, con su BS4 (ancho total)
                     if (quiero != spanMandado) {
                         spanMandado = quiero;
-                        byte[] t = EspectroIcom.span(direccionCiv(emF.modelo), quiero);
-                        ordenesCat.add(rig -> rig.ordenBytes(t));
-                        System.out.println("[Cascada] SPAN de la emisora: ±" + (quiero / 1000.0) + " kHz (cascada de " + (int) (panelCascada.anchoHz() / 1000) + " kHz)");
+                        if (esTs890(emF)) {
+                            String o = EspectroIcom.spanKenwood(panelCascada.anchoHz());
+                            ordenesCat.add(rig -> rig.orden(o));
+                            System.out.println("[Cascada] SPAN de la TS-890S: " + o + " (cascada de " + (int) (panelCascada.anchoHz() / 1000) + " kHz)");
+                        } else {
+                            byte[] t = EspectroIcom.span(direccionCiv(emF.modelo), quiero);
+                            ordenesCat.add(rig -> rig.ordenBytes(t));
+                            System.out.println("[Cascada] SPAN de la emisora: ±" + (quiero / 1000.0) + " kHz (cascada de " + (int) (panelCascada.anchoHz() / 1000) + " kHz)");
+                        }
                     }
                 }
                 EspectroIcom.Espectro esp = ultimoEspectro;
-                String fijo = esp != null && !esp.centrado ? " · la emisora está en FIX: pon CENTER en su espectro para que siga el dial" : "";
+                String fijo = esp != null && !esp.centrado ? (esTs890(emF) ? " · la emisora está en FIXED: pon CENTER en su bandscope para que siga el dial"
+                        : " · la emisora está en FIX: pon CENTER en su espectro para que siga el dial") : "";
                 String rango = esp == null ? "" : String.format(java.util.Locale.GERMANY, " · la emisora manda %,.3f – %,.3f MHz", esp.desde / 1e6, esp.hasta / 1e6);
                 panelCascada.setPie((emF != null ? emF.nombre + " · " : "") + "espectro de la emisora · ±"
                         + (int) (panelCascada.anchoHz() / 2000) + " kHz" + rango + fijo + (app.catConectado ? "" : " · sin CAT") + notaAuto(emF));
@@ -5192,7 +5217,7 @@ public class ControlEmisora {
                     + "si no, el RTL-SDR; y si no hay RTL-SDR, el audio de la emisora.");
             JToggleButton tSdr = new JToggleButton("RTL-SDR (IF OUT)"), tAudio = new JToggleButton("Audio");
             JToggleButton tEmi = new JToggleButton("Espectro de la emisora");   // 2.24: Icom con pantalla, por el CAT directo
-            boolean icom = RigDirecto.familia(em.modelo) == RigDirecto.Familia.ICOM;
+            boolean icom = RigDirecto.familia(em.modelo) == RigDirecto.Familia.ICOM || esTs890(em);   // 2.27: también la TS-890S
             tEmi.setToolTipText(icom ? "La cascada sale de la pantalla de espectro de la " + em.modelo + " (sin RTL-SDR). Necesita el CAT directo; "
                     + "en la emisora: CI-V USB Port = Unlink from [REMOTE] y 115200 baudios."
                     : "Solo para emisoras Icom con pantalla de espectro, conectadas con el CAT directo");

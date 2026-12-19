@@ -17,8 +17,13 @@ final class EspectroIcom {
         final int[] valores;
         final boolean fueraDeRango;
         final boolean centrado;   // 2.25: modo CENTER de la emisora (el SPAN solo vale en ese modo)
+        final float dbPorPunto;   // 2.27: Icom 0,5 dB por punto; Kenwood TS-890S 100/140 dB
         Espectro(long desde, long hasta, int[] valores, boolean fuera, boolean centrado) {
+            this(desde, hasta, valores, fuera, centrado, 0.5f);
+        }
+        Espectro(long desde, long hasta, int[] valores, boolean fuera, boolean centrado, float dbPorPunto) {
             this.desde = desde; this.hasta = hasta; this.valores = valores; this.fueraDeRango = fuera; this.centrado = centrado;
+            this.dbPorPunto = dbPorPunto;
         }
     }
 
@@ -120,6 +125,65 @@ final class EspectroIcom {
         long f = hz;
         for (int k = 0; k < 5; k++) { int u = (int) (f % 10); f /= 10; int dd = (int) (f % 10); f /= 10; d[3 + k] = (dd << 4) | u; }
         return civ(dir, d);
+    }
+
+    // ------------------------------------------------------------------ 2.27: Kenwood TS-890S (texto, a 115200)
+    // Con «DD05;» (DD0 = 5: por COM/USB, sin el AI) la emisora manda su bandscope unas 3 veces por segundo:
+    //   DD4 pp m fffffffffff ggggggggggg o;   (trozo 00: modo 0 centro / 1 fijo / 2 scroll; centro: SPAN y centro; si no: bordes; o = fuera de rango)
+    //   DD4 pp + 40 cifras hex;               (trozos con 20 puntos: 00 = arriba, 0 dB; 8C = -100 dB)
+    // El manual no deja claro si los trozos de puntos empiezan en 00 o en 01: se juntan en orden hasta la cabecera siguiente.
+    private static long kDesde, kHasta;
+    private static boolean kCentrado, kFuera, kCabecera = false;
+    private static final java.util.TreeMap<Integer, int[]> kTrozos = new java.util.TreeMap<>();
+
+    /** Una respuesta «DD4…;» de la TS-890S. */
+    static synchronized void tramaKenwood(String r) {
+        ultimaTramaMs = System.currentTimeMillis();
+        tramasRecibidas++;
+        String d = r.endsWith(";") ? r.substring(0, r.length() - 1) : r;
+        if (d.length() < 6) return;
+        int trozo;
+        try { trozo = Integer.parseInt(d.substring(3, 5)); } catch (NumberFormatException ex) { return; }
+        String resto = d.substring(5);
+        if (resto.length() == 40 && resto.matches("[0-9A-Fa-f]{40}")) {   // 20 puntos
+            if (!kCabecera) return;
+            int[] v = new int[20];
+            for (int k = 0; k < 20; k++) v[k] = Math.max(0, 140 - Integer.parseInt(resto.substring(2 * k, 2 * k + 2), 16));   // 140 = lo más fuerte
+            kTrozos.put(trozo, v);
+            return;
+        }
+        if (resto.length() >= 23 && resto.substring(0, 23).matches("\\d{23}")) {   // cabecera: modo + 2 frecuencias de 11 cifras (+ fuera de rango)
+            enviarKenwood();
+            int modo = resto.charAt(0) - '0';
+            long f1 = Long.parseLong(resto.substring(1, 12)), f2 = Long.parseLong(resto.substring(12, 23));
+            kFuera = resto.length() > 23 && resto.charAt(23) == '1';
+            kCentrado = modo == 0;
+            if (kCentrado) { kDesde = f2 - f1 / 2; kHasta = f2 + f1 / 2; } else { kDesde = f1; kHasta = f2; }
+            kCabecera = true;
+        }
+    }
+
+    /** Con la cabecera siguiente, se manda el barrido que se había juntado. */
+    private static void enviarKenwood() {
+        if (!kCabecera || (kTrozos.isEmpty() && !kFuera)) { kTrozos.clear(); return; }
+        int[] v = new int[kTrozos.size() * 20];
+        int i = 0;
+        for (int[] t : kTrozos.values()) { System.arraycopy(t, 0, v, i, 20); i += 20; }
+        kTrozos.clear();
+        java.util.function.Consumer<Espectro> o = oyente;
+        if (o != null && kHasta > kDesde) {
+            try { o.accept(new Espectro(kDesde, kHasta, v, kFuera, kCentrado, 100f / 140f)); } catch (Throwable ex) { System.err.println("[Espectro Kenwood] " + ex); }
+        }
+    }
+
+    /** 2.27: los SPAN de la TS-890S (BS4: ancho total en Hz). */
+    static final long[] SPANS_TS890 = {5000, 10000, 25000, 50000, 100000, 200000, 500000};
+
+    /** El BS4 más pequeño que llena el ancho total de la cascada. */
+    static String spanKenwood(double anchoHz) {
+        int k = SPANS_TS890.length - 1;
+        for (int i = 0; i < SPANS_TS890.length; i++) if (SPANS_TS890[i] >= anchoHz - 1) { k = i; break; }
+        return "BS4" + k + ";";
     }
 
     /** Trama para que deje de mandarlo (el espectro de su pantalla sigue). */
