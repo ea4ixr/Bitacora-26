@@ -161,7 +161,11 @@ public class ControlEmisora {
 
     private boolean panelEs570 = false;
     private boolean panelEs891 = false;
-    private boolean panelYaesuGen = false;   // Yaesu de CAT nuevo que no es la FT-891: panel con las órdenes comprobadas
+    private boolean panelYaesuGen = false;
+    /** 2.25: la emisora del panel es una FTX-1 (potencia PC1/PC2, acoplar AC103, ANT por EX030704, ROE con RM6). */
+    private volatile boolean panelFtx1 = false;
+    /** 2.25: FTX-1: 1 = cabeza Field (0,5-10 W), 2 = con el SPA-1 (5-100 W); 0 = aún no se sabe. */
+    private volatile int ftx1Cabeza = 0;   // Yaesu de CAT nuevo que no es la FT-891: panel con las órdenes comprobadas
     private boolean panelKenwoodNuevo = false;   // TS-590 / TS-2000 / TS-480: "AG0xxx;" y "SQ0xxx;"
     private String panelModelo = "";
     // Yaesu FT-891: anchos de filtro (orden SH, la opción 01 es el primer valor) y desplazamiento IF (orden IS)
@@ -1799,11 +1803,85 @@ public class ControlEmisora {
      * RA0x (ATT), PA0x (PRE), NB0x, NR0x, BC0x (no en la FT-450), PR0x (solo donde es así), VX, BI, KS, LK.
      * Los filtros, el CONTOUR y el medidor se manejan en la emisora (cada modelo los pide de una forma).
      */
+    /**
+     * 2.25: potencia de la FTX-1 (según Hamlib, ftx1_audio.c): «PC1nnn;» con la cabeza Field (1-10 W)
+     * y «PC2nnn;» con el SPA-1 (5-100 W). Contesta «PC1005;», «PC2050;» o «PC10.5;».
+     */
+    private JPanel mandoPotenciaFtx1() {
+        JPanel fila = mandoEmisora("PWR", "Potencia de salida (FTX-1: 1-10 W con la cabeza Field, 5-100 W con el SPA-1)", 1, 100,
+                v -> v + " W", v -> ftx1Cabeza == 2 ? String.format("PC2%03d;", Math.max(5, v)) : String.format("PC1%03d;", Math.min(10, Math.max(1, v))));
+        JSlider sl = sliderDe(fila);
+        lectoresEmisora.put("PC", carga -> {   // en lugar del lector normal: lleva delante 1 o 2 (la cabeza)
+            if (carga.isEmpty() || (carga.charAt(0) != '1' && carga.charAt(0) != '2')) return;
+            int cab = carga.charAt(0) - '0';
+            double w;
+            try { w = Double.parseDouble(carga.substring(1)); } catch (NumberFormatException ex) { return; }
+            ftx1Cabeza = cab;
+            ultimaPotencia = (int) Math.round(w);
+            ultimaPotenciaMs = System.currentTimeMillis();
+            if (sl == null || recienUsado(sl)) return;
+            ponerDesdeEmisora(() -> {
+                int min = cab == 2 ? 5 : 1, max = cab == 2 ? 100 : 10;
+                if (sl.getMinimum() != min || sl.getMaximum() != max) { sl.setMinimum(min); sl.setMaximum(max); }
+                sl.setValue(Math.max(min, Math.min(max, (int) Math.round(w))));
+                sl.putClientProperty("tocado", Boolean.TRUE);
+                sl.repaint();
+            });
+        });
+        return fila;
+    }
+
+    /**
+     * 2.25: FTX-1: ANT 1 / ANT 2 (menú EX030704, solo con el SPA-1), ACOPLAR (AC103: empieza a acoplar; la emisora
+     * transmite unos segundos) y la ROE al transmitir (RM6, 0-255, con la tabla de Hamlib).
+     */
+    private JPanel filaAntenaFtx1() {
+        JPanel f = new JPanel(new GridLayout(2, 3, 3, 4));
+        f.setOpaque(false);
+        JButton ant1 = botonCtrl("ANT 1"), ant2 = botonCtrl("ANT 2"), acoplar = botonCtrl("ACOPLAR");
+        ant1.setToolTipText("Antena 1 (FTX-1 con el SPA-1: menú HF ANT SELECT)");
+        ant2.setToolTipText("Antena 2 (FTX-1 con el SPA-1: menú HF ANT SELECT)");
+        acoplar.setToolTipText("Acoplar: la emisora transmite unos segundos con el acoplador elegido en su menú (interno o externo)");
+        ant1.addActionListener(e -> { if (emisoraConOrdenesDsp()) ordenDirecta("ANT 1", "EX0307040;"); });
+        ant2.addActionListener(e -> { if (emisoraConOrdenesDsp()) ordenDirecta("ANT 2", "EX0307041;"); });
+        acoplar.addActionListener(e -> {
+            if (!emisoraConOrdenesDsp()) return;
+            int r = JOptionPane.showConfirmDialog(app, "<html><div style='width:320px'>La FTX-1 va a <b>transmitir unos segundos</b> para acoplar.<br><br>"
+                    + "Mira que la frecuencia esté libre y baja la potencia si hace falta.</div></html>", "Acoplar", JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE);
+            if (r == JOptionPane.OK_OPTION) ordenDirecta("Acoplar", "AC103;");
+        });
+        for (JButton b : new JButton[]{ant1, ant2, acoplar}) { b.setFont(new Font("Arial", Font.BOLD, 10)); b.setMargin(new Insets(5, 0, 5, 0)); controlesSoloCat.add(b); f.add(b); }
+        medidorRoe = new MedidorS(10);
+        lblRoe = new JLabel("—");
+        lblRoe.setFont(new Font("Arial", Font.BOLD, 10));
+        lblRoe.setForeground(new Color(200, 220, 255));
+        JLabel nRoe = new JLabel("ROE");
+        nRoe.setFont(new Font("Arial", Font.BOLD, 10));
+        nRoe.setForeground(new Color(143, 166, 200));
+        JPanel filaRoe = new JPanel(new BorderLayout(6, 0));
+        filaRoe.setOpaque(false);
+        filaRoe.add(nRoe, BorderLayout.WEST);
+        filaRoe.add(medidorRoe, BorderLayout.CENTER);
+        filaRoe.add(lblRoe, BorderLayout.EAST);
+        filaRoe.setToolTipText("ROE al transmitir (la lee de la emisora mientras transmites)");
+        f.add(filaRoe);
+        return f;
+    }
+
+    /** 2.25: ROE de la FTX-1 a partir de RM6 (0-255), con la tabla de Hamlib (ftx1.h, FTX1_SWR_CAL). */
+    static double roeFtx1(int v) {
+        int[] x = {12, 39, 65, 89, 242};
+        double[] y = {1.0, 1.35, 1.5, 2.0, 5.0};
+        if (v <= x[0]) return 1.0;
+        for (int i = 1; i < x.length; i++) if (v <= x[i]) return y[i - 1] + (y[i] - y[i - 1]) * (v - x[i - 1]) / (double) (x[i] - x[i - 1]);
+        return 9.9;
+    }
+
     private JPanel crearPanelYaesu(String modelo) {
         String corto = modeloCorto(modelo);
         boolean sq100 = modelo.contains("991") || modelo.contains("FTDX10") || modelo.contains("FTDX101") || modelo.contains("FT-710");
         boolean mg100 = modelo.contains("991") || modelo.contains("DX1200") || modelo.contains("DX3000") || modelo.contains("FTDX10")
-                || modelo.contains("FTDX101") || modelo.contains("FT-710");
+                || modelo.contains("FTDX101") || modelo.contains("FT-710") || modelo.contains("FTX-1");
         // Potencia: solo donde Hamlib la da en vatios (5-100; 5-200 en la FTDX101MP)
         int pwrMax = modelo.contains("FTDX101MP") ? 200
                 : (modelo.contains("991") || modelo.contains("FT-950") || modelo.contains("DX1200") || modelo.contains("DX3000")
@@ -1819,7 +1897,8 @@ public class ControlEmisora {
         JPanel mandos = new JPanel(new GridLayout(4, 2, 14, 3));
         mandos.setOpaque(false);
         mandos.add(mandoEmisora("AF", "Volumen", 0, 255, pct, v -> String.format("AG0%03d;", v)));
-        if (pwrMax > 0) mandos.add(mandoEmisora("PWR", "Potencia de salida (la " + corto + " baja hasta 5 W)", 5, pwrMax, v -> v + " W", v -> String.format("PC%03d;", v)));
+        if (modelo.contains("FTX-1")) mandos.add(mandoPotenciaFtx1());
+        else if (pwrMax > 0) mandos.add(mandoEmisora("PWR", "Potencia de salida (la " + corto + " baja hasta 5 W)", 5, pwrMax, v -> v + " W", v -> String.format("PC%03d;", v)));
         else mandos.add(mandoNoDisponible("PWR", noTiene));
         mandos.add(mandoEmisora("RF", "Ganancia de RF", 0, 255, pct, v -> String.format("RG0%03d;", v)));
         if (mg100) mandos.add(mandoEmisora("MIC", "Ganancia del micrófono", 0, 100, v -> v + "", v -> String.format("MG%03d;", v)));
@@ -1869,14 +1948,18 @@ public class ControlEmisora {
             filtroY.add(pShift);
             refrescarAnchoYaesu();
         }
-        JLabel nota = new JLabel("<html>" + corto + (filtroY != null ? " · CONTOUR y medidor se manejan en la emisora.</html>"
+        JLabel nota = new JLabel("<html>" + corto + (modelo.contains("FTX-1") ? " · filtros y CONTOUR se manejan en la emisora (FTX-1: en pruebas).</html>"
+                : filtroY != null ? " · CONTOUR y medidor se manejan en la emisora.</html>"
                 : " · filtros, CONTOUR y medidor se manejan en la emisora.</html>"));
         nota.setFont(new Font("Arial", Font.PLAIN, 10));
         nota.setForeground(new Color(143, 166, 200));
         java.util.List<JComponent> bloquesY = new ArrayList<>(java.util.List.of(mandos));
         if (filtroY != null) bloquesY.addAll(java.util.List.of((JComponent) Box.createVerticalStrut(5), rotuloSeccion("FILTRO"), (JComponent) Box.createVerticalStrut(2), filtroY));
         bloquesY.addAll(java.util.List.of((JComponent) Box.createVerticalStrut(5), rotuloSeccion("FUNCIONES"), (JComponent) Box.createVerticalStrut(2),
-                funciones, (JComponent) Box.createVerticalStrut(4), nota));
+                funciones));
+        if (modelo.contains("FTX-1")) bloquesY.addAll(java.util.List.of((JComponent) Box.createVerticalStrut(5), rotuloSeccion("ANTENA Y ACOPLADOR"),
+                (JComponent) Box.createVerticalStrut(2), filaAntenaFtx1()));
+        bloquesY.addAll(java.util.List.of((JComponent) Box.createVerticalStrut(4), nota));
         for (JComponent c : bloquesY) {
             c.setAlignmentX(Component.LEFT_ALIGNMENT);
             c.setMaximumSize(new Dimension(Integer.MAX_VALUE, c.getPreferredSize().height));
@@ -2197,6 +2280,16 @@ public class ControlEmisora {
             if (prefijo.equals("RM")) {   // "RMnvvvv": n = medidor elegido en la emisora (1 SWR, 2 COMP, 3 ALC)
                 String d = carga.replaceAll("[^0-9]", "");
                 if (d.isEmpty()) continue;
+                if (panelFtx1 && d.charAt(0) == '6' && d.length() >= 4) {   // 2.25: FTX-1, RM6 = ROE (0-255)
+                    int v = Integer.parseInt(d.substring(1, 4));
+                    double roe = roeFtx1(v);
+                    SwingUtilities.invokeLater(() -> {
+                        if (medidorRoe == null) return;
+                        medidorRoe.setNivel(Math.min(100, v * 100 / 255));
+                        lblRoe.setText(roe >= 9.9 ? "∞" : String.format(java.util.Locale.US, "%.1f", roe));
+                    });
+                    continue;
+                }
                 int cual = d.charAt(0) - '0';
                 if (cual >= 1 && cual <= 3 && btnMeter != null && !recienUsado(btnMeter)) {
                     SwingUtilities.invokeLater(() -> mostrarMeter(cual));
@@ -2345,7 +2438,11 @@ public class ControlEmisora {
                         consultaExtra = null;
                         orden = extra;
                     } else if (tx) {
-                        Thread.sleep(100);   // al transmitir no se pregunta nada
+                        if (panelFtx1 && ahora - ultimoEnvio > 300) {   // 2.25: FTX-1: la ROE (RM6) mientras transmite
+                            ultimoEnvio = ahora;
+                            consultarEmisora(rig, "RM6;");
+                        }
+                        Thread.sleep(100);   // al transmitir no se pregunta nada más
                         continue;
                     } else {
                         // Recepción: dos mandos (AF, PWR...), una tecla; y vuelta a empezar
@@ -3110,7 +3207,9 @@ public class ControlEmisora {
         panelEs570 = activaPanel != null && activaPanel.es570();
         panelEs891 = activaPanel != null && activaPanel.es891();
         // La FTX-1 (EN PRUEBAS) no lleva todavía el panel de mandos: sus órdenes llevan MAIN/SUB y aún no están comprobadas
-        panelYaesuGen = activaPanel != null && !panelEs891 && esYaesuNuevo(activaPanel.modelo) && !activaPanel.modelo.contains("FTX-1");
+        // 2.25: la FTX-1 ya lleva el panel de las Yaesu nuevas, con sus órdenes propias (potencia, acoplar, ANT y ROE; según Hamlib)
+        panelYaesuGen = activaPanel != null && !panelEs891 && esYaesuNuevo(activaPanel.modelo);
+        panelFtx1 = activaPanel != null && activaPanel.modelo.contains("FTX-1");
         panelModelo = activaPanel == null ? "" : activaPanel.modelo;
         panelKenwoodNuevo = esKenwoodNuevo(panelModelo);
         if (activaPanel != null && !activaPanel.conMandos()) {
