@@ -189,6 +189,9 @@ public class ControlEmisora {
     private JPanel panelEmisoraActual;
     private final java.util.List<JComponent> controlesPanelEmisora = new ArrayList<>();
 
+    /** 2.27: las emisoras de «Mis emisoras» (para el audio de cada una). */
+    static java.util.List<EmisoraConfig> listaEmisoras() { return cargarEmisoras(); }
+
     private static java.util.List<EmisoraConfig> cargarEmisoras() {
         java.util.List<EmisoraConfig> lista = new ArrayList<>();
         String guardado = LibroGuardiaUI.ConfigApp.get("EMISORAS", "");
@@ -402,6 +405,8 @@ public class ControlEmisora {
                 activa[0] = 0;
                 aplicarEmisoraActiva(dialogo, 0, nueva);
             }
+            // 2.27: su audio, en el momento (se propone la tarjeta que parece de la emisora)
+            try { AudioEmisora.abrir(dialogo, nueva, true); } catch (Throwable ex) { System.err.println("[Audio] " + ex); }
             pintarLista.run();
             jl.setSelectedIndex(lista.size() - 1);
         });
@@ -543,6 +548,8 @@ public class ControlEmisora {
                 activa[0] = 0;
                 aplicarEmisoraActiva(dialogo, 0, nueva);
             }
+            // 2.27: su audio, en el momento (se propone la tarjeta que parece de la emisora)
+            try { AudioEmisora.abrir(dialogo, nueva, true); } catch (Throwable ex) { System.err.println("[Audio] " + ex); }
             pintarLista.run();
             jl.setSelectedIndex(lista.size() - 1);
         });
@@ -4611,11 +4618,10 @@ public class ControlEmisora {
         return sinSdr.contains(claveCascada(e)) ? "AUDIO" : "SDR";
     }
 
-    /** 2.27: en automático, si no se ha elegido entrada para la cascada, se usa la de DIGITALES (la de la emisora). */
+    /** 2.27: la entrada de la cascada de audio: la elegida aquí a propósito o, si no, la del audio de la emisora (Archivo → Configurar audio). */
     private String entradaUsada(EmisoraConfig e) {
         String ent = entradaCascada(e);
-        if (ent.isBlank() && e != null && "AUTO".equals(fuenteElegida(e))) ent = LibroGuardiaUI.ConfigApp.get("DIGITALES_ENTRADA", "");
-        return ent;
+        return ent.isBlank() ? AudioEmisora.entradaDe(e) : ent;
     }
 
     /** 2.27: texto corto para el pie: qué ha elegido el automático y por qué. */
@@ -5114,7 +5120,7 @@ public class ControlEmisora {
         // Paso 1: de dónde sale la cascada de cada emisora (RTL-SDR por su FI, o el audio que sale de ella)
         java.util.List<EmisoraConfig> emisorasCas = cargarEmisoras();
         java.util.List<String> entradasSonido = new ArrayList<>();
-        entradasSonido.add("La de Windows por defecto");
+        entradasSonido.add("La del audio de la emisora");   // 2.27: Archivo → Configurar audio (antes: la de Windows por defecto)
         try { entradasSonido.addAll(digitales.MotorDigitales.entradas()); } catch (Throwable ignored) { }
         java.util.List<Object[]> filasFuente = new ArrayList<>();
         java.util.List<Runnable> guardarFuentes = new ArrayList<>();

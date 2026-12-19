@@ -3787,7 +3787,7 @@ public class LibroGuardiaUI extends JFrame {
         menuArchivo.add(itemExportarAdi);
         menuArchivo.addSeparator();
         JMenuItem itemAudio = new JMenuItem("Configurar audio...");
-        itemAudio.setToolTipText("Tarjeta de sonido de la emisora y canal (mono, izquierdo, derecho o automático) de la entrada y la salida");
+        itemAudio.setToolTipText("La tarjeta de sonido de cada emisora (entrada y salida): la usan DIGITALES, CW, WSPR y la cascada de audio");
         itemAudio.addActionListener(e -> ConfigAudio.abrir(this));
         menuArchivo.add(itemAudio);
         menuArchivo.addSeparator();

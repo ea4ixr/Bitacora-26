@@ -1368,7 +1368,7 @@ final class AprenderCw extends JDialog {
             try {
                 Llave n = switch (f) {
                     case "MIC" -> new Llave.Microfono(mic, inv, manip::contactos);
-                    case "EMISORA" -> new Llave.PitidoEmisora(LibroGuardiaUI.ConfigApp.get("DIGITALES_ENTRADA", ""), cfgI("TONO_EMISORA", 650), manip::contactos);
+                    case "EMISORA" -> new Llave.PitidoEmisora(AudioEmisora.entrada(), cfgI("TONO_EMISORA", 650), manip::contactos);
                     case "COM" -> Llave.puertoCom(puerto, manip::contactos);
                     default -> Llave.mandoUsb(manip::contactos);
                 };

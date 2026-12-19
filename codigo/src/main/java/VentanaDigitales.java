@@ -57,6 +57,8 @@ class VentanaDigitales extends JFrame {
 
     private final LibroGuardiaUI app;
     private final MotorDigitales motor;
+    /** 2.27: el audio (de la emisora en uso) con el que se está escuchando; si cambia, se coge el nuevo. */
+    private volatile String audioEnUso = "";
     private final Cascada cascada = new Cascada();
     // Parte de abajo según el modo: FT8/FT4 o RTTY (la cabecera de arriba es la misma)
     private final JPanel tarjetas = new JPanel(new CardLayout());
@@ -260,9 +262,9 @@ class VentanaDigitales extends JFrame {
                 SwingUtilities.invokeLater(() -> { desactivarTx(t); btnAfinar.setSelected(false); });
             }
         });
-        emisor.ponerSalida(LibroGuardiaUI.ConfigApp.get("DIGITALES_SALIDA", ""));
+        emisor.ponerSalida(AudioEmisora.salida());   // 2.27: el audio de la emisora en uso
         emisor.ponerCanalSalida(canalSalida());
-        sNivel.setValue(Math.max(0, Math.min(100, LibroGuardiaUI.ConfigApp.getInt("DIGITALES_NIVEL_TX", 60))));
+        sNivel.setValue(AudioEmisora.nivelTx());
         emisor.ponerNivelDb((sNivel.getValue() - 100) * 0.4);
         btnEscuchar = conmutador("ESCUCHAR", false);
         btnEscuchar.setFont(new Font("Arial", Font.BOLD, 14));
@@ -469,8 +471,8 @@ class VentanaDigitales extends JFrame {
     }
 
     /** Canales propios de DIGITALES (si no se han elegido, los de «Archivo → Configurar audio»). */
-    static String canalEntrada() { return LibroGuardiaUI.ConfigApp.get("DIGITALES_CANAL", LibroGuardiaUI.ConfigApp.get("AUDIO_CANAL", "AUTO")); }
-    static String canalSalida() { return LibroGuardiaUI.ConfigApp.get("DIGITALES_CANAL_SALIDA", LibroGuardiaUI.ConfigApp.get("AUDIO_CANAL_SALIDA", "AUTO")); }
+    static String canalEntrada() { return AudioEmisora.canalEntrada(); }   // 2.27: los de la emisora en uso
+    static String canalSalida() { return AudioEmisora.canalSalida(); }
 
     /** Abre la ventana de un modo que va aparte (WSPR...). Se llama por su nombre: si no está, no pasa nada. */
     private void abrirModoExtra(String clase) {
@@ -478,11 +480,11 @@ class VentanaDigitales extends JFrame {
             Class.forName(clase).getMethod("abrir", Window.class, String.class, String.class,
                             java.util.function.BiFunction.class, java.util.function.BiConsumer.class, java.util.function.LongConsumer.class,
                             String.class, EmisorDigitales.Ptt.class, String.class)
-                    .invoke(null, this, miGrid6(), LibroGuardiaUI.ConfigApp.get("AUDIO_ENTRADA", ""),
+                    .invoke(null, this, miGrid6(), AudioEmisora.entrada(),
                             (java.util.function.BiFunction<String, String, String>) LibroGuardiaUI.ConfigApp::get,
                             (java.util.function.BiConsumer<String, String>) LibroGuardiaUI.ConfigApp::put,
                             (java.util.function.LongConsumer) hz -> SwingUtilities.invokeLater(() -> irAFrecuencia(hz)),
-                            miIndicativo(), (EmisorDigitales.Ptt) this::ponerPtt, LibroGuardiaUI.ConfigApp.get("AUDIO_SALIDA", ""));
+                            miIndicativo(), (EmisorDigitales.Ptt) this::ponerPtt, AudioEmisora.salida());
         } catch (Throwable ex) {
             JOptionPane.showMessageDialog(this, "No se ha podido abrir: " + ex, "DIGITALES", JOptionPane.WARNING_MESSAGE);
         }
@@ -877,7 +879,7 @@ class VentanaDigitales extends JFrame {
             double db = (sNivel.getValue() - 100) * 0.4;
             emisor.ponerNivelDb(db);
             lNivel.setText(String.format(Locale.GERMANY, "%.0f dB", db));
-            if (!sNivel.getValueIsAdjusting()) LibroGuardiaUI.ConfigApp.putInt("DIGITALES_NIVEL_TX", sNivel.getValue());
+            if (!sNivel.getValueIsAdjusting()) AudioEmisora.guardarNivelTx(sNivel.getValue());
         });
         po.add(sNivel);
         po.add(lNivel);
@@ -890,6 +892,20 @@ class VentanaDigitales extends JFrame {
         p.setBackground(FONDO2);
         btnEscuchar.setToolTipText("Escuchar la emisora por la tarjeta de sonido y descodificar");
         btnEscuchar.addActionListener(e -> escuchar(btnEscuchar.isSelected()));
+        // 2.27: al cambiar de emisora en uso (o su audio), DIGITALES coge su tarjeta y su nivel sin cerrar la ventana.
+        // Mientras transmite no se toca nada: se hace al terminar.
+        audioEnUso = AudioEmisora.firma();
+        new javax.swing.Timer(1500, ev -> {
+            if (!isDisplayable()) { ((javax.swing.Timer) ev.getSource()).stop(); return; }
+            String ahora = AudioEmisora.firma();
+            if (ahora.equals(audioEnUso) || emisor.transmitiendo()) return;
+            audioEnUso = ahora;
+            emisor.ponerSalida(AudioEmisora.salida());
+            emisor.ponerCanalSalida(AudioEmisora.canalSalida());
+            sNivel.setValue(AudioEmisora.nivelTx());
+            System.out.println("[Digitales] Audio de " + AudioEmisora.nombre() + ": entrada «" + AudioEmisora.entrada() + "», salida «" + AudioEmisora.salida() + "»");
+            if (btnEscuchar.isSelected()) { motor.parar(); escuchar(true); }
+        }).start();
         btnTx.setToolTipText("<html>Permite transmitir el mensaje marcado (Tx1…Tx6) en tu turno.<br>"
                 + "Si lo quitas, termina la transmisión en curso y ya no transmite más. PARAR corta al momento.</html>");
         btnTx.addActionListener(e -> activarTx(btnTx.isSelected()));
@@ -977,7 +993,8 @@ class VentanaDigitales extends JFrame {
             medidor.ponerNivel(0);
             return;
         }
-        String entrada = LibroGuardiaUI.ConfigApp.get("DIGITALES_ENTRADA", "");
+        String entrada = AudioEmisora.entrada();
+        audioEnUso = AudioEmisora.firma();
         if (MotorDigitales.entradas().isEmpty()) {
             btnEscuchar.setSelected(false);
             lblEstado.setText("  No se encuentra ninguna entrada de sonido en este ordenador: conecta el cable de audio de la emisora.");
@@ -2570,12 +2587,12 @@ class VentanaDigitales extends JFrame {
         JComboBox<String> entrada = new JComboBox<>();
         entrada.addItem("(la de por defecto de Windows)");
         for (String n : MotorDigitales.entradas()) entrada.addItem(n);
-        String actual = LibroGuardiaUI.ConfigApp.get("DIGITALES_ENTRADA", "");
+        String actual = AudioEmisora.entrada();
         if (!actual.isEmpty()) entrada.setSelectedItem(actual);
         JComboBox<String> salida = new JComboBox<>();
         salida.addItem("(la de por defecto de Windows)");
         for (String n : EmisorDigitales.salidas()) salida.addItem(n);
-        String actualSal = LibroGuardiaUI.ConfigApp.get("DIGITALES_SALIDA", "");
+        String actualSal = AudioEmisora.salida();
         if (!actualSal.isEmpty()) salida.setSelectedItem(actualSal);
         salida.setToolTipText("Por dónde sale el audio hacia la emisora al transmitir");
         JComboBox<String> canEnt = ConfigAudio.comboCanal(canalEntrada()), canSal = ConfigAudio.comboCanal(canalSalida());
@@ -2585,7 +2602,8 @@ class VentanaDigitales extends JFrame {
         raiz.add(caja("SONIDO (la tarjeta de la emisora)", columna(
                 fila("Entrada (lo que se oye)", dosCombos(entrada, canEnt)),
                 fila("Salida (lo que se transmite)", dosCombos(salida, canSal)),
-                lbl("<html><span style='color:#8fa6c8'>Solo para DIGITALES (FT8, FT4, RTTY). WSPR usa «Archivo → Configurar audio».<br>"
+                lbl("<html><span style='color:#8fa6c8'>Es el audio de la emisora en uso («" + AudioEmisora.nombre() + "»): el mismo que «Archivo → Configurar audio».<br>"
+                        + "Cada emisora guarda el suyo. Lo usan DIGITALES, CW, WSPR y la cascada de audio.<br>"
                         + "Elige la tarjeta de sonido que va a la emisora: la que lleve<br>"
                         + "la propia emisora o la del interfaz externo (la FT-891 no trae).<br>"
                         + "Entrada: que la barra de audio quede a media altura.<br>"
@@ -2789,15 +2807,13 @@ class VentanaDigitales extends JFrame {
         cancelar.addActionListener(e -> d.dispose());
         aceptar.addActionListener(e -> {
             String e1 = entrada.getSelectedIndex() <= 0 ? "" : (String) entrada.getSelectedItem();
-            boolean cambio = !e1.equals(LibroGuardiaUI.ConfigApp.get("DIGITALES_ENTRADA", ""));
-            LibroGuardiaUI.ConfigApp.put("DIGITALES_ENTRADA", e1);
+            boolean cambio = !e1.equals(AudioEmisora.entrada());
             String s1 = salida.getSelectedIndex() <= 0 ? "" : (String) salida.getSelectedItem();
-            LibroGuardiaUI.ConfigApp.put("DIGITALES_SALIDA", s1);
             emisor.ponerSalida(s1);
             String ce = ConfigAudio.codigoCanal(canEnt), cs = ConfigAudio.codigoCanal(canSal);
             if (!ce.equals(canalEntrada())) cambio = true;
-            LibroGuardiaUI.ConfigApp.put("DIGITALES_CANAL", ce);
-            LibroGuardiaUI.ConfigApp.put("DIGITALES_CANAL_SALIDA", cs);
+            AudioEmisora.guardar(ControlEmisora.emisoraActiva(), e1, ce, s1, cs);   // 2.27: el audio de la emisora en uso
+            audioEnUso = AudioEmisora.firma();
             emisor.ponerCanalSalida(cs);
             String met = metodos[cbPtt.getSelectedIndex()][0];
             int ip = cbPuerto.getSelectedIndex();

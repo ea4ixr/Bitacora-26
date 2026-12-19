@@ -5,16 +5,16 @@ import javax.swing.*;
 import java.awt.*;
 
 /**
- * Archivo → Configurar audio (como en WSJT-X): la tarjeta de sonido de la emisora y el canal de la entrada y de la salida.
- * Lo usa WSPR; DIGITALES tiene su propia tarjeta y canales en sus Ajustes.
+ * Archivo → Configurar audio. Desde la 2.27 abre AudioEmisora (el audio de cada emisora, en un solo sitio).
+ * Aquí quedan los desplegables de canal que usan las demás ventanas.
  */
 final class ConfigAudio {
     private static final String[][] CANALES = {{"MONO", "Mono"}, {"IZQ", "Izquierdo"}, {"DCHA", "Derecho"}, {"AUTO", "Automático"}};
 
     /** Al arrancar el programa: se aplica lo guardado. */
     static void aplicarAlArrancar() {
-        MotorDigitales.CANAL = LibroGuardiaUI.ConfigApp.get("AUDIO_CANAL", "AUTO");
-        EmisorDigitales.CANAL_SALIDA = LibroGuardiaUI.ConfigApp.get("AUDIO_CANAL_SALIDA", "AUTO");
+        MotorDigitales.CANAL = AudioEmisora.canalEntrada();          // 2.27: los canales del audio de la emisora en uso
+        EmisorDigitales.CANAL_SALIDA = AudioEmisora.canalSalida();
         LibroGuardiaUI.ConfigApp.quitar("AUDIO_ESCUCHA");     // de una prueba anterior que ya no existe
         LibroGuardiaUI.ConfigApp.quitar("AUDIO_ALTAVOCES");
         // Desde la 1.39 DIGITALES tiene su propia tarjeta; la primera vez, la general empieza siendo la que había
@@ -42,7 +42,11 @@ final class ConfigAudio {
         return c;
     }
 
-    static void abrir(JFrame padre) {
+    /** 2.27: Archivo → Configurar audio abre el audio de la emisora (el mismo de DIGITALES, CW, WSPR y la cascada). */
+    static void abrir(JFrame padre) { AudioEmisora.abrir(padre); }
+
+    /** La ventana de antes (solo WSPR). Ya no se usa: se deja por si hay que volver atrás. */
+    static void abrirAntiguo(JFrame padre) {
         JComboBox<String> entrada = comboTarjeta(MotorDigitales.entradas(), LibroGuardiaUI.ConfigApp.get("AUDIO_ENTRADA", ""));
         JComboBox<String> canalEnt = comboCanal(LibroGuardiaUI.ConfigApp.get("AUDIO_CANAL", "AUTO"));
         JComboBox<String> salida = comboTarjeta(EmisorDigitales.salidas(), LibroGuardiaUI.ConfigApp.get("AUDIO_SALIDA", ""));

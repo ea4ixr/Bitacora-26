@@ -349,7 +349,7 @@ final class VentanaRtty extends JPanel {
     private void arrancar() {
         boolean compartido = false;
         try {
-            fuente = MotorDigitales.tarjeta(LibroGuardiaUI.ConfigApp.get("DIGITALES_ENTRADA", ""), VentanaDigitales.canalEntrada());
+            fuente = MotorDigitales.tarjeta(AudioEmisora.entrada(), VentanaDigitales.canalEntrada());
         } catch (Exception ex) {
             fuente = MotorDigitales.audioDeDigitales();   // la tarjeta la está usando DIGITALES: se usa su mismo audio
             compartido = true;
@@ -568,7 +568,7 @@ final class VentanaRtty extends JPanel {
             boolean ptt = false;
             boolean completo = false;
             try {
-                linea = EmisorDigitales.abrirAltavoz(LibroGuardiaUI.ConfigApp.get("DIGITALES_SALIDA", ""));
+                linea = EmisorDigitales.abrirAltavoz(AudioEmisora.salida());
                 int fs = linea.tasa(), canales = linea.canales();
                 double[] fase = {0};
                 float[] a;
@@ -580,7 +580,7 @@ final class VentanaRtty extends JPanel {
                     System.arraycopy(lead, 0, a, 0, lead.length);
                     System.arraycopy(cuerpo, 0, a, lead.length, cuerpo.length);
                 }
-                int nivel = LibroGuardiaUI.ConfigApp.getInt("DIGITALES_NIVEL_TX", 60);
+                int nivel = AudioEmisora.nivelTx();
                 double amp = Math.pow(10, ((nivel - 100) * 0.4) / 20.0) * 32000;
                 dig.ponerPtt(true);
                 ptt = true;
