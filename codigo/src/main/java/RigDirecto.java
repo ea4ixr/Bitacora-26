@@ -225,6 +225,7 @@ final class RigDirecto implements RigCat {
                 p.civ = (Integer) f[1]; p.frec4 = (Boolean) f[2]; p.leeTxIcom = (Boolean) f[3]; p.pttIcom = (Boolean) f[4];
                 p.splitIcom = (Boolean) f[5]; p.ritIcom = (Boolean) f[6]; p.mandosIcom = (Boolean) f[7];
                 if (m.contains("7300") || m.contains("7610") || m.contains("905") || m.contains("9700")) p.baudios = 115200;
+                if (m.contains("IC-705") || m.contains("IC-7760") || m.contains("IC-7851")) p.baudios = 115200;   // 2.27: su espectro necesita 115200
                 if (p.frec4 || m.contains("IC-735")) p.baudios = 9600;
                 return p;
             }
@@ -259,6 +260,16 @@ final class RigDirecto implements RigCat {
 
     /** ¿La pestaña EMISORA puede mandar a esta Icom los mandos 14 xx / 16 xx? */
     static boolean icomConMandos(String m) { Perfil p = perfil(m); return p != null && p.fam == Familia.ICOM && p.mandosIcom; }
+
+    /**
+     * 2.27: ¿Manda esta emisora su propia pantalla de espectro por el cable (CI-V 27 00)?
+     * Según los manuales de Icom: IC-7300, IC-7300MK2, IC-705, IC-9700, IC-7610, IC-905, IC-7760 e IC-7851.
+     */
+    static boolean tieneEspectro(String m) {
+        if (m == null || familia(m) != Familia.ICOM) return false;
+        for (String x : new String[]{"IC-7300", "IC-705", "IC-9700", "IC-7610", "IC-905", "IC-7760", "IC-7851"}) if (m.contains(x)) return true;
+        return false;
+    }
 
     /** Modelos que ya se pueden conectar sin OmniRig. */
     static boolean admite(String modelo) { return perfil(modelo) != null; }

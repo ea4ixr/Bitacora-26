@@ -4582,10 +4582,50 @@ public class ControlEmisora {
     private static final Map<String, String> cacheFuente = new java.util.concurrent.ConcurrentHashMap<>();
 
     private static String claveCascada(EmisoraConfig e) { return e.nombre.toUpperCase().replaceAll("[^A-Z0-9]", "_"); }
-    /** "SDR" o "AUDIO" para esta emisora (sin emisora: el RTL-SDR, como siempre). */
-    static String fuenteCascada(EmisoraConfig e) {
+    /**
+     * Lo que se ha elegido para esta emisora: "AUTO", "RTL" (el RTL-SDR siempre), "AUDIO" o "EMISORA".
+     * 2.27: lo de siempre ("SDR", que era lo que venía puesto) pasa a ser AUTOMÁTICO: emisora → SDR → audio.
+     */
+    static String fuenteElegida(EmisoraConfig e) {
+        if (e == null) return "AUTO";
+        String f = cacheFuente.computeIfAbsent("F" + claveCascada(e), k -> LibroGuardiaUI.ConfigApp.get("CASCADA_FUENTE_" + claveCascada(e), "AUTO"));
+        return "SDR".equals(f) ? "AUTO" : f;
+    }
+
+    /** 2.27: emisoras (por su clave) en las que el RTL-SDR no se ha podido abrir desde que se abrió la cascada. */
+    private final java.util.Set<String> sinSdr = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** 2.27: por qué el automático no usa el RTL-SDR (para el pie de la cascada). */
+    private volatile String motivoSinSdr = "";
+
+    /**
+     * La fuente que se usa de verdad: "SDR", "AUDIO" o "EMISORA".
+     * Automático (2.27): 1) el espectro de la propia emisora, si lo tiene y va por el CAT directo;
+     * 2) el RTL-SDR; 3) si no hay RTL-SDR (o no se abre), el audio de la emisora.
+     */
+    String fuenteCascada(EmisoraConfig e) {
+        String f = fuenteElegida(e);
+        if ("RTL".equals(f)) return "SDR";
+        if (!"AUTO".equals(f)) return f;
         if (e == null) return "SDR";
-        return cacheFuente.computeIfAbsent("F" + claveCascada(e), k -> LibroGuardiaUI.ConfigApp.get("CASCADA_FUENTE_" + claveCascada(e), "SDR"));
+        if (RigDirecto.tieneEspectro(e.modelo) && e.directa()) return "EMISORA";
+        return sinSdr.contains(claveCascada(e)) ? "AUDIO" : "SDR";
+    }
+
+    /** 2.27: en automático, si no se ha elegido entrada para la cascada, se usa la de DIGITALES (la de la emisora). */
+    private String entradaUsada(EmisoraConfig e) {
+        String ent = entradaCascada(e);
+        if (ent.isBlank() && e != null && "AUTO".equals(fuenteElegida(e))) ent = LibroGuardiaUI.ConfigApp.get("DIGITALES_ENTRADA", "");
+        return ent;
+    }
+
+    /** 2.27: texto corto para el pie: qué ha elegido el automático y por qué. */
+    private String notaAuto(EmisoraConfig e) {
+        if (e == null || !"AUTO".equals(fuenteElegida(e))) return "";
+        String f = fuenteCascada(e);
+        if ("EMISORA".equals(f)) return " · automático";
+        if ("AUDIO".equals(f)) return " · automático: " + (motivoSinSdr.isBlank() ? "sin RTL-SDR" : motivoSinSdr) + ", se usa el audio";
+        if (RigDirecto.tieneEspectro(e.modelo)) return " · automático (con el CAT directo verías el espectro de la propia " + e.modelo + ")";
+        return " · automático";
     }
     /** Entrada de sonido de la cascada de audio de esta emisora ("" = la de Windows por defecto). */
     static String entradaCascada(EmisoraConfig e) {
@@ -4600,10 +4640,10 @@ public class ControlEmisora {
         return txSplitHz > 0 ? herciosDeCampo(app.txtFreqRx) : herciosDeCampo(app.txtFreqTx);
     }
 
-    private static String firmaFuente(EmisoraConfig e) {
+    private String firmaFuente(EmisoraConfig e) {
         String f = fuenteCascada(e);
         if ("EMISORA".equals(f)) return "EMISORA";   // 2.24: el espectro de la propia emisora (Icom)
-        return "AUDIO".equals(f) ? "AUDIO|" + entradaCascada(e) : "SDR";
+        return "AUDIO".equals(f) ? "AUDIO|" + entradaUsada(e) : "SDR";
     }
 
     // ---- 2.24: cascada con el espectro de la propia emisora Icom (CI-V 27 00, por el CAT directo) ----
@@ -4673,6 +4713,12 @@ public class ControlEmisora {
         String firma = firmaFuente(em);
         fuenteEnMarcha = firma;
         colaLineasCascada.clear();
+        if (em != null && "AUTO".equals(fuenteElegida(em))) {   // 2.27: se dice qué ha elegido el automático
+            String que = "EMISORA".equals(firma) ? "el espectro de la propia " + em.modelo
+                    : firma.startsWith("AUDIO") ? "el audio de la emisora (" + (motivoSinSdr.isBlank() ? "no hay RTL-SDR" : motivoSinSdr) + ")" : "el RTL-SDR";
+            app.lblEstado.setText("Cascada automática: " + que);
+            System.out.println("[Cascada] Automático (" + em.modelo + "): " + que);
+        }
         if (!"EMISORA".equals(firma)) pararEspectroEmisora();
         if ("EMISORA".equals(firma)) {
             lectorCascada.parar();
@@ -4698,7 +4744,7 @@ public class ControlEmisora {
             panelCascada.setModoAudio(false);
             panelCascada.reiniciar();
             panelCascada.setAviso("Abriendo la entrada de sonido…");
-            cascadaAudio.arrancar(entradaCascada(em));
+            cascadaAudio.arrancar(entradaUsada(em));
         } else {
             cascadaAudio.parar();
             panelCascada.setModoAudio(false);
@@ -4739,6 +4785,18 @@ public class ControlEmisora {
             }
             @Override public void estado(String texto) {
                 SwingUtilities.invokeLater(() -> {
+                    // 2.27: en automático, si el RTL-SDR no se puede abrir (no está, no está rtl_tcp o lo usa otro programa),
+                    // la cascada pasa sola al audio de la emisora y lo dice en el pie
+                    boolean fallo = texto != null && (texto.startsWith("No encuentro") || texto.startsWith("No se pudo") || texto.contains("ocupado"));
+                    EmisoraConfig emA = emisoraActiva();
+                    if (fallo && "SDR".equals(fuenteEnMarcha) && emA != null && "AUTO".equals(fuenteElegida(emA))) {
+                        motivoSinSdr = texto.contains("ocupado") ? "el RTL-SDR lo usa otro programa"
+                                : texto.contains("rtl_tcp") ? "falta rtl_tcp.exe" : "no hay RTL-SDR enchufado";
+                        sinSdr.add(claveCascada(emA));
+                        System.out.println("[Cascada] RTL-SDR: " + texto + " → audio de la emisora");
+                        if (panelCascada.isVisible()) arrancarFuenteCascada();
+                        return;
+                    }
                     panelCascada.setAviso(texto);
                     if (lectorCascada != null && !lectorCascada.activo() && btnCascada != null && texto != null
                             && !texto.startsWith("Conectando") && !texto.startsWith("Esperando")) {
@@ -4787,9 +4845,9 @@ public class ControlEmisora {
                 long hzA = dialHz();
                 panelCascada.setModo(app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString());
                 panelCascada.setCentro(hzA > 0 ? hzA : 0);   // para desplazar lo pintado al mover el dial
-                String ent = entradaCascada(emF);
+                String ent = entradaUsada(emF);
                 panelCascada.setPie((emF != null ? emF.nombre + " · " : "") + "audio 0-3 kHz"
-                        + (ent.isBlank() ? "" : " (" + ent + ")") + " · lo que deja pasar el filtro de la emisora");
+                        + (ent.isBlank() ? "" : " (" + ent + ")") + " · lo que deja pasar el filtro de la emisora" + notaAuto(emF));
                 return;
             }
             if ("EMISORA".equals(fuenteEnMarcha)) {
@@ -4820,7 +4878,7 @@ public class ControlEmisora {
                 String fijo = esp != null && !esp.centrado ? " · la emisora está en FIX: pon CENTER en su espectro para que siga el dial" : "";
                 String rango = esp == null ? "" : String.format(java.util.Locale.GERMANY, " · la emisora manda %,.3f – %,.3f MHz", esp.desde / 1e6, esp.hasta / 1e6);
                 panelCascada.setPie((emF != null ? emF.nombre + " · " : "") + "espectro de la emisora · ±"
-                        + (int) (panelCascada.anchoHz() / 2000) + " kHz" + rango + fijo + (app.catConectado ? "" : " · sin CAT"));
+                        + (int) (panelCascada.anchoHz() / 2000) + " kHz" + rango + fijo + (app.catConectado ? "" : " · sin CAT") + notaAuto(emF));
                 return;
             }
             long hz = dialHz();
@@ -4836,16 +4894,16 @@ public class ControlEmisora {
                 textoFiCascada = String.format(java.util.Locale.GERMANY, "%,.3f", Long.parseLong(LibroGuardiaUI.ConfigApp.get("CASCADA_FI", "8830000").trim()) / 1e6);
             String fi = textoFiCascada;
             if (fuenteEnMarcha != null && fuenteEnMarcha.startsWith("AUDIO")) {
-                String ent = entradaCascada(em);
+                String ent = entradaUsada(em);
                 panelCascada.setPie((em != null ? em.nombre + " · " : "") + "audio de la emisora" + (ent.isBlank() ? "" : " (" + ent + ")")
                         + " · ±" + (int) (panelCascada.anchoHz() / 2000) + " kHz · solo se ve lo que deja pasar su filtro"
-                        + (app.catConectado ? "" : " · sin CAT: la escala es la del contacto"));
+                        + (app.catConectado ? "" : " · sin CAT: la escala es la del contacto") + notaAuto(em));
                 return;
             }
             panelCascada.setPie((em != null ? em.nombre + " · " : "") + "FI " + fi + " MHz · ±"
                     + (int) (panelCascada.anchoHz() / 2000) + " kHz"
                     + (LibroGuardiaUI.LectorRtlTcp.ajusteHz != 0 ? String.format(java.util.Locale.GERMANY, " · calibrado %s %+,d Hz", modoCas, LibroGuardiaUI.LectorRtlTcp.ajusteHz) : "")
-                    + (app.catConectado ? "" : " · sin CAT: la escala es la del contacto"));
+                    + (app.catConectado ? "" : " · sin CAT: la escala es la del contacto") + notaAuto(em));
         }).start();
         panelCascada.setVisible(false);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> { if (lectorCascada != null) lectorCascada.parar(); if (cascadaAudio != null) cascadaAudio.parar(); }));
@@ -4916,6 +4974,8 @@ public class ControlEmisora {
         panelCascada.setVisible(ver);
         LibroGuardiaUI.ConfigApp.put("CASCADA_VISIBLE", ver ? "1" : "0");
         if (ver) {
+            sinSdr.clear();   // 2.27: al abrir la cascada se vuelve a probar el RTL-SDR (puede que ya esté enchufado)
+            motivoSinSdr = "";
             arrancarFuenteCascada();
         } else {
             fuenteEnMarcha = null;
@@ -5059,6 +5119,9 @@ public class ControlEmisora {
         java.util.List<Object[]> filasFuente = new ArrayList<>();
         java.util.List<Runnable> guardarFuentes = new ArrayList<>();
         for (EmisoraConfig em : emisorasCas) {
+            JToggleButton tAuto = new JToggleButton("Automático");   // 2.27: emisora → SDR → audio, sin tocar nada
+            tAuto.setToolTipText("Bitácora 26 elige sola: el espectro de la propia emisora si lo tiene (Icom con pantalla y CAT directo); "
+                    + "si no, el RTL-SDR; y si no hay RTL-SDR, el audio de la emisora.");
             JToggleButton tSdr = new JToggleButton("RTL-SDR (IF OUT)"), tAudio = new JToggleButton("Audio");
             JToggleButton tEmi = new JToggleButton("Espectro de la emisora");   // 2.24: Icom con pantalla, por el CAT directo
             boolean icom = RigDirecto.familia(em.modelo) == RigDirecto.Familia.ICOM;
@@ -5066,7 +5129,7 @@ public class ControlEmisora {
                     + "en la emisora: CI-V USB Port = Unlink from [REMOTE] y 115200 baudios."
                     : "Solo para emisoras Icom con pantalla de espectro, conectadas con el CAT directo");
             ButtonGroup bg = new ButtonGroup();
-            for (JToggleButton t : new JToggleButton[]{tSdr, tAudio, tEmi}) {
+            for (JToggleButton t : new JToggleButton[]{tAuto, tSdr, tAudio, tEmi}) {
                 estiloCtrl(t);
                 t.setFont(new Font("Arial", Font.BOLD, 12));
                 t.setMargin(new Insets(3, 10, 3, 10));
@@ -5079,28 +5142,31 @@ public class ControlEmisora {
                 cbEnt.setSelectedItem(ent);
             }
             JLabel lEnt = new JLabel("Entrada:");
-            boolean audio = "AUDIO".equals(fuenteCascada(em));
-            boolean deEmisora = "EMISORA".equals(fuenteCascada(em)) && icom;
-            (deEmisora ? tEmi : audio ? tAudio : tSdr).setSelected(true);
+            String elegida = fuenteElegida(em);
+            boolean audio = "AUDIO".equals(elegida);
+            boolean deEmisora = "EMISORA".equals(elegida) && icom;
+            (deEmisora ? tEmi : audio ? tAudio : "RTL".equals(elegida) ? tSdr : tAuto).setSelected(true);
             if (!icom) tEmi.setEnabled(false);
-            Runnable ver = () -> { cbEnt.setEnabled(tAudio.isSelected()); lEnt.setEnabled(tAudio.isSelected()); };
+            Runnable ver = () -> { cbEnt.setEnabled(tAudio.isSelected() || tAuto.isSelected()); lEnt.setEnabled(tAudio.isSelected() || tAuto.isSelected()); };
+            tAuto.addActionListener(ev -> ver.run());
             tSdr.addActionListener(ev -> ver.run());
             tAudio.addActionListener(ev -> ver.run());
             tEmi.addActionListener(ev -> ver.run());
             ver.run();
             JPanel fila = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
             fila.setOpaque(false);
-            fila.add(tSdr); fila.add(tAudio); if (icom) fila.add(tEmi); fila.add(Box.createHorizontalStrut(6)); fila.add(lEnt); fila.add(cbEnt);
+            fila.add(tAuto); fila.add(tSdr); fila.add(tAudio); if (icom) fila.add(tEmi); fila.add(Box.createHorizontalStrut(6)); fila.add(lEnt); fila.add(cbEnt);
             filasFuente.add(new Object[]{em.nombre, fila});
             guardarFuentes.add(() -> {
-                LibroGuardiaUI.ConfigApp.put("CASCADA_FUENTE_" + claveCascada(em), tEmi.isSelected() ? "EMISORA" : tAudio.isSelected() ? "AUDIO" : "SDR");
+                LibroGuardiaUI.ConfigApp.put("CASCADA_FUENTE_" + claveCascada(em),
+                        tEmi.isSelected() ? "EMISORA" : tAudio.isSelected() ? "AUDIO" : tSdr.isSelected() ? "RTL" : "AUTO");
                 String e2 = cbEnt.getSelectedIndex() <= 0 ? "" : String.valueOf(cbEnt.getSelectedItem());
                 LibroGuardiaUI.ConfigApp.put("CASCADA_ENTRADA_" + claveCascada(em), e2);
             });
         }
         if (filasFuente.isEmpty()) filasFuente.add(new Object[]{null, new JLabel("Sin emisoras en «Mis emisoras»: la cascada sale del RTL-SDR.")});
         p.add(pasoCascada("1 · Fuente de cada emisora", filasFuente.toArray(new Object[0][]),
-                "Al cambiar de emisora en uso, la cascada cambia sola. Audio: lo que deja pasar el filtro (0-3 kHz). Espectro de la emisora: Icom con pantalla, por el CAT directo."));
+                "Automático (lo normal): el espectro de la emisora si lo tiene; si no, el RTL-SDR; si no hay, el audio. Al cambiar de emisora en uso, la cascada cambia sola."));
         p.add(Box.createVerticalStrut(10));
         p.add(pasoCascada("2 · Emisora con RTL-SDR", new Object[][]{
                 {"Frecuencia intermedia (FI), Hz", txtFi}, {null, chkInv}},
@@ -5156,6 +5222,8 @@ public class ControlEmisora {
             LibroGuardiaUI.ConfigApp.put("RTL_TCP_RUTA", ruta);
             for (Runnable r : guardarFuentes) r.run();
             cacheFuente.clear();
+            sinSdr.clear();
+            motivoSinSdr = "";
             panelCascada.setAncho(anchos[cbAncho.getSelectedIndex()] * 1000.0);
             d.dispose();
             // Si estaba funcionando, se vuelve a arrancar con lo nuevo (el RTL-SDR tarda un poco en soltarse)

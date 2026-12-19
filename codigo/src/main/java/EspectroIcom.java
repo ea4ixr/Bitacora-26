@@ -31,6 +31,8 @@ final class EspectroIcom {
     private static long desde, hasta;
     private static boolean centrado, fuera;
     private static int esperada = 0, total = 0;
+    private static int secuencia = 0;          // 2.27: MAIN (0) o SUB (1) de la serie de tramas que se está juntando
+    private static long ultimoMainMs = 0;
     private static final java.io.ByteArrayOutputStream puntos = new java.io.ByteArrayOutputStream();
 
     private static int bcd(int b) { return ((b >> 4) & 0x0F) * 10 + (b & 0x0F); }
@@ -55,6 +57,14 @@ final class EspectroIcom {
         int n = bcd(t[7] & 0xFF), tot = bcd(t[8] & 0xFF);
         int fin = t.length - 1;   // sin el FD
         int i = 9;
+        // 2.27: las de dos receptores (IC-7610, IC-9700, IC-7851, IC-7760) pueden mandar el espectro MAIN (00) y el SUB (01).
+        // Se junta solo el de una (el MAIN si llega; el SUB solo si no llega el MAIN), para no mezclar trozos de las dos.
+        int cual = t[6] & 0xFF;
+        long ahoraMs = ultimaTramaMs;
+        if (cual == 0) ultimoMainMs = ahoraMs;
+        else if (ahoraMs - ultimoMainMs < 2000) return;
+        if (n == 1) secuencia = cual;
+        else if (cual != secuencia) return;
         if (n == 1) {
             if (fin - i < 12) { esperada = 0; return; }
             int modo = t[i] & 0xFF;
