@@ -4243,6 +4243,11 @@ public class LibroGuardiaUI extends JFrame {
 
         double freqHz = rigVivo.getDouble("Freq");
         cat.ultimaFreqCatHz = Math.round(freqHz);
+        // 2.25: con split (solo CAT directo), la de TX es la del otro VFO
+        long txSplit = 0;
+        if (rigVivo instanceof RigDirecto) try { txSplit = Math.round(rigVivo.getDouble("FreqTx")); } catch (Exception ignored) { }
+        cat.txSplitHz = txSplit;
+        final String freqTxSplit = txSplit > 0 ? String.format(java.util.Locale.GERMANY, "%,d", txSplit) : null;
 
         int modeInt = rigVivo.getInt("Mode");
 
@@ -4256,7 +4261,7 @@ public class LibroGuardiaUI extends JFrame {
                 boolean escribiendo = System.currentTimeMillis() - cat.ultimaCifraEscritaMs < 2000
                         || (cat.envioFrecuenciaEscrita != null && cat.envioFrecuenciaEscrita.isRunning());
                 if (escribiendo) return;
-                txtFreqTx.setText(freqFormateada);
+                txtFreqTx.setText(freqTxSplit != null ? freqTxSplit : freqFormateada);   // 2.25: con split, TX = la del otro VFO
                 txtFreqRx.setText(freqFormateada);
                 if (!modoStr.isEmpty()) {
                     cbModo.setSelectedItem(modoStr);

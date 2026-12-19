@@ -287,7 +287,9 @@ final class RigDirecto implements RigCat {
     private volatile boolean parar = false;
 
     // Lo último que ha dicho la emisora
-    private volatile long freq = 0, freqB = 0;
+    private volatile long freq = 0, freqB = 0, freqA = 0;
+    /** 2.25: la frecuencia de TX con split (la del otro VFO); se guarda mientras transmite, que algunas cambian lo que contestan. */
+    private volatile long txSplitHz = 0;
     private volatile int modo = 0, ritOffset = 0;
     private volatile boolean tx = false, vfoB = false, split = false, rit = false, xit = false, txEnB = false;
     private volatile long ultimaRespuestaMs = 0;
@@ -528,11 +530,14 @@ final class RigDirecto implements RigCat {
                             if (pf.tieneVs) escribir("VS;");
                             escribir(pf.splitYaesu.equals("ST") ? "ST;" : "FT;");
                         }
+                        // 2.25: las dos frecuencias (para enseñar el VFO B y el split como en la emisora)
+                        if (pf.sondeoSplit && pf.tieneVs && v % 2 == 1) escribir("FA;FB;");
                         Thread.sleep(250);
                     }
                     default -> {
                         escribir("IF;");
                         if (pf.txPorTq && v % 2 == 0) escribir("TQ;");
+                        if (split && v % 2 == 1) escribir("FA;FB;");   // 2.25: con split, las dos frecuencias
                         Thread.sleep(250);
                     }
                 }
@@ -626,6 +631,10 @@ final class RigDirecto implements RigCat {
             if (r.startsWith("FB")) {
                 java.util.regex.Matcher mt = java.util.regex.Pattern.compile("^FB(\\d{8,11});$").matcher(r);
                 if (mt.find()) try { freqB = Long.parseLong(mt.group(1)); } catch (NumberFormatException ignored) { }
+            }
+            if (r.startsWith("FA")) {   // 2.25: para el split y el VFO B
+                java.util.regex.Matcher mt = java.util.regex.Pattern.compile("^FA(\\d{8,11});$").matcher(r);
+                if (mt.find()) try { freqA = Long.parseLong(mt.group(1)); } catch (NumberFormatException ignored) { }
             }
             try { oyente.accept(r); } catch (Throwable ex) { System.err.println("[CAT directo] " + ex); }
         }
@@ -884,7 +893,10 @@ final class RigDirecto implements RigCat {
     // ---------------- Lo que pide el programa (con los nombres de OmniRig) ----------------
     @Override public int getInt(String p) {
         return switch (p) {
-            case "Freq", "FreqA" -> (int) freq;
+            // 2.25: en las Yaesu con VS (FTX-1…), en el VFO B se enseña la frecuencia de B (IF da la del lado MAIN)
+            case "Freq" -> fam == Familia.YAESU && pf.tieneVs && pf.sondeoSplit && vfoB && freqB > 0 ? (int) freqB : (int) freq;
+            case "FreqA" -> (int) freq;
+            case "FreqTx" -> (int) frecuenciaTxSplit();
             case "FreqB" -> (int) freqB;
             case "Mode" -> modo;
             case "Tx" -> tx ? PM_TX : PM_RX;
@@ -900,6 +912,21 @@ final class RigDirecto implements RigCat {
     }
 
     @Override public double getDouble(String p) { return getInt(p); }
+
+    /** 2.25: con split, la frecuencia de TX (la del otro VFO); 0 sin split o si no se sabe todavía. */
+    private long frecuenciaTxSplit() {
+        if (!split) { txSplitHz = 0; return 0; }
+        if (tx) return txSplitHz;   // mientras transmite se queda la de antes
+        long v = 0;
+        if (fam == Familia.YAESU && pf.sondeoSplit && pf.tieneVs) {
+            boolean txEnB2 = pf.splitYaesu.equals("ST") ? !vfoB : txEnB;
+            v = txEnB2 ? freqB : freqA;
+        } else if (fam == Familia.KENWOOD) {
+            v = vfoB ? freqA : freqB;
+        }
+        txSplitHz = v;
+        return v;
+    }
 
     @Override public String getTexto(String p) {
         return switch (p) {

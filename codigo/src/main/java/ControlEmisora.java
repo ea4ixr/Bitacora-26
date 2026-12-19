@@ -487,7 +487,9 @@ public class ControlEmisora {
         JPanel paso1 = pasoEmisoras("1 · Mis emisoras");
         JPanel filaBot1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         filaBot1.setOpaque(false);
-        filaBot1.add(btnAnadir); filaBot1.add(btnActivar); filaBot1.add(btnBorrar);
+        btnEditar.setText("✎ Editar");   // 2.25 (Javier): hay quien no ve el lápiz de la lista
+        btnEditar.setToolTipText("Cambia los datos de la emisora elegida en la lista (lo mismo que el lápiz)");
+        filaBot1.add(btnAnadir); filaBot1.add(btnEditar); filaBot1.add(btnActivar); filaBot1.add(btnBorrar);
         JPanel c1 = new JPanel(new BorderLayout(0, 6));
         c1.setOpaque(false);
         c1.add(ayuda, BorderLayout.NORTH);
@@ -4491,6 +4493,14 @@ public class ControlEmisora {
         if (e == null) return "";
         return cacheFuente.computeIfAbsent("E" + claveCascada(e), k -> LibroGuardiaUI.ConfigApp.get("CASCADA_ENTRADA_" + claveCascada(e), ""));
     }
+    /** 2.25: con split (CAT directo), la frecuencia de TX de la emisora; 0 = sin split. La pone la lectura del CAT. */
+    volatile long txSplitHz = 0;
+
+    /** 2.25: la frecuencia del dial (la de recepción). Con split, TX y RX son distintas y el dial es la de RX. */
+    private long dialHz() {
+        return txSplitHz > 0 ? herciosDeCampo(app.txtFreqRx) : herciosDeCampo(app.txtFreqTx);
+    }
+
     private static String firmaFuente(EmisoraConfig e) {
         String f = fuenteCascada(e);
         if ("EMISORA".equals(f)) return "EMISORA";   // 2.24: el espectro de la propia emisora (Icom)
@@ -4537,7 +4547,7 @@ public class ControlEmisora {
         float[] linea = new float[w];
         if (e.valores.length == 0) return linea;
         double ancho = panelCascada.anchoHz();
-        long dial = herciosDeCampo(app.txtFreqTx);
+        long dial = dialHz();
         if (dial <= 0) dial = (e.desde + e.hasta) / 2;
         double vista = LibroGuardiaUI.PanelCascada.vistaHz;
         int[] v = e.valores;
@@ -4675,7 +4685,7 @@ public class ControlEmisora {
             EmisoraConfig emF = emisoraActiva();
             if (fuenteEnMarcha != null && !firmaFuente(emF).equals(fuenteEnMarcha)) arrancarFuenteCascada();
             if (panelCascada.modoAudio()) {
-                long hzA = herciosDeCampo(app.txtFreqTx);
+                long hzA = dialHz();
                 panelCascada.setModo(app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString());
                 panelCascada.setCentro(hzA > 0 ? hzA : 0);   // para desplazar lo pintado al mover el dial
                 String ent = entradaCascada(emF);
@@ -4684,7 +4694,7 @@ public class ControlEmisora {
                 return;
             }
             if ("EMISORA".equals(fuenteEnMarcha)) {
-                long hzE = herciosDeCampo(app.txtFreqTx);
+                long hzE = dialHz();
                 panelCascada.setCentro(hzE > 0 ? hzE : 0);
                 panelCascada.setModo(app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString());
                 long ahoraMs = System.currentTimeMillis();
@@ -4714,7 +4724,7 @@ public class ControlEmisora {
                         + (int) (panelCascada.anchoHz() / 2000) + " kHz" + rango + fijo + (app.catConectado ? "" : " · sin CAT"));
                 return;
             }
-            long hz = herciosDeCampo(app.txtFreqTx);
+            long hz = dialHz();
             if (hz > 0 && ultimoCentroCascada > 0 && Math.abs(hz - ultimoCentroCascada) > panelCascada.anchoHz() * 0.10)
                 colaLineasCascada.clear();   // salto grande: lo de la frecuencia anterior ya no vale (al girar el dial poco a poco, sí)
             ultimoCentroCascada = hz;
@@ -4759,7 +4769,7 @@ public class ControlEmisora {
     /** Botón derecho en la cascada: "la portadora de esta señal está aquí" (calibrar) o quitar la calibración. */
     private void menuCalibrarCascada(MouseEvent e, long hzRaton) {
         String modo = app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString().trim().toUpperCase();
-        long centro = herciosDeCampo(app.txtFreqTx);
+        long centro = dialHz();
         if (modo.isEmpty() || centro <= 0) return;
         JPopupMenu menu = new JPopupMenu();
         String donde = switch (modo) {
@@ -4824,7 +4834,7 @@ public class ControlEmisora {
      * USB / datos: el borde de la voz queda en la portadora (dial + Hz). LSB: dial − Hz. CW: la señal queda en su tono.
      */
     private void irASenalDeAudio(long hzAudio) {
-        long dial = herciosDeCampo(app.txtFreqTx);
+        long dial = dialHz();
         if (dial <= 0 || hzAudio <= 0) return;
         String m = app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString().toUpperCase();
         boolean lsb = m.equals("LSB") || (m.equals("SSB") && dial < 10_000_000);
@@ -4847,7 +4857,7 @@ public class ControlEmisora {
         float[] orden = bins.clone();
         java.util.Arrays.sort(orden);
         float fondo = orden[(int) (orden.length * 0.3)] - 6f;   // fuera del filtro: por debajo del ruido
-        long dial = herciosDeCampo(app.txtFreqTx);
+        long dial = dialHz();
         String m = app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString().toUpperCase();
         boolean lsb = m.equals("LSB") || (m.equals("SSB") && dial > 0 && dial < 10_000_000);
         double vista = LibroGuardiaUI.PanelCascada.vistaHz;
@@ -5099,7 +5109,7 @@ public class ControlEmisora {
             return;
         }
         pasosCanalDial = 0;
-        long hz = herciosDeCampo(app.txtFreqTx);
+        long hz = dialHz();
         if (hz <= 0) {
             String banda = app.cbBanda.getSelectedItem() == null ? "" : app.cbBanda.getSelectedItem().toString();
             Integer inicio = INICIO_BANDA_HZ.get(banda);
@@ -5231,7 +5241,7 @@ public class ControlEmisora {
 
     /** Botones UP / DOWN: ajuste fino de 10 Hz (también en CB, para afinar el canal). */
     private void moverFino(int signo) {
-        long hz = herciosDeCampo(app.txtFreqTx);
+        long hz = dialHz();
         if (hz <= 0) {
             String banda = app.cbBanda.getSelectedItem() == null ? "" : app.cbBanda.getSelectedItem().toString();
             Integer inicio = INICIO_BANDA_HZ.get(banda);
