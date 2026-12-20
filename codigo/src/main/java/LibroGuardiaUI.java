@@ -338,6 +338,83 @@ public class LibroGuardiaUI extends JFrame {
     private JPanel panelFormularioQso;
     private JButton btnAgregarCB;
     private JButton btnActualizarCB;
+    private JButton btnPropuestasCB;   // 2.34
+    private volatile boolean vistaCBVisible = false;
+    private int propuestasCBAvisadas = 0;
+
+    /** 2.34: el botón «Propuestas (n)» de BANDA CIUDADANA, solo para quien puede aceptarlas; y un aviso si llegan nuevas. */
+    private void refrescarBotonPropuestasCB() {
+        if (btnPropuestasCB == null || radioclub == null) return;
+        boolean puede = radioclub.puedeDecidirPropuestasCB();
+        int n = puede ? radioclub.propuestasCBPendientes().size() : 0;
+        btnPropuestasCB.setText("Propuestas (" + n + ")");
+        btnPropuestasCB.setVisible(vistaCBVisible && puede && n > 0);
+        if (puede && Radioclub.propuestasCBNuevas > propuestasCBAvisadas && n > 0) {
+            propuestasCBAvisadas = Radioclub.propuestasCBNuevas;
+            JOptionPane op = new JOptionPane("Hay " + n + (n == 1 ? " indicativo propuesto" : " indicativos propuestos")
+                    + " por socios para la lista BANDA CIUDADANA.\n\nMíralos en la vista BANDA CIUDADANA → botón «Propuestas».", JOptionPane.INFORMATION_MESSAGE);
+            JDialog dl = op.createDialog(this, "Propuestas BANDA CIUDADANA");
+            dl.setModal(false);   // no para el trabajo: se cierra cuando se quiera
+            dl.setVisible(true);
+        }
+    }
+
+    /** 2.34: ventana para aceptar o rechazar los indicativos que proponen los socios. */
+    private void abrirPropuestasCB() {
+        if (!radioclub.puedeDecidirPropuestasCB()) return;
+        java.util.List<String[]> lista = radioclub.propuestasCBPendientes();
+        if (lista.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "No hay indicativos propuestos.", "Propuestas BANDA CIUDADANA", JOptionPane.INFORMATION_MESSAGE);
+            refrescarBotonPropuestasCB();
+            return;
+        }
+        javax.swing.table.DefaultTableModel mod = new javax.swing.table.DefaultTableModel(new Object[]{"INDICATIVO", "QRA", "QTH", "PROPUESTO POR", "FECHA"}, 0) {
+            @Override public boolean isCellEditable(int r, int c) { return c == 1 || c == 2; }   // el admin puede corregir QRA y QTH
+        };
+        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm");
+        for (String[] p : lista) mod.addRow(new Object[]{p[0], p[1], p[2], p[3], fmt.format(new java.util.Date(Long.parseLong(p[4])))});
+        JTable tabla = new JTable(mod);
+        tabla.setRowHeight(24);
+        tabla.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
+        if (mod.getRowCount() > 0) tabla.setRowSelectionInterval(0, 0);
+        JDialog d = new JDialog(this, "Propuestas para la lista BANDA CIUDADANA", true);
+        JLabel ayuda = new JLabel("<html>Los socios han guardado contactos de CB con estos indicativos, que no están en la lista.<br>"
+                + "Elige uno (o varios) y pulsa <b>Aceptar</b> para meterlo en la lista de todos, o <b>Rechazar</b> para que no entre.<br>"
+                + "Puedes corregir el QRA y el QTH antes de aceptar.</html>");
+        ayuda.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        JButton bAceptar = new JButton("Aceptar"), bRechazar = new JButton("Rechazar"), bCerrar = new JButton("Cerrar");
+        bAceptar.setBackground(new Color(34, 139, 34)); bAceptar.setForeground(Color.WHITE);
+        java.util.function.Consumer<Boolean> decidir = aceptar -> {
+            if (tabla.isEditing()) tabla.getCellEditor().stopCellEditing();
+            int[] filas = tabla.getSelectedRows();
+            if (filas.length == 0) { JOptionPane.showMessageDialog(d, "Elige primero un indicativo de la lista."); return; }
+            if (!aceptar && JOptionPane.showConfirmDialog(d, "¿Rechazar " + filas.length + (filas.length == 1 ? " indicativo" : " indicativos") + "? No entrará en la lista.",
+                    "Rechazar", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+            for (int i = filas.length - 1; i >= 0; i--) {
+                int f = filas[i];
+                String err = radioclub.decidirPropuestaCB(String.valueOf(mod.getValueAt(f, 0)), String.valueOf(mod.getValueAt(f, 1)),
+                        String.valueOf(mod.getValueAt(f, 2)), aceptar);
+                if (err != null) { JOptionPane.showMessageDialog(d, err, "Propuestas", JOptionPane.WARNING_MESSAGE); return; }
+                mod.removeRow(f);
+            }
+            if (aceptar) actualizarListaBandaCiudadanaLocal();
+            refrescarBotonPropuestasCB();
+            if (mod.getRowCount() == 0) d.dispose();
+            else tabla.setRowSelectionInterval(0, 0);
+        };
+        bAceptar.addActionListener(e -> decidir.accept(true));
+        bRechazar.addActionListener(e -> decidir.accept(false));
+        bCerrar.addActionListener(e -> d.dispose());
+        JPanel botones = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        botones.add(bAceptar); botones.add(bRechazar); botones.add(bCerrar);
+        d.getContentPane().setLayout(new BorderLayout());
+        d.add(ayuda, BorderLayout.NORTH);
+        d.add(new JScrollPane(tabla), BorderLayout.CENTER);
+        d.add(botones, BorderLayout.SOUTH);
+        d.setSize(820, 420);
+        d.setLocationRelativeTo(this);
+        d.setVisible(true);
+    }
     // La 4ª columna (oculta) guarda el indicativo original de la fila, para poder renombrarlo
     // En la tabla no se escribe directamente: se usa "Editar contacto" (o doble clic), que es más seguro
     private final DefaultTableModel modeloCB = new DefaultTableModel(new Object[]{"QRZ", "QRA", "QTH", "clave"}, 0) {
@@ -9598,6 +9675,8 @@ public class LibroGuardiaUI extends JFrame {
         if (btnActualizarCB != null) btnActualizarCB.setVisible(esCB);
         if (btnEditarCB != null) btnEditarCB.setVisible(esCB);
         if (btnExportarCB != null) btnExportarCB.setVisible(esCB);
+        vistaCBVisible = esCB;
+        refrescarBotonPropuestasCB();
         if (btnImportarCB != null) btnImportarCB.setVisible(esCB);
         if (btnActualizarContactos != null) btnActualizarContactos.setVisible(!esCB);
         // Título de la tabla y sitio del buscador
@@ -10322,6 +10401,13 @@ public class LibroGuardiaUI extends JFrame {
         btnExportarCB.setToolTipText("Guarda la lista BANDA CIUDADANA en un fichero .adi");
         btnExportarCB.addActionListener(e -> exportarListaBandaCiudadanaAdi());
         filaCB.add(btnExportarCB);
+        btnPropuestasCB = new JButton("Propuestas");   // 2.34: indicativos que proponen los socios (solo admins con permiso)
+        btnPropuestasCB.setFocusable(false);
+        btnPropuestasCB.setVisible(false);
+        btnPropuestasCB.setToolTipText("Indicativos que han propuesto los socios para la lista BANDA CIUDADANA: aceptar o rechazar");
+        btnPropuestasCB.addActionListener(e -> abrirPropuestasCB());
+        filaCB.add(btnPropuestasCB);
+        new javax.swing.Timer(15_000, e -> refrescarBotonPropuestasCB()).start();
         btnImportarCB = new JButton("Importar base de datos");
         btnImportarCB.setFocusable(false);
         btnImportarCB.setVisible(esVistaBandaCiudadanaSeleccionada());
@@ -11150,6 +11236,16 @@ public class LibroGuardiaUI extends JFrame {
                 pstmt.setString(21, estacion);
                 pstmt.setString(22, comentarioFinal);
                 pstmt.executeUpdate();
+            }
+            // 2.34: contacto de CB del radioclub con un indicativo que no está en la lista → se propone a los admins
+            if ("CB".equalsIgnoreCase(banda) && radioclub != null && radioclub.syncActivo()
+                    && (delRadioclub || (actividadNumeral > 0 && radioclub.esActividadDelRadioclub(actividadNumeral)))) {
+                boolean enListaCB = true;
+                try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM cb_directorio WHERE indicativo = ? AND eliminado = 0 LIMIT 1")) {
+                    ps.setString(1, txtCB(indicativo));
+                    try (ResultSet rs = ps.executeQuery()) { enListaCB = rs.next(); }
+                } catch (Exception ignored) { }
+                if (!enListaCB) radioclub.proponerIndicativoCB(conn, indicativo, nombre, qth);
             }
             // La lista BANDA CIUDADANA ya NO se llena sola al guardar un contacto. Se llena a mano, con
             // "Agregar contacto" o importando un .adi, para que no se vuelva a llenar de duplicados.
@@ -14843,6 +14939,10 @@ public class LibroGuardiaUI extends JFrame {
                 // Contraseñas temporales de operadores (las pone el radioclub o un superadministrador)
                 try { stmt.execute("CREATE TABLE IF NOT EXISTS rc_claves_temp (op TEXT PRIMARY KEY, sal TEXT, hash TEXT, f INTEGER DEFAULT 0)"); } catch (Exception ignored) {}
                 try { stmt.execute("CREATE TABLE IF NOT EXISTS sync_pub (tipo TEXT, clave TEXT, datos TEXT, PRIMARY KEY (tipo, clave))"); } catch (Exception ignored) {}
+                // 2.34: indicativos propuestos para la lista BANDA CIUDADANA (estado P pendiente, A aceptado, R rechazado;
+                // aqui = propuesto desde este ordenador; decidi = aceptado o rechazado desde este ordenador)
+                try { stmt.execute("CREATE TABLE IF NOT EXISTS cb_propuestas (indicativo TEXT PRIMARY KEY, nombre TEXT, qth TEXT, quien TEXT, "
+                        + "dev TEXT, f INTEGER, estado TEXT, aqui INTEGER DEFAULT 0, decidi INTEGER DEFAULT 0)"); } catch (Exception ignored) {}
                 try { stmt.execute("CREATE TABLE IF NOT EXISTS sync_ver (tipo TEXT, clave TEXT, f INTEGER, dev TEXT, PRIMARY KEY (tipo, clave))"); } catch (Exception ignored) {}
                 try { stmt.execute("CREATE TABLE IF NOT EXISTS sync_leido (fichero TEXT PRIMARY KEY, pos INTEGER)"); } catch (Exception ignored) {}
                 try { stmt.execute("CREATE TABLE IF NOT EXISTS sync_pend (id INTEGER PRIMARY KEY AUTOINCREMENT, linea TEXT)"); } catch (Exception ignored) {}

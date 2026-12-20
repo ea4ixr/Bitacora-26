@@ -517,7 +517,8 @@ class Radioclub {
         // BANDA CIUDADANA y se dice que sí al aviso. Si no, se deja la última que se envió desde aquí (no hay nada nuevo
         // que mandar): aunque la lista de este ordenador se vacíe o se quiten fichas, el radioclub no cambia.
         // (El 8-dic un ordenador se quedó con 15 fichas y las mandó solo a todos.)
-        if (puedePublicarLista && !enviarListaCBPedido) {
+        if (puedePublicarLista && listaCBPorAceptar) listaCBUsadaEnEsta = true;   // 2.34: una propuesta aceptada manda la lista sola
+        if (puedePublicarLista && !enviarListaCBPedido && !listaCBPorAceptar) {
             puedePublicarLista = false;
             try (PreparedStatement ps = conn.prepareStatement("SELECT datos FROM sync_pub WHERE tipo = 'LISTACB' AND clave = 'LISTACB'");
                  ResultSet rs = ps.executeQuery()) {
@@ -535,15 +536,41 @@ class Radioclub {
             r.get("LISTACB").put("LISTACB", codificar(m));
         }
 
+        // 2.34: propuestas de indicativos de este ordenador y lo que ha decidido aquí un admin (aceptar / rechazar)
+        Map<String, String[]> propAqui = new LinkedHashMap<>();   // indicativo → {nombre, qth, quien, f, estado, decidi}
+        try (Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT indicativo, nombre, qth, quien, f, estado, decidi, aqui FROM cb_propuestas ORDER BY indicativo")) {
+            while (rs.next()) {
+                boolean aqui = rs.getInt(8) == 1, decidi = rs.getInt(7) == 1;
+                String est = rs.getString(6);
+                if ((aqui && "P".equals(est)) || (decidi && ("A".equals(est) || "R".equals(est))))
+                    propAqui.put(app.txtCB(rs.getString(1)), new String[]{app.txtCB(rs.getString(2)), app.txtCB(rs.getString(3)),
+                            rs.getString(4) == null ? "" : rs.getString(4), String.valueOf(rs.getLong(5)), est, decidi ? "1" : "0"});
+            }
+        } catch (Exception ignored) { }   // tabla aún sin crear
         for (Map.Entry<String, java.util.List<String[]>> e : porIndicativo.entrySet()) {
             java.util.List<String[]> gente = e.getValue();
             java.util.SortedMap<String, String> m = new java.util.TreeMap<>();
+            String[] pa = propAqui.get(e.getKey());
+            if (pa != null && "1".equals(pa[5]) && "A".equals(pa[4])) { m.put("dec", "A"); m.put("op", pa[2]); }
             m.put("nom", gente.get(0)[0]);
             m.put("qth", gente.get(0)[1]);
             for (int i = 1; i < gente.size(); i++) {
                 m.put("n" + (i + 1), gente.get(i)[0]);
                 m.put("q" + (i + 1), gente.get(i)[1]);
             }
+            r.get("CB").put(e.getKey(), codificar(m));
+        }
+        for (Map.Entry<String, String[]> e : propAqui.entrySet()) {
+            if (porIndicativo.containsKey(e.getKey())) continue;   // ya está en la lista
+            String[] pa = e.getValue();
+            java.util.SortedMap<String, String> m = new java.util.TreeMap<>();
+            m.put("nom", pa[0]);
+            m.put("qth", pa[1]);
+            m.put("op", pa[2]);
+            if ("P".equals(pa[4])) { m.put("prop", "1"); m.put("pf", pa[3]); }
+            else if ("R".equals(pa[4]) && "1".equals(pa[5])) m.put("dec", "R");
+            else continue;
             r.get("CB").put(e.getKey(), codificar(m));
         }
         return r;
@@ -958,6 +985,7 @@ class Radioclub {
             return;
         }
         String hora = new java.text.SimpleDateFormat("HH:mm").format(new java.util.Date());
+        if (listaCBUsadaEnEsta) { listaCBPorAceptar = false; listaCBUsadaEnEsta = false; }   // 2.34: la lista ya ha salido
         syncTerminoBien = true;
         fallosSeguidosFtp = 0;          // ha ido bien: el aviso rojo desaparece solo
         horaUltimaSyncBuena = hora;
@@ -3737,6 +3765,9 @@ class Radioclub {
             }
             if (tipo.equals("VINC")) return aplicarVinculo(conn, clave, borrar, decodificar(d), dev, f, ver, tocados);
             if (TIPOS_CARGOS.contains(tipo)) return aplicarLineaCargos(conn, tipo, clave, borrar, d, dev, f);   // cargos en la carpeta (8-dic-2026)
+            if (tipo.equals("CB") && !borrar) {   // 2.34: propuestas de socios y lo que decide un admin
+                try { atenderPropuestaCB(conn, clave, decodificar(d), dev, f); } catch (Exception ex) { System.err.println("Propuesta CB: " + ex.getMessage()); }
+            }
             String permiso = permisoNecesario(conn, tipo, borrar, ver, dev, decodificar(d), clave);
             if ("?".equals(permiso)) { motivoRechazo = "tipo de dato desconocido (versión antigua o más nueva)"; return -1; }
             if (permiso != null) {
@@ -5396,6 +5427,123 @@ class Radioclub {
      */
     /** 12-dic-2026: se pone a true solo mientras dura la sincronización del botón «Actualizar base de datos» (tras el «sí»). */
     static volatile boolean enviarListaCBPedido = false;
+
+    // ===================== 2.34: PROPUESTAS DE INDICATIVOS PARA LA LISTA BANDA CIUDADANA =====================
+    // Un socio que guarda un contacto de CB del radioclub con un indicativo que no está en la lista lo propone.
+    // Viaja como ficha «CB» con prop=1 (las versiones antiguas no aplican fichas CB sueltas: no les afecta).
+    // Lo acepta o rechaza quien tenga el permiso LISTACB (Admin o Super Admin con permiso, o el PC Radioclub);
+    // la decisión viaja como ficha «CB» con dec=A/R. Al aceptar, el PC Radioclub y los Super Admin lo meten en la
+    // lista y la mandan a todos sin preguntar (el «sí» es aceptar).
+    /** La lista entera se manda en la próxima sincronización porque se ha aceptado un indicativo. */
+    static volatile boolean listaCBPorAceptar = false;
+    private volatile boolean listaCBUsadaEnEsta = false;
+    /** Propuestas nuevas llegadas (para el aviso). */
+    static volatile int propuestasCBNuevas = 0;
+    private static final long PROPUESTA_CB_CADUCA_MS = 60L * 24 * 3600 * 1000;
+
+    /** Desde aquí se propone un indicativo (al guardar un contacto de CB del radioclub que no está en la lista). */
+    void proponerIndicativoCB(Connection conn, String ind, String nombre, String qth) {
+        String i = app.txtCB(ind);
+        if (i.isEmpty() || !syncActivo()) return;
+        try (PreparedStatement ps = conn.prepareStatement("INSERT INTO cb_propuestas (indicativo, nombre, qth, quien, dev, f, estado, aqui, decidi) "
+                + "VALUES (?, ?, ?, ?, '', ?, 'P', 1, 0) ON CONFLICT(indicativo) DO NOTHING")) {
+            ps.setString(1, i); ps.setString(2, app.txtCB(nombre)); ps.setString(3, app.txtCB(qth));
+            ps.setString(4, LibroGuardiaUI.operadorActual == null ? "" : LibroGuardiaUI.operadorActual.trim().toUpperCase());
+            ps.setLong(5, System.currentTimeMillis());
+            ps.executeUpdate();
+        } catch (Exception ex) {
+            System.err.println("No se pudo proponer " + i + " para la lista BANDA CIUDADANA: " + ex.getMessage());
+        }
+    }
+
+    private void atenderPropuestaCB(Connection conn, String clave, java.util.SortedMap<String, String> x, String dev, long f) throws Exception {
+        String ind = app.txtCB(clave);
+        if (ind.isEmpty()) return;
+        boolean enLista;
+        try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM cb_directorio WHERE indicativo = ? AND eliminado = 0 LIMIT 1")) {
+            ps.setString(1, ind);
+            try (ResultSet rs = ps.executeQuery()) { enLista = rs.next(); }
+        }
+        String nom = app.txtCB(x.getOrDefault("nom", "")), qth = app.txtCB(x.getOrDefault("qth", "")), op = x.getOrDefault("op", "");
+        if ("1".equals(x.get("prop"))) {
+            long pf = f;
+            try { pf = Long.parseLong(x.getOrDefault("pf", String.valueOf(f))); } catch (NumberFormatException ignored) { }
+            if (enLista || pf < System.currentTimeMillis() - PROPUESTA_CB_CADUCA_MS) return;
+            try (PreparedStatement ps = conn.prepareStatement("INSERT INTO cb_propuestas (indicativo, nombre, qth, quien, dev, f, estado, aqui, decidi) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, 'P', 0, 0) ON CONFLICT(indicativo) DO NOTHING")) {
+                ps.setString(1, ind); ps.setString(2, nom); ps.setString(3, qth); ps.setString(4, op); ps.setString(5, dev); ps.setLong(6, pf);
+                if (ps.executeUpdate() > 0) propuestasCBNuevas++;
+            }
+            return;
+        }
+        String dec = x.getOrDefault("dec", "");
+        if (!dec.equals("A") && !dec.equals("R")) return;
+        if (!rolTiene(rolDeOrdenador(conn, dev, f), "LISTACB")) return;   // solo vale lo que decide quien tiene el permiso
+        // Se apunta la decisión (si no había propuesta, también: así no vuelve a salir)
+        int n;
+        try (PreparedStatement ps = conn.prepareStatement("UPDATE cb_propuestas SET estado = ?, decidi = 0 WHERE indicativo = ? AND estado = 'P'")) {
+            ps.setString(1, dec); ps.setString(2, ind); n = ps.executeUpdate();
+        }
+        if (n == 0) {
+            try (PreparedStatement ps = conn.prepareStatement("INSERT INTO cb_propuestas (indicativo, nombre, qth, quien, dev, f, estado, aqui, decidi) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0) ON CONFLICT(indicativo) DO NOTHING")) {
+                ps.setString(1, ind); ps.setString(2, nom); ps.setString(3, qth); ps.setString(4, op); ps.setString(5, dev); ps.setLong(6, f); ps.setString(7, dec);
+                ps.executeUpdate();
+            }
+        }
+        // Aceptado por un Admin: el PC Radioclub y los Super Admin lo meten en la lista y la mandan.
+        // Solo si es más nuevo que la última lista entera recibida (si no, esa lista ya lo decidió).
+        if (dec.equals("A") && !enLista && mandaEnLaListaCB()) {
+            String[] vl = versionDe(conn, "LISTACB", "LISTACB");
+            if (vl != null && Long.parseLong(vl[0]) >= f) return;
+            meterEnListaCB(conn, ind, nom, qth);
+            listaCBPorAceptar = true;
+        }
+    }
+
+    private void meterEnListaCB(Connection conn, String ind, String nom, String qth) throws Exception {
+        try (PreparedStatement ps = conn.prepareStatement("DELETE FROM cb_directorio WHERE indicativo = ? AND nombre = ? AND qth = ? AND eliminado = 1")) {
+            ps.setString(1, ind); ps.setString(2, nom); ps.setString(3, qth); ps.executeUpdate();
+        }
+        try (PreparedStatement ps = conn.prepareStatement("INSERT INTO cb_directorio (indicativo, nombre, qth, eliminado, corte) VALUES (?, ?, ?, 0, 0) "
+                + "ON CONFLICT(indicativo, nombre, qth) DO UPDATE SET eliminado = 0, corte = 0")) {
+            ps.setString(1, ind); ps.setString(2, nom); ps.setString(3, qth); ps.executeUpdate();
+        }
+    }
+
+    /** ¿Puede este ordenador aceptar o rechazar propuestas? (permiso LISTACB) */
+    boolean puedeDecidirPropuestasCB() { return syncActivo() && tengoPermiso("LISTACB"); }
+
+    /** Propuestas pendientes: {indicativo, nombre, qth, quién, fecha (ms)}. Las que ya están en la lista no salen. */
+    java.util.List<String[]> propuestasCBPendientes() {
+        java.util.List<String[]> l = new ArrayList<>();
+        try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT p.indicativo, p.nombre, p.qth, p.quien, p.f FROM cb_propuestas p WHERE p.estado = 'P' "
+                     + "AND NOT EXISTS (SELECT 1 FROM cb_directorio d WHERE d.indicativo = p.indicativo AND d.eliminado = 0) ORDER BY p.f")) {
+            while (rs.next()) l.add(new String[]{rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), String.valueOf(rs.getLong(5))});
+        } catch (Exception ignored) { }
+        return l;
+    }
+
+    /** Aceptar (true) o rechazar (false), con nombre y QTH quizá corregidos por el admin. */
+    String decidirPropuestaCB(String ind, String nom, String qth, boolean aceptar) {
+        if (!puedeDecidirPropuestasCB()) return "Tu papel en el radioclub no tiene el permiso para cambiar la lista BANDA CIUDADANA.";
+        String i = app.txtCB(ind), n = app.txtCB(nom), q = app.txtCB(qth);
+        try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar()) {
+            try (PreparedStatement ps = conn.prepareStatement("UPDATE cb_propuestas SET estado = ?, decidi = 1, nombre = ?, qth = ?, f = ? WHERE indicativo = ?")) {
+                ps.setString(1, aceptar ? "A" : "R"); ps.setString(2, n); ps.setString(3, q); ps.setLong(4, System.currentTimeMillis()); ps.setString(5, i);
+                ps.executeUpdate();
+            }
+            if (aceptar) {
+                meterEnListaCB(conn, i, n, q);
+                if (mandaEnLaListaCB()) listaCBPorAceptar = true;   // la lista sale sola en la próxima sincronización
+            }
+        } catch (Exception ex) {
+            return "No se ha podido guardar: " + ex.getMessage();
+        }
+        sincronizarPronto();
+        return null;
+    }
 
     /**
      * ¿Puede este ordenador enviar la lista BANDA CIUDADANA entera? El PC Radioclub, o un Super Admin que ya ha recibido
