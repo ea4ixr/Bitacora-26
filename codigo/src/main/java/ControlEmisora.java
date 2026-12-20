@@ -5675,25 +5675,85 @@ public class ControlEmisora {
 
     /** primeraVez: se abre sola la primera vez que se abre la cascada con una emisora (2.29). */
     /** 2.39: para no abrir dos veces la configuración (al abrir la cascada sin configurar también se abre). */
+    /**
+     * 2.40: tarjeta de «¿De dónde sale la cascada?», como en la propuesta: dibujito ámbar, título blanco en negrita y
+     * explicación gris debajo. Elegida: borde ámbar. No disponible: todo apagado.
+     */
+    static final class TarjetaFuente extends JToggleButton {
+        private final int dibujo;
+        private final String titulo, texto;
+        TarjetaFuente(int dibujo, String titulo, String texto) {
+            this.dibujo = dibujo; this.titulo = titulo; this.texto = texto;
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setOpaque(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setPreferredSize(new Dimension(220, 64));
+            addItemListener(e -> repaint());
+        }
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = (Graphics2D) g0.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            boolean on = isEnabled(), sel = isSelected() && on;
+            Color ambar = new Color(255, 183, 51);
+            int w = getWidth(), h = getHeight();
+            g.setColor(sel ? new Color(44, 52, 70) : new Color(35, 45, 64));
+            g.fillRoundRect(1, 1, w - 2, h - 2, 12, 12);
+            g.setStroke(new BasicStroke(sel ? 2f : 1f));
+            g.setColor(sel ? ambar : new Color(58, 71, 96));
+            g.drawRoundRect(1, 1, w - 3, h - 3, 12, 12);
+            if (!on) g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.45f));
+            // Dibujito
+            g.setColor(ambar);
+            g.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            int x = 14, y = 14;
+            if (dibujo == 0) {   // espectro
+                int[] xs = {x, x + 4, x + 7, x + 10, x + 13, x + 18}, ys = {y + 14, y + 10, y + 3, y + 11, y + 6, y + 14};
+                g.drawPolyline(xs, ys, xs.length);
+                g.drawLine(x, y + 16, x + 18, y + 16);
+            } else if (dibujo == 1) {   // antena
+                g.drawLine(x + 9, y + 4, x + 9, y + 16);
+                g.drawLine(x + 3, y + 1, x + 9, y + 6); g.drawLine(x + 15, y + 1, x + 9, y + 6);
+                g.drawArc(x + 2, y + 6, 14, 10, 200, 140);
+            } else {   // onda
+                java.awt.geom.Path2D o = new java.awt.geom.Path2D.Double();
+                o.moveTo(x, y + 9);
+                for (int i = 0; i <= 18; i++) o.lineTo(x + i, y + 9 - 6 * Math.sin(i * Math.PI / 6));
+                g.draw(o);
+            }
+            g.setFont(new Font("Arial", Font.BOLD, 13));
+            g.setColor(Color.WHITE);
+            g.drawString(titulo, 40, 28);
+            g.setFont(new Font("Arial", Font.PLAIN, 11));
+            g.setColor(new Color(169, 186, 211));
+            g.drawString(texto, 14, 50);
+            g.dispose();
+        }
+    }
+
     private static volatile boolean dialogoCascadaAbierto = false;
     private static JDialog ventanaCascada = null;   // 2.40: para saber si de verdad está abierta
 
-    void abrirDialogoCascada(boolean primeraVez) {
+    void abrirDialogoCascada(boolean primeraVez) { abrirDialogoCascada(primeraVez, null); }
+
+    /** 2.40: se configura cualquier emisora, conectada o no (la prueba solo se ve con la emisora en uso y el CAT conectado). */
+    void abrirDialogoCascada(boolean primeraVez, EmisoraConfig elegida) {
         if (dialogoCascadaAbierto && ventanaCascada != null && ventanaCascada.isShowing()) { ventanaCascada.toFront(); return; }
-        // 2.39: sin la emisora conectada no se puede configurar ni ver la cascada
-        if (!app.catConectado || emisoraActiva() == null) {
-            Object[] ops = {"Conectar CAT", "Cancelar"};
-            int r = JOptionPane.showOptionDialog(app, "<html><b>Conecta la emisora para ver la cascada.</b><br><br>"
-                            + "La cascada necesita saber en qué frecuencia está la emisora.<br>Conéctala y vuelve a abrir la configuración.</html>",
-                    "Configurar Cascada", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, ops, ops[0]);
-            if (r == 0) app.pulsarConectarCat();
+        java.util.List<EmisoraConfig> todasCas = cargarEmisoras();
+        if (todasCas.isEmpty()) {
+            JOptionPane.showMessageDialog(app, "Añade antes tu emisora en Mi Estación → Emisora.", "Configurar Cascada", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
+        EmisoraConfig activa = emisoraActiva();
+        EmisoraConfig enUsoCas = elegida != null ? elegida : activa != null ? activa : todasCas.get(0);
+        final boolean esLaActiva = activa != null && claveCascada(activa).equals(claveCascada(enUsoCas));
+        final boolean conPrueba = esLaActiva && app.catConectado;   // la mini cascada solo con la emisora en uso conectada
         dialogoCascadaAbierto = true;
         // 2.29: para ver si funciona, la cascada tiene que estar abierta: la mini cascada de abajo la enseña
         boolean seVeiaCascada = panelCascada != null && panelCascada.isVisible();
-        if (!seVeiaCascada && emisoraActiva() != null) alternarCascada(true);
-        EmisoraConfig enUsoCas = emisoraActiva();
+        if (!seVeiaCascada && conPrueba) alternarCascada(true);
         JDialog d = new JDialog(app, primeraVez && enUsoCas != null ? "Configurar Cascada · primera vez con la " + enUsoCas.nombre : "Configurar Cascada", true);
         ventanaCascada = d;
         JPanel p = new JPanel(new GridBagLayout());
@@ -5759,23 +5819,38 @@ public class ControlEmisora {
         // ---- 2.39: ventana nueva: la emisora conectada, de dónde sale su cascada, prueba, ajustes y RTL-SDR ----
         EmisoraConfig em = enUsoCas;
         String claveEm = claveCascada(em);
-        JLabel lblEmisora = new JLabel("<html><span style='color:#a9bad3'>Emisora</span><br><b style='font-size:13px'>" + em.nombre
-                + "</b> <span style='color:#5ad17d'>● conectada</span> &nbsp; <span style='color:#a9bad3'>cada emisora guarda lo suyo</span></html>");
-        lblEmisora.setAlignmentX(Component.LEFT_ALIGNMENT);
-        p.add(lblEmisora);
+        JComboBox<String> cbEmisora = new JComboBox<>();
+        for (EmisoraConfig x : todasCas) cbEmisora.addItem(x.nombre);
+        int idxEm = 0;
+        for (int i = 0; i < todasCas.size(); i++) if (claveCascada(todasCas.get(i)).equals(claveEm)) idxEm = i;
+        cbEmisora.setSelectedIndex(idxEm);
+        cbEmisora.setFont(new Font("Arial", Font.BOLD, 14));
+        JLabel lblEstadoEm = new JLabel(conPrueba ? "● conectada" : esLaActiva ? "○ sin conectar" : "○ no es la emisora en uso");
+        lblEstadoEm.setForeground(conPrueba ? new Color(90, 209, 125) : new Color(169, 186, 211));
+        JLabel lblCadaUna = new JLabel("cada emisora guarda lo suyo");
+        lblCadaUna.setForeground(new Color(169, 186, 211));
+        lblCadaUna.setFont(new Font("Arial", Font.PLAIN, 12));
+        JPanel filaEm = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        filaEm.setOpaque(false);
+        JLabel lblEm = new JLabel("Emisora:");
+        lblEm.setFont(new Font("Arial", Font.BOLD, 13));
+        filaEm.add(lblEm); filaEm.add(cbEmisora); filaEm.add(lblEstadoEm); filaEm.add(lblCadaUna);
+        filaEm.setAlignmentX(Component.LEFT_ALIGNMENT);
+        filaEm.setMaximumSize(new Dimension(Integer.MAX_VALUE, filaEm.getPreferredSize().height));
+        p.add(filaEm);
+        cbEmisora.addActionListener(ev -> {
+            int i = cbEmisora.getSelectedIndex();
+            if (i < 0 || i >= todasCas.size() || claveCascada(todasCas.get(i)).equals(claveEm)) return;
+            EmisoraConfig otra = todasCas.get(i);
+            Window w = SwingUtilities.getWindowAncestor(cbEmisora);
+            if (w != null) w.dispose();
+            SwingUtilities.invokeLater(() -> abrirDialogoCascada(false, otra));
+        });
         p.add(Box.createVerticalStrut(8));
         boolean conEspectro = RigDirecto.familia(em.modelo) == RigDirecto.Familia.ICOM || esTs890(em);
-        java.util.function.BiFunction<String, String, JToggleButton> tarjeta = (titulo, texto) -> {
-            JToggleButton t = new JToggleButton("<html><div style='width:190px'><b>" + titulo + "</b><br><span style='font-size:9px'>" + texto + "</span></div></html>");
-            estiloCtrl(t);
-            t.setFont(new Font("Arial", Font.PLAIN, 12));
-            t.setMargin(new Insets(8, 10, 8, 10));
-            t.setHorizontalAlignment(SwingConstants.LEFT);
-            return t;
-        };
-        JToggleButton tEmi = tarjeta.apply("Espectro de la emisora", conEspectro ? "La mejor imagen, sin cables" : "Esta emisora no tiene espectro");
-        JToggleButton tSdr = tarjeta.apply("RTL-SDR (salida FI)", "Mucho ancho, muy nítida");
-        JToggleButton tAudio = tarjeta.apply("Audio de la emisora", "Solo lo que se oye (unos 3 kHz)");
+        TarjetaFuente tEmi = new TarjetaFuente(0, "Espectro de la emisora", conEspectro ? "La mejor imagen, sin cables" : "Esta emisora no tiene espectro");
+        TarjetaFuente tSdr = new TarjetaFuente(1, "RTL-SDR (salida FI)", "Mucho ancho, muy nítida");
+        TarjetaFuente tAudio = new TarjetaFuente(2, "Audio de la emisora", "Solo lo que se oye (unos 3 kHz)");
         if (conEspectro) tEmi.setToolTipText("La cascada sale de la pantalla de espectro de la " + em.modelo + ". Necesita el CAT directo; "
                 + "en la emisora: CI-V USB Port = Unlink from [REMOTE] y 115200 baudios.");
         tEmi.setEnabled(conEspectro);
@@ -5788,9 +5863,9 @@ public class ControlEmisora {
         lblAudioNota.setForeground(new Color(169, 186, 211));
         lblAudioNota.setFont(new Font("Arial", Font.PLAIN, 12));
         Runnable verFuente = () -> {
-            fuentePrueba.put(claveEm, tEmi.isSelected() ? "EMISORA" : tAudio.isSelected() ? "AUDIO" : "RTL");   // se ve al momento abajo
+            if (conPrueba) fuentePrueba.put(claveEm, tEmi.isSelected() ? "EMISORA" : tAudio.isSelected() ? "AUDIO" : "RTL");   // se ve al momento abajo
             lblAudioNota.setVisible(tAudio.isSelected());
-            if (tSdr.isSelected()) {   // la FI que se está escribiendo se prueba al momento
+            if (tSdr.isSelected() && conPrueba) {   // la FI que se está escribiendo se prueba al momento
                 String fiP = txtFi.getText().replaceAll("[^0-9]", "");
                 if (!fiP.isEmpty()) LibroGuardiaUI.ConfigApp.put("CASCADA_FI", fiP);
                 LibroGuardiaUI.ConfigApp.put("CASCADA_INVERTIR", chkInv.isSelected() ? "1" : "0");
@@ -5812,9 +5887,10 @@ public class ControlEmisora {
                 Graphics2D g2 = (Graphics2D) g0;
                 g2.setColor(new Color(10, 14, 24));
                 g2.fillRect(0, 0, getWidth(), getHeight());
-                if (panelCascada == null || !panelCascada.isShowing() || panelCascada.getWidth() < 10 || panelCascada.getHeight() < 10) {
+                if (!conPrueba || panelCascada == null || !panelCascada.isShowing() || panelCascada.getWidth() < 10 || panelCascada.getHeight() < 10) {
                     g2.setColor(Color.LIGHT_GRAY);
-                    g2.drawString("Abriendo la cascada…", 12, getHeight() / 2);
+                    g2.drawString(!conPrueba ? "La prueba se ve con esta emisora en uso y el CAT conectado. Puedes configurarla igual y guardar."
+                            : "Abriendo la cascada…", 12, getHeight() / 2);
                     return;
                 }
                 java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(panelCascada.getWidth(), panelCascada.getHeight(), java.awt.image.BufferedImage.TYPE_INT_RGB);
