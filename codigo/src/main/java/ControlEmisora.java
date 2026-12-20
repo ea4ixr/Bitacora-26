@@ -3259,6 +3259,46 @@ public class ControlEmisora {
         return new int[]{0, -1};
     }
 
+    /**
+     * 2.31: «Probar el audio» → en las Yaesu de órdenes de texto (FT-891, FT-991, FT-710, FTDX10/101, FTX-1…), en LSB/USB
+     * solo se escucha el micrófono de delante (FT-891: menú 11-05 SSB MIC SELECT = MIC de fábrica) y el sonido del ordenador
+     * entra por detrás: se pone DATA-L (por debajo de 10 MHz) o DATA-U, que escucha detrás (08-09 DATA IN SELECT = REAR).
+     * Devuelve el modo de antes para volver a ponerlo (0 = no se ha cambiado). Fuera del hilo de Swing.
+     */
+    int ponerModoDatosPrueba() throws InterruptedException {
+        EmisoraConfig em = emisoraActiva();
+        if (!app.catConectado || em == null || RigDirecto.familia(em.modelo) != RigDirecto.Familia.YAESU) return 0;
+        long hz = ultimaFreqCatHz > 0 ? ultimaFreqCatHz : herciosDeTexto(app.txtFreqTx.getText());
+        int datos = hz > 0 && hz < 10_000_000 ? RigDirecto.PM_DIG_L : RigDirecto.PM_DIG_U;
+        int[] antes = {0};
+        java.util.concurrent.CountDownLatch hecho = new java.util.concurrent.CountDownLatch(1);
+        ordenesCat.add(rig -> {
+            try {
+                int m = rig.getInt("Mode");
+                if (m != RigDirecto.PM_DIG_L && m != RigDirecto.PM_DIG_U && m != 0) {
+                    antes[0] = m;
+                    rig.put("Mode", datos);
+                    registroCat("Probar el audio: modo " + (datos == RigDirecto.PM_DIG_L ? "DATA-L" : "DATA-U") + " (el sonido del ordenador entra por detrás)");
+                }
+            } catch (Throwable ex) {
+                registroCat("Probar el audio: no se pudo poner el modo DATA: " + ex.getMessage());
+            } finally {
+                hecho.countDown();
+            }
+        });
+        hecho.await(3, java.util.concurrent.TimeUnit.SECONDS);
+        if (antes[0] != 0) Thread.sleep(500);
+        return antes[0];
+    }
+
+    /** 2.31: después de la prueba, el modo que había. */
+    void volverModoPrueba(int antes) {
+        if (antes == 0 || !app.catConectado) return;
+        ordenesCat.add(rig -> {
+            try { rig.put("Mode", antes); registroCat("Probar el audio: otra vez el modo de antes"); } catch (Throwable ex) { registroCat("Probar el audio: no se pudo volver al modo de antes: " + ex.getMessage()); }
+        });
+    }
+
     /** 2.27: después de la prueba, la potencia que había (si se sabe y se había bajado). */
     void volverPotenciaPrueba(int antes) {
         EmisoraConfig em = emisoraActiva();

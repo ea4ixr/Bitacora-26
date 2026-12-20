@@ -121,7 +121,10 @@ final class PruebaAudio {
         String marca = f == RigDirecto.Familia.ICOM
                 ? "En la Icom: modo USB-D y en MENU → SET → Conectores → «DATA MOD» = USB (y el nivel «USB MOD Level» no a 0)."
                 : f == RigDirecto.Familia.YAESU
-                ? "En la Yaesu: modo DATA-U (o USB) y en su menú la entrada de datos en USB/REAR («DATA IN SELECT» o parecido)."
+                ? (modelo.contains("FT-891")
+                    ? "En la FT-891 la prueba ya la pone en DATA-L/DATA-U. Mira el menú 08-09 DATA IN SELECT = REAR (sonido por el conector RTTY/DATA de atrás). "
+                    + "En LSB/USB normal escucha el micrófono de delante (menú 11-05 SSB MIC SELECT = MIC)."
+                    : "En la Yaesu: la prueba ya la pone en modo DATA. Mira en su menú la entrada de datos en USB/REAR («DATA IN SELECT» o parecido).")
                 : f == RigDirecto.Familia.KENWOOD
                 ? "En la Kenwood: modo USB-DATA y en su menú el audio de entrada en modo DATA = USB."
                 : "En la emisora: modo de datos (o USB) y la entrada de audio de datos por donde llega el cable.";
@@ -326,6 +329,7 @@ final class PruebaAudio {
         btn.setEnabled(false);
         Thread th = new Thread(() -> {
             int[] pot = {0, -1};
+            int modoAntes = 0;
             PttSerie serie = null;
             EmisorDigitales.Altavoz linea = null;
             boolean pttPuesto = false;
@@ -339,6 +343,11 @@ final class PruebaAudio {
                             "No puedo bajar la potencia desde aquí.\nBájala TÚ a 10 W (o menos) en la emisora y pulsa Aceptar.",
                             "Probar el audio", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) == JOptionPane.OK_OPTION);
                     if (!sigue[0]) { aviso(estado, "Prueba cancelada."); return; }
+                }
+                // 2.31: en las Yaesu, el sonido del ordenador solo se oye en modo DATA (en LSB/USB escuchan el micrófono de delante)
+                if (cat != null) {
+                    modoAntes = cat.ponerModoDatosPrueba();
+                    if (modoAntes != 0) aviso(estado, "Emisora en modo DATA para la prueba (luego vuelve al modo de antes)…");
                 }
                 linea = EmisorDigitales.abrirAltavoz(salida);
                 int fs = linea.tasa(), canales = linea.canales();
@@ -385,6 +394,7 @@ final class PruebaAudio {
                 if (serie != null) serie.close();
                 try { Thread.sleep(300); } catch (InterruptedException ignored) { }
                 if (cat != null && pot[0] == 1) cat.volverPotenciaPrueba(pot[1]);
+                if (cat != null) cat.volverModoPrueba(modoAntes);
             }
             String falloF = fallo;
             boolean hecho = pttPuesto;
