@@ -2738,7 +2738,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.33";
+    static final String VERSION_APP = "2.34";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -11111,6 +11111,17 @@ public class LibroGuardiaUI extends JFrame {
             boolean delRadioclub = modoRadioclub;
             String estacion = modoRadioclub ? radioclub.indicativoRadioclubElegido() : "";
 
+            // 2.34: contacto de una actividad en CB cuyo indicativo no está en la lista BANDA CIUDADANA → se apunta en el comentario
+            String comentarioFinal = comentario == null ? "" : comentario;
+            if (actividadNumeral > 0 && "CB".equalsIgnoreCase(banda) && !txtCB(indicativo).isEmpty()
+                    && !comentarioFinal.toUpperCase().contains("CONTACTO SIN REGISTRAR")) {
+                boolean enLista = true;
+                try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM cb_directorio WHERE indicativo = ? AND eliminado = 0 LIMIT 1")) {
+                    ps.setString(1, txtCB(indicativo));
+                    try (ResultSet rs = ps.executeQuery()) { enLista = rs.next(); }
+                } catch (Exception ignored) { }
+                if (!enLista) comentarioFinal = comentarioFinal.isBlank() ? "CONTACTO SIN REGISTRAR" : "CONTACTO SIN REGISTRAR · " + comentarioFinal.trim();
+            }
             String sql = "INSERT INTO qsos (uuid, operador, fecha, hora, indicativo, banda, modo, " +
                     "freq_tx, freq_rx, rst_sent, rst_rcvd, nombre, qth, grid, actividad, subido, " +
                     "actividad_numeral, puntos, num_contactos, radioclub, estacion, comentario) " +
@@ -11137,7 +11148,7 @@ public class LibroGuardiaUI extends JFrame {
                 pstmt.setInt(19, 1);
                 pstmt.setInt(20, delRadioclub ? 1 : 0);
                 pstmt.setString(21, estacion);
-                pstmt.setString(22, comentario);
+                pstmt.setString(22, comentarioFinal);
                 pstmt.executeUpdate();
             }
             // La lista BANDA CIUDADANA ya NO se llena sola al guardar un contacto. Se llena a mano, con
