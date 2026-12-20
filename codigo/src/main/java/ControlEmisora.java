@@ -5739,7 +5739,7 @@ public class ControlEmisora {
     void abrirDialogoCascada(boolean primeraVez) { abrirDialogoCascada(primeraVez, null); }
 
     /** 2.40: se configura cualquier emisora, conectada o no (la prueba solo se ve con la emisora en uso y el CAT conectado). */
-    void abrirDialogoCascada(boolean primeraVez, EmisoraConfig elegida) {
+    void abrirDialogoCascada(boolean primeraVez, EmisoraConfig emisoraPedida) {
         if (dialogoCascadaAbierto && ventanaCascada != null && ventanaCascada.isShowing()) { ventanaCascada.toFront(); return; }
         java.util.List<EmisoraConfig> todasCas = cargarEmisoras();
         if (todasCas.isEmpty()) {
@@ -5747,7 +5747,7 @@ public class ControlEmisora {
             return;
         }
         EmisoraConfig activa = emisoraActiva();
-        EmisoraConfig enUsoCas = elegida != null ? elegida : activa != null ? activa : todasCas.get(0);
+        EmisoraConfig enUsoCas = emisoraPedida != null ? emisoraPedida : activa != null ? activa : todasCas.get(0);
         final boolean esLaActiva = activa != null && claveCascada(activa).equals(claveCascada(enUsoCas));
         final boolean conPrueba = esLaActiva && app.catConectado;   // la mini cascada solo con la emisora en uso conectada
         dialogoCascadaAbierto = true;
