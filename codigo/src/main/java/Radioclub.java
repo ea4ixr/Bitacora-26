@@ -7199,6 +7199,19 @@ class Radioclub {
             txtTitulo.setText("Descarga tu diploma · " + a);
         };
         txtEnlace.setText(LibroGuardiaUI.ConfigApp.get(claveDrive, ""));
+        // 2.38: si el radioclub no tiene aún el enlace de Drive y su FTP lo trae (drive.txt en «diplomas», lo deja el servidor
+        // de bitacora26.es que copia los diplomas a Drive), se pone solo. Es el enlace público de solo lectura.
+        if (delRadioclub && txtEnlace.getText().isBlank() && !LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", "").isBlank()) {
+            new Thread(() -> {
+                String e = "";
+                try (LibroGuardiaUI.FtpSimple f = abrirFtpDiplomas("")) {
+                    if (f.archivos().containsKey("drive.txt")) e = new String(f.bajar("drive.txt", 0), java.nio.charset.StandardCharsets.UTF_8).trim();
+                } catch (Exception ignored) { }
+                if (!e.matches("https://drive\\.google\\.com/[^\\s]{10,300}")) return;
+                String enl = e;
+                SwingUtilities.invokeLater(() -> { if (txtEnlace.getText().isBlank()) txtEnlace.setText(enl); });
+            }, "EnlaceDriveRC").start();
+        }
         String raizLocal = LibroGuardiaUI.ConfigApp.get(claveRaizLocal, "");
         String nombreRaiz = raizLocal.isEmpty() ? "la carpeta de actividades" : "«" + new File(raizLocal).getName() + "»";
         cbAct.addActionListener(e -> ponerTitulo.run());
