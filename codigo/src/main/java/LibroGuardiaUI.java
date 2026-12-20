@@ -2815,7 +2815,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.36";
+    static final String VERSION_APP = "2.37";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -15015,7 +15015,63 @@ public class LibroGuardiaUI extends JFrame {
         }
 
         static java.util.List<String> familias() {
-            return new ArrayList<>(catalogo().keySet());
+            java.util.List<String> l = new ArrayList<>(catalogo().keySet());
+            for (String f : familiasRC.values()) if (l.stream().noneMatch(x -> x.equalsIgnoreCase(f))) l.add(f);
+            return l;
+        }
+
+        // ---- 2.37: letras del diseño del radioclub (de su «letras.pdf»), para quien no las tiene instaladas ----
+        // Solo en memoria: nunca se escriben como archivo de letra suelto en el disco.
+        private static final Map<String, byte[]> letrasRC = new java.util.concurrent.ConcurrentHashMap<>();   // «familia|estilo» (minúsculas) → letra
+        private static final Map<String, String> familiasRC = new java.util.concurrent.ConcurrentHashMap<>();  // familia en minúsculas → como se escribe
+        private static final Map<String, Long> letrasLeidas = new java.util.concurrent.ConcurrentHashMap<>();
+
+        /** La letra del radioclub para ese estilo (con «conRespaldo», otro estilo de la misma familia), o null. */
+        static byte[] bytesRC(String familia, String estilo, boolean conRespaldo) {
+            if (familia == null) return null;
+            String fam = familia.toLowerCase(java.util.Locale.ROOT);
+            byte[] b = letrasRC.get(fam + "|" + estilo);
+            if (b == null && conRespaldo) {
+                b = letrasRC.get(fam + "|Normal");
+                if (b == null) for (Map.Entry<String, byte[]> e : letrasRC.entrySet()) if (e.getKey().startsWith(fam + "|")) { b = e.getValue(); break; }
+            }
+            return b;
+        }
+
+        /** Lee las letras de un «letras.pdf» del radioclub (las que no están instaladas en este ordenador). Una vez por archivo. */
+        static void cargarLetrasPdf(File pdf) {
+            if (pdf == null || !pdf.isFile()) return;
+            String clave = pdf.getAbsolutePath();
+            Long antes = letrasLeidas.get(clave);
+            if (antes != null && antes == pdf.lastModified()) return;
+            letrasLeidas.put(clave, pdf.lastModified());
+            try (org.apache.pdfbox.pdmodel.PDDocument doc = org.apache.pdfbox.Loader.loadPDF(pdf)) {
+                var info = doc.getDocumentInformation();
+                int n = 0;
+                try { n = Integer.parseInt(String.valueOf(info.getCustomMetadataValue("B26Letras")).trim()); } catch (Exception ignored) { }
+                for (int i = 1; i <= n && i <= doc.getNumberOfPages(); i++) {
+                    String quien = info.getCustomMetadataValue("B26Letra" + i);
+                    if (quien == null || quien.isBlank()) continue;
+                    var res = doc.getPage(i - 1).getResources();
+                    if (res == null) continue;
+                    var fuente = res.getFont(org.apache.pdfbox.cos.COSName.getPDFName("B26L" + i));
+                    if (!(fuente instanceof org.apache.pdfbox.pdmodel.font.PDType0Font t0)) continue;
+                    var desc = t0.getDescendantFont().getFontDescriptor();
+                    if (desc == null || desc.getFontFile2() == null) continue;
+                    byte[] bytes = desc.getFontFile2().toByteArray();
+                    if (bytes == null || bytes.length == 0) continue;
+                    for (String fe : quien.split(";")) {
+                        int k = fe.indexOf('|');
+                        if (k <= 0) continue;
+                        String fam = fe.substring(0, k).trim(), est = fe.substring(k + 1).trim();
+                        if (archivo(fam, est, false) != null) continue;   // ya está instalada aquí: se usa la de aquí
+                        letrasRC.put(fam.toLowerCase(java.util.Locale.ROOT) + "|" + est, bytes);
+                        familiasRC.putIfAbsent(fam.toLowerCase(java.util.Locale.ROOT), fam);
+                    }
+                }
+            } catch (Exception ex) {
+                System.err.println("No se pudieron leer las letras del radioclub (" + pdf.getName() + "): " + ex.getMessage());
+            }
         }
 
         /** Archivo de la fuente para ese estilo; con "conRespaldo", si no tiene ese estilo devuelve el normal (o el que haya). */
@@ -15032,7 +15088,13 @@ public class LibroGuardiaUI extends JFrame {
         /** La fuente para verla en pantalla (tamaño 1: hay que usar deriveFont). null si no es del ordenador. */
         static Font fuenteAwt(String familia, String estilo) {
             File f = archivo(familia, estilo, true);
-            if (f == null) return null;
+            if (f == null) {   // 2.37: letra del radioclub (en memoria)
+                byte[] b = bytesRC(familia, estilo, true);
+                if (b == null) return null;
+                return cacheAwt.computeIfAbsent("rc:" + familia.toLowerCase(java.util.Locale.ROOT) + "|" + java.util.Arrays.hashCode(b), k -> {
+                    try { return Font.createFont(Font.TRUETYPE_FONT, new java.io.ByteArrayInputStream(b)); } catch (Exception ex) { return new Font("SansSerif", Font.PLAIN, 12); }
+                });
+            }
             return cacheAwt.computeIfAbsent(f.getAbsolutePath(), k -> {
                 try { return Font.createFont(Font.TRUETYPE_FONT, f); } catch (Exception ex) { return new Font("SansSerif", Font.PLAIN, 12); }
             });

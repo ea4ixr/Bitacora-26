@@ -594,6 +594,8 @@ public class GeneradorDiplomaUI extends JFrame {
      * por «;» si varias usan el mismo archivo. En los recursos de la página n la letra se llama «B26L<n>».
      * Las letras de siempre (Helvetica, Times-Roman, Courier) no van. En «avisos» quedan las que no se han podido meter.
      */
+    private final Map<String, byte[]> letrasRCDiseno = new HashMap<>();   // 2.37
+    private String letrasPdfActual = "";   // 2.37: el letras.pdf del radioclub de este diseño (en diplomas_radioclub)
     private byte[] pdfLetrasDiseno(java.util.List<String> avisos) throws IOException {
         java.util.List<String> estandar = java.util.List.of("Helvetica", "Times-Roman", "Courier");
         Map<String, java.util.List<String>> porArchivo = new LinkedHashMap<>();
@@ -603,6 +605,14 @@ public class GeneradorDiplomaUI extends JFrame {
             String clave = prop.familiaFuente + "|" + prop.estiloFuente;
             File f = LibroGuardiaUI.FuentesSistema.archivo(prop.familiaFuente, prop.estiloFuente, true);   // la misma que usa al generar
             if (f == null) {
+                byte[] b = LibroGuardiaUI.FuentesSistema.bytesRC(prop.familiaFuente, prop.estiloFuente, true);   // 2.37: la del radioclub
+                if (b != null) {
+                    String k = "rc:" + java.util.Arrays.hashCode(b);
+                    java.util.List<String> l = porArchivo.computeIfAbsent(k, x -> new ArrayList<>());
+                    if (!l.contains(clave)) l.add(clave);
+                    letrasRCDiseno.put(k, b);
+                    continue;
+                }
                 String a = "«" + prop.familiaFuente + "» (" + prop.estiloFuente + "): no se encuentra en este ordenador.";
                 if (!avisos.contains(a)) avisos.add(a);
                 continue;
@@ -616,8 +626,10 @@ public class GeneradorDiplomaUI extends JFrame {
             for (Map.Entry<String, java.util.List<String>> en : porArchivo.entrySet()) {
                 PDFont pf;
                 try {
+                    byte[] brc = letrasRCDiseno.get(en.getKey());
                     pf = org.apache.pdfbox.pdmodel.font.PDType0Font.load(doc,   // ENTERA, sin recortar (embedSubset = false)
-                            new org.apache.pdfbox.io.RandomAccessReadBufferedFile(archivos.get(en.getKey())), false, false);
+                            brc != null ? new org.apache.pdfbox.io.RandomAccessReadBuffer(brc)
+                                    : new org.apache.pdfbox.io.RandomAccessReadBufferedFile(archivos.get(en.getKey())), false, false);
                 } catch (Exception ex) {
                     String a = "«" + String.join("», «", en.getValue()).replace("|", " ") + "»: " + motivoFuente(ex);
                     if (!avisos.contains(a)) avisos.add(a);
@@ -682,6 +694,14 @@ public class GeneradorDiplomaUI extends JFrame {
             java.util.Properties p = new java.util.Properties();
             p.load(new java.io.StringReader(new String(java.util.Base64.getDecoder().decode(partes[3].trim()), StandardCharsets.UTF_8)));
             p.setProperty("img", fondo.getAbsolutePath());
+            // 2.37: las letras del diseño (dentro de letras.pdf; no se sacan como archivo de letra suelto)
+            byte[] letras = Radioclub.leerArchivoDiplomaRC(sub, "letras.pdf");
+            if (letras != null && letras.length > 0) {
+                File fl = new File(dir, "letras.pdf");
+                java.nio.file.Files.write(fl.toPath(), letras);
+                p.setProperty("letras", fl.getAbsolutePath());
+                LibroGuardiaUI.FuentesSistema.cargarLetrasPdf(fl);
+            }
             if (!miDestino.isEmpty()) p.setProperty("dest", miDestino);   // la carpeta de guardado es la de este ordenador
             // 2.33: imágenes añadidas (logo, sello…) que no están en este ordenador (el diseño se hizo en otro):
             // se bajan las que subió el otro ordenador («img_<id>.<ext>»)
@@ -1065,6 +1085,7 @@ public class GeneradorDiplomaUI extends JFrame {
     private String exportarConfiguracion() {
         java.util.Properties p = new java.util.Properties();
         p.setProperty("img", txtImagen.getText().trim());
+        if (!letrasPdfActual.isEmpty()) p.setProperty("letras", letrasPdfActual);   // 2.37
         p.setProperty("dest", txtDestino.getText().trim());
         p.setProperty("act", txtActivacion.getText().trim());
         p.setProperty("hora", String.valueOf(cbHoraDiploma.getSelectedItem()));
@@ -1111,6 +1132,9 @@ public class GeneradorDiplomaUI extends JFrame {
         } catch (Exception e) {
             return;
         }
+        String letrasPdf = p.getProperty("letras", "");   // 2.37: letras del diseño del radioclub
+        letrasPdfActual = new File(letrasPdf).isFile() ? letrasPdf : "";
+        if (!letrasPdfActual.isEmpty()) LibroGuardiaUI.FuentesSistema.cargarLetrasPdf(new File(letrasPdfActual));
         String act = p.getProperty("act", "");
         if (!act.isEmpty()) txtActivacion.setText(act);
         String dest = p.getProperty("dest", "");
@@ -1549,6 +1573,8 @@ public class GeneradorDiplomaUI extends JFrame {
         chkSombra.setSelected(prop.sombra);
         chkSombraImg.setSelected(prop.sombra);
         spinOpacidad.setValue(prop.opacidad);
+        if (prop.familiaFuente != null && ((DefaultComboBoxModel<String>) cbFuente.getModel()).getIndexOf(prop.familiaFuente) < 0
+                && LibroGuardiaUI.FuentesSistema.fuenteAwt(prop.familiaFuente, "Normal") != null) cbFuente.addItem(prop.familiaFuente);   // 2.37
         cbFuente.setSelectedItem(prop.familiaFuente);
         rellenarEstilos(prop.familiaFuente, prop.estiloFuente);
         if (!prop.estiloFuente.equals(cbEstilo.getSelectedItem())) prop.estiloFuente = (String) cbEstilo.getSelectedItem();
@@ -1604,7 +1630,8 @@ public class GeneradorDiplomaUI extends JFrame {
         java.util.List<String> hay = new ArrayList<>();
         for (String e : todos) {
             boolean estandar = familia == null || familia.equals("Helvetica") || familia.equals("Times-Roman") || familia.equals("Courier");
-            if (estandar || LibroGuardiaUI.FuentesSistema.fuenteAwt(familia, "Normal") == null || LibroGuardiaUI.FuentesSistema.archivo(familia, e, false) != null) hay.add(e);
+            if (estandar || LibroGuardiaUI.FuentesSistema.fuenteAwt(familia, "Normal") == null || LibroGuardiaUI.FuentesSistema.archivo(familia, e, false) != null
+                    || LibroGuardiaUI.FuentesSistema.bytesRC(familia, e, false) != null) hay.add(e);
         }
         if (hay.isEmpty()) hay.add("Normal");
         boolean antes = actualizandoUI;
@@ -1699,7 +1726,8 @@ public class GeneradorDiplomaUI extends JFrame {
         Font delSistema = LibroGuardiaUI.FuentesSistema.fuenteAwt(prop.familiaFuente, prop.estiloFuente);
         if (delSistema != null) {
             // Fuente instalada en el ordenador: si no tiene ese estilo, Java la imita (en el PDF se usa la normal)
-            boolean tieneEstilo = LibroGuardiaUI.FuentesSistema.archivo(prop.familiaFuente, prop.estiloFuente, false) != null;
+            boolean tieneEstilo = LibroGuardiaUI.FuentesSistema.archivo(prop.familiaFuente, prop.estiloFuente, false) != null
+                    || LibroGuardiaUI.FuentesSistema.bytesRC(prop.familiaFuente, prop.estiloFuente, false) != null;
             prop.label.setFont(delSistema.deriveFont(tieneEstilo ? Font.PLAIN : fontStyle, (float) tamanoEscalado));
         } else {
             prop.label.setFont(new Font(fontName, fontStyle, tamanoEscalado));
@@ -2117,18 +2145,21 @@ public class GeneradorDiplomaUI extends JFrame {
                 if (!prop.visible || estandar.contains(prop.familiaFuente)) continue;
                 String campo = nombresCampo.getOrDefault(en.getKey(), en.getKey());
                 File f = LibroGuardiaUI.FuentesSistema.archivo(prop.familiaFuente, prop.estiloFuente, false);
-                if (f == null) return "No se encuentra la tipografía «" + prop.familiaFuente + "» (" + prop.estiloFuente
+                byte[] brc = f == null ? LibroGuardiaUI.FuentesSistema.bytesRC(prop.familiaFuente, prop.estiloFuente, true) : null;   // 2.37
+                if (f == null && brc == null) return "No se encuentra la tipografía «" + prop.familiaFuente + "» (" + prop.estiloFuente
                         + ") del campo " + campo + ".\n¿Se ha desinstalado del ordenador? Elige otra.";
-                PDFont pf = cargadas.get(f.getAbsolutePath());
+                String claveF = f != null ? f.getAbsolutePath() : "rc:" + java.util.Arrays.hashCode(brc);
+                PDFont pf = cargadas.get(claveF);
                 if (pf == null) {
                     try {
-                        pf = org.apache.pdfbox.pdmodel.font.PDType0Font.load(prueba, f);
+                        pf = f != null ? org.apache.pdfbox.pdmodel.font.PDType0Font.load(prueba, f)
+                                : org.apache.pdfbox.pdmodel.font.PDType0Font.load(prueba, new java.io.ByteArrayInputStream(brc));
                     } catch (Exception ex) {
                         return "La tipografía «" + prop.familiaFuente + "» del campo " + campo + " no se puede meter en el PDF.\n"
                                 + "Motivo: " + motivoFuente(ex)
                                 + "\n\nElige otra tipografía para ese campo.";
                     }
-                    cargadas.put(f.getAbsolutePath(), pf);
+                    cargadas.put(claveF, pf);
                 }
                 for (Map<String, String> qso : qsos) {
                     String texto = textosDiploma(qso).get(en.getKey());
@@ -2462,6 +2493,20 @@ public class GeneradorDiplomaUI extends JFrame {
     private PDFont obtenerFuentePDF(String familia, String estilo) throws IOException {
         // Fuente instalada en el ordenador: se incrusta en el PDF (solo las letras que se usan)
         File f = LibroGuardiaUI.FuentesSistema.archivo(familia, estilo, true);
+        if (f == null && documentoActual != null) {   // 2.37: letra del radioclub (en memoria; en el PDF van solo las letras usadas)
+            byte[] b = LibroGuardiaUI.FuentesSistema.bytesRC(familia, estilo, true);
+            if (b != null) {
+                String clave = "rc:" + java.util.Arrays.hashCode(b);
+                if (fuentesCargadas.containsKey(clave)) return fuentesCargadas.get(clave);
+                try {
+                    PDFont pf = org.apache.pdfbox.pdmodel.font.PDType0Font.load(documentoActual, new java.io.ByteArrayInputStream(b));
+                    fuentesCargadas.put(clave, pf);
+                    return pf;
+                } catch (Exception ex) {
+                    throw new IOException("la tipografía «" + familia + "» no se puede meter en el PDF (" + ex.getMessage() + ")");
+                }
+            }
+        }
         if (f != null && documentoActual != null) {
             String clave = f.getAbsolutePath();
             if (fuentesCargadas.containsKey(clave)) return fuentesCargadas.get(clave);
