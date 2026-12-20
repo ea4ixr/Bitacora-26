@@ -28,6 +28,7 @@ final class Utilidades {
                 {"Canales de CB", "Los 40 canales y las columnas A a F; con un clic se pone la frecuencia"},
                 {"Bandas de radioaficionado", "Las bandas de España con sus límites; con un clic el programa se pone en ella"},
                 {"Propagación", "Qué bandas están abiertas ahora: señales en directo de PSK Reporter, clúster y previsión"},
+                {"Mapa de mis contactos", "Todos tus contactos en el mapa (también con el botón derecho en el mapa pequeño)"},   // 2.42
                 null,
                 {"Código Q y RST", "Todo el código Q, cómo se usa, y cómo dar el RST"},
                 {"Alfabeto fonético", "Para deletrear indicativos"},
@@ -40,7 +41,8 @@ final class Utilidades {
             JMenuItem mi = new JMenuItem((String) it[0] + "…");
             mi.setToolTipText((String) it[1]);
             String nombre = (String) it[0];
-            mi.addActionListener(e -> abrir(app, nombre));
+            if (nombre.equals("Mapa de mis contactos")) mi.addActionListener(e -> MapaContactos.abrir(app));   // 2.42: su propia ventana
+            else mi.addActionListener(e -> abrir(app, nombre));
             m.add(mi);
         }
         return m;
