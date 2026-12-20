@@ -1974,10 +1974,17 @@ public class GeneradorDiplomaUI extends JFrame {
         if (!enviarPorBitacora) return;   // un diploma descargado a mano no se publica
         // Actividad del radioclub con diplomas en el FTP del radioclub: también se sube allí
         String subRC = subcarpetaRadioclub(numeralConfig);
+        // 2.35: antes, si en este ordenador no estaba puesto dónde se guardan los diplomas del radioclub, no se subía y no se decía nada
+        if (subRC != null && !Radioclub.dipEnFtp() && !Radioclub.dipEnDrive()) {
+            logSeguro("OJO: " + pdf.getName() + " NO se ha subido al radioclub: en este ordenador no está puesto dónde se guardan los diplomas "
+                    + "del radioclub (ni FTP ni carpeta de Drive). Se pone en Gestión del radioclub → «Dónde se guarda todo».");
+            Registro.info("Diploma sin subir al radioclub (sin FTP ni Drive en este ordenador): " + pdf.getName());
+            return;
+        }
         if (subRC != null && Radioclub.dipEnFtp()) {
             try {
                 String e = Radioclub.guardarArchivoDiplomaRC(subRC, pdf.getName(), java.nio.file.Files.readAllBytes(pdf.toPath()));
-                if (e != null && e.startsWith("FTP")) logSeguro("No se ha podido subir el diploma al FTP del radioclub: " + e);
+                if (e != null) { logSeguro("No se ha podido subir el diploma al radioclub: " + e); Registro.info("Diploma sin subir al radioclub: " + e); }
             } catch (Exception ex) { logSeguro("No se ha podido subir el diploma al radioclub: " + ex.getMessage()); }
             return;   // guardarArchivoDiplomaRC ya lo deja también en la carpeta de Drive, si está marcada
         }
