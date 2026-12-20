@@ -5733,6 +5733,69 @@ public class ControlEmisora {
         }
     }
 
+    /** 2.40: título ámbar de un apartado (como en la propuesta). */
+    private static JLabel tituloCascada(String t) {
+        JLabel l = new JLabel(t);
+        l.setFont(new Font("Arial", Font.BOLD, 14));
+        l.setForeground(new Color(255, 183, 51));
+        l.setBorder(BorderFactory.createEmptyBorder(10, 0, 6, 0));
+        l.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return l;
+    }
+
+    /** 2.40: recuadro fino redondeado con su título ámbar y filas «nombre gris · valor» (como en la propuesta). */
+    private static JPanel cajaCascada(String titulo, Object[][] filas, String nota) {
+        JPanel caja = new JPanel(new GridBagLayout()) {
+            @Override protected void paintComponent(Graphics g0) {
+                Graphics2D g = (Graphics2D) g0.create();
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setColor(new Color(58, 71, 96));
+                g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 14, 14);
+                g.dispose();
+            }
+        };
+        caja.setOpaque(false);
+        caja.setBorder(BorderFactory.createEmptyBorder(8, 12, 10, 12));
+        GridBagConstraints g = new GridBagConstraints();
+        g.anchor = GridBagConstraints.WEST;
+        g.insets = new Insets(3, 0, 3, 8);
+        JLabel t = new JLabel(titulo);
+        t.setFont(new Font("Arial", Font.BOLD, 14));
+        t.setForeground(new Color(255, 183, 51));
+        g.gridx = 0; g.gridy = 0; g.gridwidth = 2; g.fill = GridBagConstraints.NONE;
+        g.insets = new Insets(0, 0, 6, 0);
+        caja.add(t, g);
+        g.insets = new Insets(3, 0, 3, 8);
+        int y = 1;
+        for (Object[] f : filas) {
+            g.gridy = y++;
+            if (f[0] == null) {
+                g.gridx = 0; g.gridwidth = 2; g.fill = GridBagConstraints.HORIZONTAL; g.weightx = 1;
+                caja.add((Component) f[1], g);
+                g.gridwidth = 1;
+                continue;
+            }
+            JLabel et = new JLabel(String.valueOf(f[0]));
+            et.setFont(new Font("Arial", Font.PLAIN, 12));
+            et.setForeground(new Color(159, 176, 201));
+            et.setPreferredSize(new Dimension(190, et.getPreferredSize().height));
+            g.gridx = 0; g.gridwidth = 1; g.fill = GridBagConstraints.NONE; g.weightx = 0;
+            caja.add(et, g);
+            g.gridx = 1; g.fill = GridBagConstraints.HORIZONTAL; g.weightx = 1;
+            caja.add((Component) f[1], g);
+        }
+        if (nota != null) {
+            JLabel n = new JLabel(nota);
+            n.setFont(new Font("Arial", Font.PLAIN, 11));
+            n.setForeground(new Color(159, 176, 201));
+            g.gridy = y; g.gridx = 0; g.gridwidth = 2; g.fill = GridBagConstraints.NONE; g.weightx = 0;
+            g.insets = new Insets(6, 0, 0, 0);
+            caja.add(n, g);
+        }
+        caja.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return caja;
+    }
+
     private static volatile boolean dialogoCascadaAbierto = false;
     private static JDialog ventanaCascada = null;   // 2.40: para saber si de verdad está abierta
 
@@ -5830,13 +5893,19 @@ public class ControlEmisora {
         JLabel lblCadaUna = new JLabel("cada emisora guarda lo suyo");
         lblCadaUna.setForeground(new Color(169, 186, 211));
         lblCadaUna.setFont(new Font("Arial", Font.PLAIN, 12));
-        JPanel filaEm = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        JPanel filaEm = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 2));
         filaEm.setOpaque(false);
         JLabel lblEm = new JLabel("Emisora:");
         lblEm.setFont(new Font("Arial", Font.BOLD, 13));
         filaEm.add(lblEm); filaEm.add(cbEmisora); filaEm.add(lblEstadoEm); filaEm.add(lblCadaUna);
         filaEm.setAlignmentX(Component.LEFT_ALIGNMENT);
         filaEm.setMaximumSize(new Dimension(Integer.MAX_VALUE, filaEm.getPreferredSize().height));
+        JLabel lblEmisoraTit = new JLabel("Emisora");
+        lblEmisoraTit.setFont(new Font("Arial", Font.PLAIN, 12));
+        lblEmisoraTit.setForeground(new Color(159, 176, 201));
+        lblEmisoraTit.setAlignmentX(Component.LEFT_ALIGNMENT);
+        p.add(lblEmisoraTit);
+        filaEm.remove(lblEm);
         p.add(filaEm);
         cbEmisora.addActionListener(ev -> {
             int i = cbEmisora.getSelectedIndex();
@@ -5878,7 +5947,13 @@ public class ControlEmisora {
         filaTarjetas.add(tEmi); filaTarjetas.add(tSdr); filaTarjetas.add(tAudio);
         filaTarjetas.putClientProperty("llenar", Boolean.TRUE);
         lblAudioNota.putClientProperty("llenar", Boolean.TRUE);
-        p.add(pasoCascada("¿De dónde sale la cascada?", new Object[][]{{null, filaTarjetas}, {null, lblAudioNota}}, null));
+        p.add(tituloCascada("¿De dónde sale la cascada?"));
+        filaTarjetas.setAlignmentX(Component.LEFT_ALIGNMENT);
+        filaTarjetas.setMaximumSize(new Dimension(Integer.MAX_VALUE, 66));
+        p.add(filaTarjetas);
+        lblAudioNota.setAlignmentX(Component.LEFT_ALIGNMENT);
+        lblAudioNota.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
+        p.add(lblAudioNota);
         verFuente.run();
         // 2.29: mini cascada: lo que se ve ahora en la cascada de la emisora en uso, con lo elegido arriba
         JPanel mini = new JPanel() {
@@ -5910,15 +5985,42 @@ public class ControlEmisora {
         lblMini.putClientProperty("llenar", Boolean.TRUE);
         java.awt.event.ActionListener ponerTextoMini = ev -> {
             String que = tEmi.isSelected() ? "el espectro de la emisora" : tAudio.isSelected() ? "el audio de la emisora" : "el RTL-SDR";
-            lblMini.setText("<html><div style='width:620px'>Así se ve ahora con <b>" + que + "</b>. Si ves el ruido y las señales moverse, funciona. "
-                    + "Si no, prueba otra opción arriba.</div></html>");
+            if (!conPrueba) {
+                lblMini.setForeground(new Color(159, 176, 201));
+                lblMini.setText("La prueba se ve con esta emisora en uso y el CAT conectado.");
+            } else if (panelCascada != null && System.currentTimeMillis() - panelCascada.ultimaLineaMs < 2500) {
+                lblMini.setForeground(new Color(90, 209, 125));
+                lblMini.setText("\u2713 Se ven señales: funciona (usando " + que + ")");
+            } else {
+                lblMini.setForeground(new Color(255, 183, 51));
+                lblMini.setText("Todavía no llega nada con " + que + ": espera unos segundos o prueba otra opción.");
+            }
         };
         ponerTextoMini.actionPerformed(null);   // 2.30: el texto ya puesto ANTES de calcular el tamaño de la ventana
         javax.swing.Timer textoMini = new javax.swing.Timer(500, ponerTextoMini);
         textoMini.start();
-        p.add(Box.createVerticalStrut(8));
-        p.add(pasoCascada("¿Funciona?", new Object[][]{{null, lblMini}, {null, mini}}, null));
-        p.add(Box.createVerticalStrut(8));
+        p.add(tituloCascada("¿Funciona?"));
+        mini.setAlignmentX(Component.LEFT_ALIGNMENT);
+        mini.setMaximumSize(new Dimension(Integer.MAX_VALUE, 110));
+        p.add(mini);
+        lblMini.setAlignmentX(Component.LEFT_ALIGNMENT);
+        lblMini.setBorder(BorderFactory.createEmptyBorder(6, 0, 4, 0));
+        lblMini.setFont(new Font("Arial", Font.BOLD, 13));
+        p.add(lblMini);
+        int[] ganancias = {-1, 90, 197, 297, 386, 496};
+        JComboBox<String> cbGan = new JComboBox<>(new String[]{"Automática", "9,0 dB", "19,7 dB", "29,7 dB", "38,6 dB", "49,6 dB"});
+        int iGan = 0, difGan = Integer.MAX_VALUE;
+        if (!chkAuto.isSelected()) for (int i = 1; i < ganancias.length; i++) if (Math.abs(ganancias[i] - slGan.getValue()) < difGan) { difGan = Math.abs(ganancias[i] - slGan.getValue()); iGan = i; }
+        cbGan.setSelectedIndex(iGan);
+        cbGan.addActionListener(ev -> {
+            int i = cbGan.getSelectedIndex();
+            chkAuto.setSelected(i == 0);
+            if (i > 0) slGan.setValue(ganancias[i]);
+        });
+        JComboBox<String> cbCon = new JComboBox<>();
+        for (int v = 0; v <= 100; v += 10) cbCon.addItem(v + " %");
+        cbCon.setSelectedIndex(Math.max(0, Math.min(10, Math.round(slContraste.getValue() / 10f))));
+        cbCon.addActionListener(ev -> slContraste.setValue(cbCon.getSelectedIndex() * 10));   // se ve al momento
         JPanel filaGan = new JPanel(new BorderLayout(8, 0));
         filaGan.setOpaque(false);
         filaGan.add(slGan, BorderLayout.CENTER);
@@ -5927,8 +6029,9 @@ public class ControlEmisora {
         filaCon.setOpaque(false);
         filaCon.add(slContraste, BorderLayout.CENTER);
         filaCon.add(lblContraste, BorderLayout.EAST);
-        p.add(pasoCascada("Ajustes de la Cascada", new Object[][]{
-                {"Ancho que se ve", cbAncho}, {"Velocidad", cbVel}, {chkAuto, filaGan}, {"Contraste", filaCon}},
+        p.add(Box.createVerticalStrut(8));
+        p.add(cajaCascada("Ajustes de la Cascada", new Object[][]{
+                {"Ancho", cbAncho}, {"Velocidad", cbVel}, {"Ganancia", cbGan}, {"Contraste", cbCon}},
                 "Señales flojas: sube ganancia o contraste. Todo de color: bájalos."));
         p.add(Box.createVerticalStrut(8));
         JPanel filaPpm = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
@@ -5955,8 +6058,19 @@ public class ControlEmisora {
             @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { c(); }
         });
         chkInv.addActionListener(ev -> verFuente.run());
-        p.add(pasoCascada("Configuración RTL-SDR", new Object[][]{
-                {"Frecuencia intermedia (FI), Hz", filaFi}, {null, chkInv},
+        chkInv.setText("");   // 2.40: como en la propuesta: «FI invertida» a la izquierda y la casilla a la derecha
+        chkInv.setToolTipText("Las señales se mueven al revés");
+        JPanel filaInv = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        filaInv.setOpaque(false);
+        filaInv.add(chkInv);
+        if (conocida != null) {
+            JLabel ps = new JLabel("puesta sola");
+            ps.setFont(new Font("Arial", Font.PLAIN, 11));
+            ps.setForeground(new Color(90, 209, 125));
+            filaInv.add(ps);
+        }
+        p.add(cajaCascada("Configuración RTL-SDR", new Object[][]{
+                {"Frecuencia intermedia (FI), Hz", filaFi}, {"FI invertida", filaInv},
                 {"Corrección (ppm)", filaPpm}, {"Programa rtl_tcp.exe", filaRuta}},
                 "El RTL-SDR va a la salida de FI (IF OUT) de la emisora. Solo lo puede usar un programa a la vez: cierra HDSDR antes."));
         JButton btnGuardar = new JButton("Guardar"), btnCancelar = new JButton("Cancelar");

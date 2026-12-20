@@ -13195,7 +13195,10 @@ public class LibroGuardiaUI extends JFrame {
         }
 
         /** Nueva línea de potencias (dB), una por píxel. Se llama en el hilo de Swing. */
+        /** 2.40: cuándo llegó la última línea (para «¿Funciona?»). */
+        volatile long ultimaLineaMs = 0;
         void nuevaLinea(float[] db) {
+            ultimaLineaMs = System.currentTimeMillis();
             // Justo después de cambiar de frecuencia aún llegan líneas tomadas antes del cambio: se saltan para
             // que no se pinten descolocadas (desplazadas a la nueva frecuencia sin serlo)
             if (cambioCentroNs != 0 && System.nanoTime() - cambioCentroNs < 200_000_000L) return;
