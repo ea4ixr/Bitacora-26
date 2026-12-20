@@ -372,13 +372,13 @@ public class LibroGuardiaUI extends JFrame {
             @Override public boolean isCellEditable(int r, int c) { return c == 1 || c == 2; }   // el admin puede corregir QRA y QTH
         };
         java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm");
-        for (String[] p : lista) mod.addRow(new Object[]{p[0], p[1], p[2], p[3], fmt.format(new java.util.Date(Long.parseLong(p[4])))});
+        for (String[] p : lista) mod.addRow(new Object[]{p[0], p[1], p[2], p[3], "0".equals(p[4]) ? "" : fmt.format(new java.util.Date(Long.parseLong(p[4])))});
         JTable tabla = new JTable(mod);
         tabla.setRowHeight(24);
         tabla.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         if (mod.getRowCount() > 0) tabla.setRowSelectionInterval(0, 0);
         JDialog d = new JDialog(this, "Propuestas para la lista BANDA CIUDADANA", true);
-        JLabel ayuda = new JLabel("<html>Los socios han guardado contactos de CB con estos indicativos, que no están en la lista.<br>"
+        JLabel ayuda = new JLabel("<html>Indicativos de contactos de CB (de los socios o de las actividades) que no están en la lista.<br>"
                 + "Elige uno (o varios) y pulsa <b>Aceptar</b> para meterlo en la lista de todos, o <b>Rechazar</b> para que no entre.<br>"
                 + "Puedes corregir el QRA y el QTH antes de aceptar.</html>");
         ayuda.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
@@ -10407,7 +10407,7 @@ public class LibroGuardiaUI extends JFrame {
         btnPropuestasCB.setToolTipText("Indicativos que han propuesto los socios para la lista BANDA CIUDADANA: aceptar o rechazar");
         btnPropuestasCB.addActionListener(e -> abrirPropuestasCB());
         filaCB.add(btnPropuestasCB);
-        new javax.swing.Timer(15_000, e -> refrescarBotonPropuestasCB()).start();
+        new javax.swing.Timer(60_000, e -> refrescarBotonPropuestasCB()).start();
         btnImportarCB = new JButton("Importar base de datos");
         btnImportarCB.setFocusable(false);
         btnImportarCB.setVisible(esVistaBandaCiudadanaSeleccionada());

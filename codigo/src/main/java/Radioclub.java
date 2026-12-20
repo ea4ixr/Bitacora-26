@@ -5523,6 +5523,27 @@ class Radioclub {
                      + "AND NOT EXISTS (SELECT 1 FROM cb_directorio d WHERE d.indicativo = p.indicativo AND d.eliminado = 0) ORDER BY p.f")) {
             while (rs.next()) l.add(new String[]{rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), String.valueOf(rs.getLong(5))});
         } catch (Exception ignored) { }
+        // 2.37 (Javier): también los indicativos de contactos de CB en actividades que no están en la lista
+        // (los ya aceptados o rechazados no vuelven a salir)
+        java.util.Set<String> ya = new java.util.HashSet<>();
+        for (String[] x : l) ya.add(x[0]);
+        try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT indicativo FROM cb_directorio WHERE eliminado = 0 UNION SELECT indicativo FROM cb_propuestas")) {
+            while (rs.next()) ya.add(app.txtCB(rs.getString(1)));   // así también cuentan los escritos con acento
+        } catch (Exception ignored) { }
+        try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT UPPER(TRIM(q.indicativo)) AS ind, MAX(COALESCE(q.nombre,'')), MAX(COALESCE(q.qth,'')), MAX(COALESCE(q.actividad,'')) "
+                     + "FROM qsos q WHERE UPPER(TRIM(COALESCE(q.banda,''))) = 'CB' AND q.actividad_numeral > 0 AND TRIM(COALESCE(q.indicativo,'')) <> '' "
+                     + "AND NOT EXISTS (SELECT 1 FROM cb_directorio d WHERE d.indicativo = UPPER(TRIM(q.indicativo)) AND d.eliminado = 0) "
+                     + "AND NOT EXISTS (SELECT 1 FROM cb_propuestas p WHERE p.indicativo = UPPER(TRIM(q.indicativo))) "
+                     + "GROUP BY UPPER(TRIM(q.indicativo)) ORDER BY ind")) {
+            while (rs.next()) {
+                String ind = app.txtCB(rs.getString(1));
+                if (ind.isEmpty() || !ya.add(ind)) continue;
+                String act = app.nombreVisibleDeActividad(rs.getString(4));
+                l.add(new String[]{ind, app.txtCB(rs.getString(2)), app.txtCB(rs.getString(3)), "ACTIVIDAD: " + act, "0"});
+            }
+        } catch (Exception ignored) { }
         return l;
     }
 
@@ -5531,9 +5552,19 @@ class Radioclub {
         if (!puedeDecidirPropuestasCB()) return "Tu papel en el radioclub no tiene el permiso para cambiar la lista BANDA CIUDADANA.";
         String i = app.txtCB(ind), n = app.txtCB(nom), q = app.txtCB(qth);
         try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar()) {
+            int filas;
             try (PreparedStatement ps = conn.prepareStatement("UPDATE cb_propuestas SET estado = ?, decidi = 1, nombre = ?, qth = ?, f = ? WHERE indicativo = ?")) {
                 ps.setString(1, aceptar ? "A" : "R"); ps.setString(2, n); ps.setString(3, q); ps.setLong(4, System.currentTimeMillis()); ps.setString(5, i);
-                ps.executeUpdate();
+                filas = ps.executeUpdate();
+            }
+            if (filas == 0) {   // 2.37: sugerencia sacada de un contacto de actividad (no había propuesta)
+                try (PreparedStatement ps = conn.prepareStatement("INSERT INTO cb_propuestas (indicativo, nombre, qth, quien, dev, f, estado, aqui, decidi) "
+                        + "VALUES (?, ?, ?, ?, '', ?, ?, 0, 1)")) {
+                    ps.setString(1, i); ps.setString(2, n); ps.setString(3, q);
+                    ps.setString(4, LibroGuardiaUI.operadorActual == null ? "" : LibroGuardiaUI.operadorActual.trim().toUpperCase());
+                    ps.setLong(5, System.currentTimeMillis()); ps.setString(6, aceptar ? "A" : "R");
+                    ps.executeUpdate();
+                }
             }
             if (aceptar) {
                 meterEnListaCB(conn, i, n, q);
