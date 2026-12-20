@@ -5733,6 +5733,67 @@ public class ControlEmisora {
         }
     }
 
+    /** 2.41: borde redondeado fino de los campos (como en la propuesta). */
+    private static final class BordeCampo extends javax.swing.border.AbstractBorder {
+        @Override public void paintBorder(Component c, Graphics g0, int x, int y, int w, int h) {
+            Graphics2D g = (Graphics2D) g0.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setColor(new Color(58, 71, 96));
+            g.drawRoundRect(x, y, w - 1, h - 1, 10, 10);
+            g.dispose();
+        }
+        @Override public Insets getBorderInsets(Component c) { return new Insets(6, 10, 6, 10); }
+        @Override public Insets getBorderInsets(Component c, Insets i) { i.set(6, 10, 6, 10); return i; }
+    }
+
+    /** 2.41: campo oscuro, redondeado, con el texto ámbar; las listas con una flechita fina (como en la propuesta). */
+    private static void estiloCampoCascada(JComponent c) {
+        Color fondo = new Color(15, 22, 34), ambar = new Color(255, 183, 51);
+        c.setFont(new Font("Arial", Font.PLAIN, 13));
+        if (c instanceof JTextField t) {
+            t.setBackground(fondo);
+            t.setForeground(ambar);
+            t.setCaretColor(ambar);
+            t.setBorder(new BordeCampo());
+            t.setOpaque(true);
+        } else if (c instanceof JComboBox<?> cb) {
+            cb.setUI(new javax.swing.plaf.basic.BasicComboBoxUI() {
+                @Override protected JButton createArrowButton() {
+                    JButton b = new JButton() {
+                        @Override protected void paintComponent(Graphics g0) {
+                            Graphics2D g = (Graphics2D) g0.create();
+                            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                            g.setColor(new Color(159, 176, 201));
+                            g.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                            int cx = getWidth() / 2, cy = getHeight() / 2;
+                            g.drawPolyline(new int[]{cx - 4, cx, cx + 4}, new int[]{cy - 2, cy + 2, cy - 2}, 3);
+                            g.dispose();
+                        }
+                    };
+                    b.setBorder(BorderFactory.createEmptyBorder());
+                    b.setContentAreaFilled(false);
+                    b.setFocusable(false);
+                    b.setPreferredSize(new Dimension(24, 10));
+                    return b;
+                }
+                @Override public void paintCurrentValueBackground(Graphics g, Rectangle r, boolean f) { }
+            });
+            cb.setBackground(fondo);
+            cb.setForeground(ambar);
+            cb.setBorder(new BordeCampo());
+            cb.setOpaque(true);
+            cb.setFocusable(false);
+            @SuppressWarnings("unchecked") JComboBox<Object> co = (JComboBox<Object>) cb;
+            co.setRenderer(new DefaultListCellRenderer() {
+                @Override public Component getListCellRendererComponent(JList<?> l, Object v, int i, boolean sel, boolean foco) {
+                    JLabel r = (JLabel) super.getListCellRendererComponent(l, v, i, sel, foco);
+                    if (i < 0) { r.setOpaque(false); r.setForeground(ambar); r.setBorder(BorderFactory.createEmptyBorder()); }
+                    return r;
+                }
+            });
+        }
+    }
+
     /** 2.40: título ámbar de un apartado (como en la propuesta). */
     private static JLabel tituloCascada(String t) {
         JLabel l = new JLabel(t);
@@ -5812,7 +5873,10 @@ public class ControlEmisora {
         EmisoraConfig activa = emisoraActiva();
         EmisoraConfig enUsoCas = emisoraPedida != null ? emisoraPedida : activa != null ? activa : todasCas.get(0);
         final boolean esLaActiva = activa != null && claveCascada(activa).equals(claveCascada(enUsoCas));
-        final boolean conPrueba = esLaActiva && app.catConectado;   // la mini cascada solo con la emisora en uso conectada
+        // 2.41: la mini cascada solo con esta emisora en uso y el CAT conectado (se mira siempre: el CAT se conecta desde aquí)
+        final String claveElegida = claveCascada(enUsoCas);
+        java.util.function.BooleanSupplier hayPrueba = () -> app.catConectado && emisoraActiva() != null && claveCascada(emisoraActiva()).equals(claveElegida);
+        final boolean conPrueba = hayPrueba.getAsBoolean();
         dialogoCascadaAbierto = true;
         // 2.29: para ver si funciona, la cascada tiene que estar abierta: la mini cascada de abajo la enseña
         boolean seVeiaCascada = panelCascada != null && panelCascada.isVisible();
@@ -5932,9 +5996,9 @@ public class ControlEmisora {
         lblAudioNota.setForeground(new Color(169, 186, 211));
         lblAudioNota.setFont(new Font("Arial", Font.PLAIN, 12));
         Runnable verFuente = () -> {
-            if (conPrueba) fuentePrueba.put(claveEm, tEmi.isSelected() ? "EMISORA" : tAudio.isSelected() ? "AUDIO" : "RTL");   // se ve al momento abajo
+            if (hayPrueba.getAsBoolean()) fuentePrueba.put(claveEm, tEmi.isSelected() ? "EMISORA" : tAudio.isSelected() ? "AUDIO" : "RTL");   // se ve al momento abajo
             lblAudioNota.setVisible(tAudio.isSelected());
-            if (tSdr.isSelected() && conPrueba) {   // la FI que se está escribiendo se prueba al momento
+            if (tSdr.isSelected() && hayPrueba.getAsBoolean()) {   // la FI que se está escribiendo se prueba al momento
                 String fiP = txtFi.getText().replaceAll("[^0-9]", "");
                 if (!fiP.isEmpty()) LibroGuardiaUI.ConfigApp.put("CASCADA_FI", fiP);
                 LibroGuardiaUI.ConfigApp.put("CASCADA_INVERTIR", chkInv.isSelected() ? "1" : "0");
@@ -5962,9 +6026,9 @@ public class ControlEmisora {
                 Graphics2D g2 = (Graphics2D) g0;
                 g2.setColor(new Color(10, 14, 24));
                 g2.fillRect(0, 0, getWidth(), getHeight());
-                if (!conPrueba || panelCascada == null || !panelCascada.isShowing() || panelCascada.getWidth() < 10 || panelCascada.getHeight() < 10) {
+                if (!hayPrueba.getAsBoolean() || panelCascada == null || !panelCascada.isShowing() || panelCascada.getWidth() < 10 || panelCascada.getHeight() < 10) {
                     g2.setColor(Color.LIGHT_GRAY);
-                    g2.drawString(!conPrueba ? "La prueba se ve con esta emisora en uso y el CAT conectado. Puedes configurarla igual y guardar."
+                    g2.drawString(!hayPrueba.getAsBoolean() ? "La prueba se ve con esta emisora en uso y el CAT conectado. Puedes configurarla igual y guardar."
                             : "Abriendo la cascada…", 12, getHeight() / 2);
                     return;
                 }
@@ -5983,9 +6047,31 @@ public class ControlEmisora {
         refrescoMini.start();
         JLabel lblMini = new JLabel();
         lblMini.putClientProperty("llenar", Boolean.TRUE);
+        JButton btnCatPrueba = new JButton("Conectar CAT");
+        btnCatPrueba.setBackground(new Color(34, 139, 34));
+        btnCatPrueba.setForeground(Color.WHITE);
+        btnCatPrueba.setFont(new Font("Arial", Font.BOLD, 12));
+        btnCatPrueba.setFocusable(false);
+        btnCatPrueba.addActionListener(ev -> {
+            // Si no es la emisora en uso, se pone en uso (como al pulsar su pestaña) y se conecta
+            EmisoraConfig act = emisoraActiva();
+            if (act == null || !claveCascada(act).equals(claveElegida))
+                for (int i = 0; i < todasCas.size(); i++) if (claveCascada(todasCas.get(i)).equals(claveElegida)) { seleccionarPestanaEmisora(i); break; }
+            app.pulsarConectarCat();
+        });
+        boolean[] habiaPrueba = {conPrueba};
         java.awt.event.ActionListener ponerTextoMini = ev -> {
+            boolean hay = hayPrueba.getAsBoolean();
+            btnCatPrueba.setVisible(!app.catConectado);
+            lblEstadoEm.setText(hay ? "● conectada" : claveElegida.equals(emisoraActiva() == null ? "" : claveCascada(emisoraActiva())) ? "○ sin conectar" : "○ no es la emisora en uso");
+            lblEstadoEm.setForeground(hay ? new Color(90, 209, 125) : new Color(169, 186, 211));
+            if (hay && !habiaPrueba[0]) {   // se acaba de conectar: empieza la prueba
+                habiaPrueba[0] = true;
+                if (panelCascada != null && !panelCascada.isVisible()) alternarCascada(true);
+                verFuente.run();
+            } else if (!hay) habiaPrueba[0] = false;
             String que = tEmi.isSelected() ? "el espectro de la emisora" : tAudio.isSelected() ? "el audio de la emisora" : "el RTL-SDR";
-            if (!conPrueba) {
+            if (!hayPrueba.getAsBoolean()) {
                 lblMini.setForeground(new Color(159, 176, 201));
                 lblMini.setText("La prueba se ve con esta emisora en uso y el CAT conectado.");
             } else if (panelCascada != null && System.currentTimeMillis() - panelCascada.ultimaLineaMs < 2500) {
@@ -6006,7 +6092,16 @@ public class ControlEmisora {
         lblMini.setAlignmentX(Component.LEFT_ALIGNMENT);
         lblMini.setBorder(BorderFactory.createEmptyBorder(6, 0, 4, 0));
         lblMini.setFont(new Font("Arial", Font.BOLD, 13));
-        p.add(lblMini);
+        JPanel filaMini = new JPanel(new BorderLayout(10, 0));
+        filaMini.setOpaque(false);
+        filaMini.add(lblMini, BorderLayout.CENTER);
+        JPanel cajaBtnCat = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 4));
+        cajaBtnCat.setOpaque(false);
+        cajaBtnCat.add(btnCatPrueba);
+        filaMini.add(cajaBtnCat, BorderLayout.EAST);
+        filaMini.setAlignmentX(Component.LEFT_ALIGNMENT);
+        filaMini.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+        p.add(filaMini);
         int[] ganancias = {-1, 90, 197, 297, 386, 496};
         JComboBox<String> cbGan = new JComboBox<>(new String[]{"Automática", "9,0 dB", "19,7 dB", "29,7 dB", "38,6 dB", "49,6 dB"});
         int iGan = 0, difGan = Integer.MAX_VALUE;
@@ -6034,23 +6129,23 @@ public class ControlEmisora {
                 {"Ancho", cbAncho}, {"Velocidad", cbVel}, {"Ganancia", cbGan}, {"Contraste", cbCon}},
                 "Señales flojas: sube ganancia o contraste. Todo de color: bájalos."));
         p.add(Box.createVerticalStrut(8));
-        JPanel filaPpm = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        filaPpm.setOpaque(false);
-        ((JSpinner.DefaultEditor) spPpm.getEditor()).getTextField().setColumns(4);
-        filaPpm.add(spPpm);
-        JPanel filaRuta = new JPanel(new BorderLayout(6, 0));
-        filaRuta.setOpaque(false);
-        filaRuta.add(txtRuta, BorderLayout.CENTER);
-        filaRuta.add(btnExaminar, BorderLayout.EAST);
+        JTextField txtPpm = new JTextField(String.valueOf(spPpm.getValue()));   // 2.41: como en la propuesta (solo números y el menos)
+        ((javax.swing.text.AbstractDocument) txtPpm.getDocument()).setDocumentFilter(new javax.swing.text.DocumentFilter() {
+            @Override public void replace(FilterBypass fb, int o, int l, String t, javax.swing.text.AttributeSet a) throws javax.swing.text.BadLocationException {
+                if (t == null || t.matches("[-0-9]*")) super.replace(fb, o, l, t, a);
+            }
+        });
+        txtRuta.setEditable(false);   // 2.41: se elige pulsando en ella (rtl_tcp.exe)
+        txtRuta.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        txtRuta.setToolTipText("Pulsa para elegir rtl_tcp.exe (si está vacío, el programa lo busca solo)");
+        txtRuta.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override public void mouseClicked(java.awt.event.MouseEvent e) { btnExaminar.doClick(); }
+        });
+        for (JComponent c : new JComponent[]{cbAncho, cbVel, cbGan, cbCon, txtFi, txtPpm, txtRuta}) estiloCampoCascada(c);
+        JComponent filaPpm = txtPpm, filaRuta = txtRuta;
         String[] conocida = fiConocida(em);
-        JPanel filaFi = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        filaFi.setOpaque(false);
-        filaFi.add(txtFi);
-        JLabel lblFiNota = new JLabel(conocida != null ? "puesta sola para la " + em.modelo
-                : txtFi.getText().isBlank() ? "escríbela tú: no la conocemos para esta emisora" : "");
-        lblFiNota.setFont(new Font("Arial", Font.PLAIN, 11));
-        lblFiNota.setForeground(conocida != null ? new Color(90, 209, 125) : new Color(169, 186, 211));
-        filaFi.add(lblFiNota);
+        JComponent filaFi = txtFi;
+
         txtFi.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
             void c() { verFuente.run(); }
             @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { c(); }
@@ -6063,12 +6158,6 @@ public class ControlEmisora {
         JPanel filaInv = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
         filaInv.setOpaque(false);
         filaInv.add(chkInv);
-        if (conocida != null) {
-            JLabel ps = new JLabel("puesta sola");
-            ps.setFont(new Font("Arial", Font.PLAIN, 11));
-            ps.setForeground(new Color(90, 209, 125));
-            filaInv.add(ps);
-        }
         p.add(cajaCascada("Configuración RTL-SDR", new Object[][]{
                 {"Frecuencia intermedia (FI), Hz", filaFi}, {"FI invertida", filaInv},
                 {"Corrección (ppm)", filaPpm}, {"Programa rtl_tcp.exe", filaRuta}},
@@ -6102,7 +6191,9 @@ public class ControlEmisora {
             LibroGuardiaUI.LectorRtlTcp.mediaCascada = medias[cbVel.getSelectedIndex()];   // se aplica al momento
             textoFiCascada = null;
             LibroGuardiaUI.ConfigApp.putInt("CASCADA_GANANCIA", chkAuto.isSelected() ? -1 : slGan.getValue());
-            LibroGuardiaUI.ConfigApp.putInt("CASCADA_PPM", (Integer) spPpm.getValue());
+            int ppm;
+            try { ppm = Math.max(-100, Math.min(100, Integer.parseInt(txtPpm.getText().trim()))); } catch (Exception ex) { ppm = 0; }
+            LibroGuardiaUI.ConfigApp.putInt("CASCADA_PPM", ppm);
             String ruta = txtRuta.getText().trim();
             if (!ruta.isEmpty() && !LibroGuardiaUI.LectorRtlTcp.esRtlTcp(new File(ruta))) {
                 JOptionPane.showMessageDialog(d, "En \"Programa rtl_tcp.exe\" hay que poner el archivo rtl_tcp.exe\n"
