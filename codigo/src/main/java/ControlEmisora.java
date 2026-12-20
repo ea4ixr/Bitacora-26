@@ -5676,9 +5676,10 @@ public class ControlEmisora {
     /** primeraVez: se abre sola la primera vez que se abre la cascada con una emisora (2.29). */
     /** 2.39: para no abrir dos veces la configuración (al abrir la cascada sin configurar también se abre). */
     private static volatile boolean dialogoCascadaAbierto = false;
+    private static JDialog ventanaCascada = null;   // 2.40: para saber si de verdad está abierta
 
     void abrirDialogoCascada(boolean primeraVez) {
-        if (dialogoCascadaAbierto) return;
+        if (dialogoCascadaAbierto && ventanaCascada != null && ventanaCascada.isShowing()) { ventanaCascada.toFront(); return; }
         // 2.39: sin la emisora conectada no se puede configurar ni ver la cascada
         if (!app.catConectado || emisoraActiva() == null) {
             Object[] ops = {"Conectar CAT", "Cancelar"};
@@ -5694,6 +5695,7 @@ public class ControlEmisora {
         if (!seVeiaCascada && emisoraActiva() != null) alternarCascada(true);
         EmisoraConfig enUsoCas = emisoraActiva();
         JDialog d = new JDialog(app, primeraVez && enUsoCas != null ? "Configurar Cascada · primera vez con la " + enUsoCas.nombre : "Configurar Cascada", true);
+        ventanaCascada = d;
         JPanel p = new JPanel(new GridBagLayout());
         p.setBorder(BorderFactory.createEmptyBorder(12, 14, 8, 14));
         GridBagConstraints g = new GridBagConstraints();
@@ -5958,7 +5960,8 @@ public class ControlEmisora {
             d.setSize(d.getWidth() + 20, altoPantalla);
         }
         d.setLocationRelativeTo(app);
-        d.setVisible(true);
+        d.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);   // 2.40: con la X también se cierra de verdad
+        try { d.setVisible(true); } finally { dialogoCascadaAbierto = false; }   // 2.40: nunca se queda «abierta» sin estarlo
     }
 
     // ===================== MANDO DE SINTONÍA (dial) =====================
