@@ -2119,7 +2119,12 @@ public class ControlEmisora {
         mandos.setOpaque(false);
         mandos.add(mandoEmisora("AF", "Volumen", 0, 255, pct, v -> String.format("AG0%03d;", v)));
         if (modelo.contains("FTX-1")) mandos.add(mandoPotenciaFtx1());
-        else if (pwrMax > 0) mandos.add(mandoEmisora("PWR", "Potencia de salida (la " + corto + " baja hasta 5 W)", 5, pwrMax, v -> v + " W", v -> String.format("PC%03d;", v)));
+        else if (pwrMax > 0) {
+            JPanel fPwr = mandoEmisora("PWR", "Potencia de salida (la " + corto + " baja hasta 5 W)", 5, pwrMax, v -> v + " W", v -> String.format("PC%03d;", v));
+            if (modelo.contains("991") && fPwr.getLayout() instanceof BorderLayout bl
+                    && bl.getLayoutComponent(BorderLayout.WEST) instanceof JLabel nl) lblPwr991 = nl;   // 2.33: dice de qué modo es la potencia
+            mandos.add(fPwr);
+        }
         else mandos.add(mandoNoDisponible("PWR", noTiene));
         mandos.add(mandoEmisora("RF", "Ganancia de RF", 0, 255, pct, v -> String.format("RG0%03d;", v)));
         if (mg100) mandos.add(mandoEmisora("MIC", "Ganancia del micrófono", 0, 100, v -> v + "", v -> String.format("MG%03d;", v)));
@@ -2539,7 +2544,7 @@ public class ControlEmisora {
                 continue;
             }
             java.util.function.Consumer<String> lector = null;
-            for (int largo = 4; largo >= 3 && lector == null; largo--) {
+            for (int largo = 6; largo >= 3 && lector == null; largo--) {   // 2.33: hasta 6 (EX1601 de la FT-891)
                 if (r.length() < largo) continue;
                 lector = lectoresEmisora.get(r.substring(0, largo).toUpperCase());
                 if (lector != null) carga = r.substring(largo);
@@ -2611,6 +2616,10 @@ public class ControlEmisora {
                         registroCat("Rig " + numeroRig + " según OmniRig: modelo=" + t + " · estado=" + e + " · frecuencia=" + f);
                     }
                     if (!leerMandosDeEmisora()) { Thread.sleep(300); continue; }
+                    if ((slPotencias891 != null || lblPwr991 != null) && ahora - ultimoGrupoPotenciaMs > 1000) {   // 2.33
+                        ultimoGrupoPotenciaMs = ahora;
+                        try { revisarGrupoPotencia(rig.getDouble("Freq"), rig.getInt("Mode")); } catch (Exception ignored) { }
+                    }
                     if (ahora - ultimoTx > 250) {
                         ultimoTx = ahora;
                         try { tx = rig.getInt("Tx") == PM_TX; } catch (Exception ignored) { tx = false; }
@@ -3099,6 +3108,123 @@ public class ControlEmisora {
     // ================================================================== ACOPLAR y filtros FTDX10 / FT-710 (2.04)
 
     private JSlider slPotencia;                    // el mando PWR de la pestaña (para devolver la potencia)
+    // 2.33: potencias por modo. FT-891: tres mandos (menú 16: SSB, AM y DATA/CW/FM/RTTY; HF 16-01..03, 50 MHz 16-04..06).
+    // FT-991: un mando (PC, la del modo puesto) con el letrero del modo.
+    private volatile JSlider[] slPotencias891;
+    private volatile JLabel lblPwr991;
+    private volatile boolean potencia891En50 = false;
+    private volatile String grupoPwr991 = "";
+    private volatile long ultimoGrupoPotenciaMs = 0;
+    private final Map<String, java.util.function.Consumer<String>> lectoresPotencia891 = new HashMap<>();
+
+    /** FT-891: los tres mandos de potencia (SSB, AM, DATA/CW/FM). Siguen solos la banda (HF o 50 MHz). */
+    private JPanel[] mandosPotencia891() {
+        String[] nombres = {"P.SSB", "P.AM", "P.DAT"};
+        String[] cortos = {"SSB", "AM", "DATA/CW/FM"};
+        String[] ayudas = {
+                "Potencia en SSB (LSB y USB). Menú 16-01 de la FT-891 (16-04 en 50 MHz)",
+                "Potencia en AM (portadora, hasta 40 W). Menú 16-02 (16-05 en 50 MHz)",
+                "Potencia en DATA, CW, FM y RTTY: la de los modos digitales como FT8. Menú 16-03 (16-06 en 50 MHz)"};
+        int[] max = {100, 40, 100};
+        JSlider[] sls = new JSlider[3];
+        JPanel[] filas = new JPanel[3];
+        lectoresPotencia891.clear();
+        potencia891En50 = false;
+        for (int i = 0; i < 3; i++) {
+            final int k = i;
+            JSlider sl = new JSlider(5, max[i], 5);
+            sls[i] = sl;
+            JLabel valor = new JLabel("—");
+            sl.setToolTipText(ayudas[i] + " · ahora: HF");
+            javax.swing.Timer envio = new javax.swing.Timer(250, e -> {
+                int v = sl.getValue();
+                boolean de50 = potencia891En50;
+                ordenDirecta("Potencia " + cortos[k] + (de50 ? " (50 MHz) " : " (HF) ") + v + " W",
+                        String.format("EX16%02d%03d;", k + 1 + (de50 ? 3 : 0), v));
+            });
+            envio.setRepeats(false);
+            sl.addChangeListener(e -> {
+                valor.setText(sl.getValue() + " W");
+                if (actualizandoDesdeEmisora) return;   // lo ha movido la emisora: no se reenvía
+                sl.putClientProperty("usadoMs", System.currentTimeMillis());
+                if (app.catConectado) envio.restart();
+            });
+            controlesSoloCat.add(sl);
+            for (int b = 0; b < 2; b++) {
+                final boolean de50 = b == 1;
+                lectoresPotencia891.put(String.format("EX16%02d", k + 1 + b * 3), carga -> {
+                    String d = carga.replaceAll("[^0-9]", "");
+                    if (d.length() < 3 || de50 != potencia891En50 || recienUsado(sl)) return;
+                    int v = Integer.parseInt(d.substring(0, 3));
+                    ponerDesdeEmisora(() -> {
+                        sl.setValue(Math.max(sl.getMinimum(), Math.min(sl.getMaximum(), v)));
+                        valor.setText(sl.getValue() + " W");
+                        sl.putClientProperty("tocado", Boolean.TRUE);
+                        sl.repaint();
+                    });
+                });
+            }
+            JLabel nombre = new JLabel(nombres[i]);
+            nombre.setToolTipText(ayudas[i]);
+            filas[i] = filaMando(nombre, sl, valor);
+        }
+        slPotencias891 = sls;
+        ponerBandaPotencia891(false);
+        return filas;
+    }
+
+    /** FT-891: pregunta (y escucha) las tres potencias de la banda en uso: HF (16-01..03) o 50 MHz (16-04..06). */
+    private void ponerBandaPotencia891(boolean en50) {
+        potencia891En50 = en50;
+        for (int b = 0; b < 2; b++) {
+            boolean activa = (b == 1) == en50;
+            for (int k = 1; k <= 3; k++) {
+                String clave = String.format("EX16%02d", k + b * 3);
+                if (activa) {
+                    java.util.function.Consumer<String> l = lectoresPotencia891.get(clave);
+                    if (l != null) lectoresEmisora.put(clave, l);
+                    prefijosMandos.add(clave);
+                } else {
+                    lectoresEmisora.remove(clave);
+                    prefijosMandos.remove(clave);
+                }
+            }
+        }
+        JSlider[] sls = slPotencias891;
+        if (sls != null) {
+            String banda = en50 ? "50 MHz" : "HF";
+            SwingUtilities.invokeLater(() -> {
+                for (JSlider sl : sls) {
+                    String t = sl.getToolTipText();
+                    if (t != null) sl.setToolTipText(t.replaceAll(" · ahora: .*$", "") + " · ahora: " + banda);
+                }
+            });
+        }
+    }
+
+    /** Cada segundo, con la frecuencia y el modo de la emisora: FT-891 → banda de las potencias; FT-991 → letrero del modo. */
+    private void revisarGrupoPotencia(double hz, int modo) {
+        if (slPotencias891 != null && hz > 100_000) {
+            boolean en50 = hz >= 30_000_000;
+            if (en50 != potencia891En50) {
+                ponerBandaPotencia891(en50);
+                registroCat("Potencias FT-891: ahora las de " + (en50 ? "50 MHz (menú 16-04..06)" : "HF (menú 16-01..03)"));
+            }
+        }
+        JLabel nl = lblPwr991;
+        if (nl != null && modo != 0) {
+            String g = (modo == PM_SSB_L || modo == PM_SSB_U) ? "SSB" : modo == PM_AM ? "AM" : "DAT";
+            if (!g.equals(grupoPwr991)) {
+                grupoPwr991 = g;
+                String quien = g.equals("SSB") ? "SSB (LSB y USB)" : g.equals("AM") ? "AM" : "DATA, CW, FM y RTTY";
+                SwingUtilities.invokeLater(() -> {
+                    nl.setText("P." + g);
+                    nl.setToolTipText("La FT-991 guarda una potencia para cada modo: este mando mueve ahora la de " + quien
+                            + ". Al cambiar de modo, cambia sola.");
+                });
+            }
+        }
+    }
     private JSlider slAnchoYaesu;                  // WIDTH de la FTDX10 / FT-710
     private volatile String ultimoAc = "";         // lo último que ha dicho la emisora del acoplador ("AC…")
     private volatile long ultimoAcMs = 0;
@@ -3519,6 +3645,9 @@ public class ControlEmisora {
     private JPanel crearPanelEmisora() {
         EmisoraConfig activaPanel = emisoraActiva();
         slPotencia = null;
+        slPotencias891 = null;   // 2.33
+        lblPwr991 = null;
+        grupoPwr991 = "";
         slAnchoYaesu = null;
         panelEs570 = activaPanel != null && activaPanel.es570();
         panelEs891 = activaPanel != null && activaPanel.es891();
@@ -3596,13 +3725,16 @@ public class ControlEmisora {
 
         // Mandos (dos columnas, como la propuesta)
         final boolean ts870 = !es891 && !kn && !es570 && panelModelo.contains("TS-870");
-        JPanel mandos = new JPanel(new GridLayout(es891 ? 7 : ts870 ? 6 : 4, 2, 14, es891 ? 1 : 3));
+        JPanel mandos = new JPanel(new GridLayout(es891 ? 8 : ts870 ? 6 : 4, 2, 14, es891 ? 1 : 3));
         @SuppressWarnings("unchecked") java.util.function.Consumer<String>[] lectorBarraAgc = new java.util.function.Consumer[1];   // TS-870: barra AGC
         mandos.setOpaque(false);
         if (es891) {
             // Yaesu FT-891 (manual CAT de Yaesu)
             mandos.add(mandoEmisora("AF", "Volumen", 0, 255, v -> Math.round(v * 100f / 255) + "", v -> String.format("AG0%03d;", v)));
-            mandos.add(mandoEmisora("PWR", "Potencia de salida (la " + corto + " baja hasta 5 W)", 5, pwrMax, v -> v + " W", v -> String.format("PC%03d;", v)));
+            JPanel[] pot = mandosPotencia891();   // 2.33: SSB, AM y DATA/CW/FM, cada una con su potencia
+            mandos.add(pot[0]);
+            mandos.add(pot[1]);
+            mandos.add(pot[2]);
             mandos.add(mandoEmisora("RF", "Ganancia de RF", 0, rgMax, v -> Math.round(v * 100f / rgMax) + "", v -> String.format("RG0%03d;", v)));
             mandos.add(mandoEmisora("MIC", "Ganancia del micrófono", 0, 100, v -> v + "", v -> String.format("MG%03d;", v)));
             mandos.add(mandoEmisora("SQL", "Squelch", 0, 100, v -> v + "", v -> String.format("SQ0%03d;", v)));
