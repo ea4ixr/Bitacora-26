@@ -476,6 +476,18 @@ public class GeneradorDiplomaUI extends JFrame {
 
     // ===================== CONFIGURACIÓN GUARDADA DEL DIPLOMA (por actividad) =====================
     private int numeralConfig = 0;
+    private String disenoAlAbrir = null;   // 2.33: el diseño tal como estaba al abrir (sin fecha)
+
+    /** El diseño sin la línea de la fecha que pone Properties.store, y en orden: para comparar dos diseños. */
+    private static String firmaDiseno(String cfg) {
+        try {
+            String t = new String(java.util.Base64.getDecoder().decode(cfg), StandardCharsets.UTF_8);
+            java.util.List<String> l = new ArrayList<>();
+            for (String x : t.split("\\R")) if (!x.startsWith("#") && !x.isBlank()) l.add(x);
+            java.util.Collections.sort(l);
+            return String.join("\n", l);
+        } catch (Exception e) { return ""; }
+    }
 
     /** Al abrir "Configurar Diploma": se recuerda la actividad y, si ya estaba configurado, se carga como se dejó. */
     public void prepararConfiguracion(int numeral) {
@@ -488,6 +500,7 @@ public class GeneradorDiplomaUI extends JFrame {
         String subDis = carpetaDisenoRadioclub(numeral);
         // 2.19: se baja por detrás (antes se bajaba aquí y, si el FTP iba lento, la ventana se quedaba congelada)
         if (subDis != null) {
+            disenoAlAbrir = firmaDiseno(exportarConfiguracion());   // 2.33: para saber si cambias algo mientras se baja
             log("Cargando el diseño del diploma del radioclub…");
             String miDestino = txtDestino.getText().trim();
             Thread t = new Thread(() -> cargarConfiguracionRadioclub(subDis, miDestino), "DisenoDiplomaRC");
@@ -666,14 +679,39 @@ public class GeneradorDiplomaUI extends JFrame {
             p.load(new java.io.StringReader(new String(java.util.Base64.getDecoder().decode(partes[3].trim()), StandardCharsets.UTF_8)));
             p.setProperty("img", fondo.getAbsolutePath());
             if (!miDestino.isEmpty()) p.setProperty("dest", miDestino);   // la carpeta de guardado es la de este ordenador
+            // 2.33: imágenes añadidas (logo, sello…) que no están en este ordenador (el diseño se hizo en otro):
+            // se bajan las que subió el otro ordenador («img_<id>.<ext>»)
+            for (String key : p.stringPropertyNames()) {
+                if (!key.startsWith("f.X") || !key.endsWith(".tipo") || !"IMAGEN".equals(p.getProperty(key))) continue;
+                String id = key.substring(2, key.length() - 5);
+                String ruta = p.getProperty("f." + id + ".img", "");
+                if (ruta.isEmpty() || new File(ruta).isFile()) continue;
+                String ni = new File(ruta.replace('\\', '/')).getName().toLowerCase(java.util.Locale.ROOT);
+                String ext = ni.contains(".") ? ni.substring(ni.lastIndexOf('.')) : ".png";
+                byte[] bi = Radioclub.leerArchivoDiplomaRC(sub, "img_" + id + ext);
+                if (bi == null) continue;
+                File fi = new File(dir, "img_" + id + ext);
+                java.nio.file.Files.write(fi.toPath(), bi);
+                p.setProperty("f." + id + ".img", fi.getAbsolutePath());
+            }
             java.io.StringWriter sw = new java.io.StringWriter();
             p.store(sw, null);
             String cfg = java.util.Base64.getEncoder().encodeToString(sw.toString().getBytes(StandardCharsets.UTF_8));
-            LibroGuardiaUI.ConfigApp.put("DIPLOMA_CFG_" + numeralConfig, cfg);
             String cuando = "";
             try { cuando = new java.text.SimpleDateFormat("dd/MM HH:mm").format(new java.util.Date(Long.parseLong(partes[2].trim()))); } catch (Exception ignored) { }
             String aviso = "Configuración del radioclub cargada" + (partes[1].isBlank() ? "" : " (subida por " + partes[1].trim() + (cuando.isEmpty() ? "" : ", " + cuando) + ")") + ".";
-            SwingUtilities.invokeLater(() -> { aplicarConfiguracion(cfg); log(aviso); });
+            SwingUtilities.invokeLater(() -> {
+                // 2.33: si mientras se bajaba has añadido o movido algo, no se pisa (antes se perdían las imágenes recién puestas)
+                String ahora = firmaDiseno(exportarConfiguracion());
+                if (disenoAlAbrir != null && !ahora.equals(disenoAlAbrir)) {
+                    if (!firmaDiseno(cfg).equals(ahora))
+                        log("Hay un diseño del radioclub, pero no lo pongo porque ya has hecho cambios. Al pulsar Guardar se sube el tuyo.");
+                    return;
+                }
+                LibroGuardiaUI.ConfigApp.put("DIPLOMA_CFG_" + numeralConfig, cfg);
+                aplicarConfiguracion(cfg);
+                log(aviso);
+            });
         } catch (Exception e) {
             logEnVentana.accept("No se ha podido cargar la configuración del radioclub: " + e.getMessage());
         }
@@ -784,6 +822,22 @@ public class GeneradorDiplomaUI extends JFrame {
                 JPanel der = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
                 der.setOpaque(false);
                 der.add(ojo); der.add(lapiz);
+                if (!"CAMPO".equals(p.tipo)) {   // 2.33: papelera para quitar lo añadido (imagen, texto, recuadro, dato)
+                    JLabel papelera = new JLabel(" 🗑");
+                    papelera.setForeground(fg);
+                    papelera.setToolTipText("Borrar del diploma");
+                    papelera.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                    papelera.addMouseListener(new MouseAdapter() {
+                        @Override public void mousePressed(MouseEvent e) {
+                            seleccionarCampo(id);
+                            int r = JOptionPane.showConfirmDialog(GeneradorDiplomaUI.this,
+                                    "¿Borrar «" + nombreElemento(id) + "» del diploma?\n\n(Para que quede así, pulsa Guardar. La imagen de tu ordenador no se borra.)",
+                                    "Borrar", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+                            if (r == JOptionPane.YES_OPTION) borrarElegido();
+                        }
+                    });
+                    der.add(papelera);
+                }
                 fila.add(nom, BorderLayout.CENTER);
                 fila.add(der, BorderLayout.EAST);
                 fila.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
