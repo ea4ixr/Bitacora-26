@@ -99,6 +99,9 @@ public class LibroGuardiaUI extends JFrame {
     private JButton btnGenerarDiploma;
     private JLabel lblQrzIcon;
     private JButton btnCatToggle;
+
+    /** 2.39: el botón «Conectar CAT» de los avisos de la cascada (sin CAT no hay cascada). */
+    void pulsarConectarCat() { if (btnCatToggle != null && !catConectado) btnCatToggle.doClick(); }
     private JButton btnOperador;
 
     JTextField txtIndicativo;
@@ -3890,7 +3893,7 @@ public class LibroGuardiaUI extends JFrame {
         itemAntenas.setToolTipText("Tus antenas, su acoplador y los ajustes por banda");
         itemAntenas.addActionListener(e -> MisAntenas.abrir(this));
         menuEstacion.add(itemAntenas);
-        JMenuItem itemCascada = new JMenuItem("Cascada (RTL-SDR)");
+        JMenuItem itemCascada = new JMenuItem("Cascada");
         itemCascada.addActionListener(e -> cat.abrirDialogoCascada());
         menuEstacion.add(itemCascada);
         JMenuItem itemConfigQrz = new JMenuItem("Servicios online (QRZ, eQSL…)");
@@ -10082,7 +10085,7 @@ public class LibroGuardiaUI extends JFrame {
         cat.btnCascada = new JToggleButton("Cascada");
         cat.btnCascada.setFont(btnOperador.getFont());
         cat.btnCascada.setFocusable(false);
-        cat.btnCascada.setToolTipText("Ver u ocultar la cascada del RTL-SDR (salida de FI de la emisora)");
+        cat.btnCascada.setToolTipText("Ver u ocultar la cascada (espectro de la emisora, RTL-SDR o audio). Necesita la emisora conectada (CAT)");
         cat.btnCascada.addActionListener(e -> cat.alternarCascada(cat.btnCascada.isSelected()));
         for (JComponent c : new JComponent[]{btnCatToggle, cat.btnCascada, btnOperador, cat.lblActividadCab}) cabIzq.add(c, gcab);
         if ("1".equals(ConfigApp.get("CASCADA_VISIBLE", "0"))) {
@@ -13027,9 +13030,9 @@ public class LibroGuardiaUI extends JFrame {
         private int altoEsp() { return getHeight() >= 230 ? 74 : getHeight() >= 160 ? 46 : 34; }
         /** Alto total de la cascada (se cambia arrastrando su borde de abajo). */
         // En pantallas pequeñas la cascada es la mitad de alta (y se guarda aparte), para que se vea el log
-        private static final String CLAVE_ALTO = PANTALLA_PEQUENA ? "CASCADA_ALTO_PEQ" : "CASCADA_ALTO";
+        private static final String CLAVE_ALTO = PANTALLA_PEQUENA ? "CASCADA_ALTO_PEQ" : "CASCADA_ALTO2";   // 2.39: nueva, más baja
         private static final int ALTO_MIN = PANTALLA_PEQUENA ? 90 : 130, ALTO_MAX = PANTALLA_PEQUENA ? 400 : 700;
-        private int altoTotal = Math.max(ALTO_MIN, Math.min(ALTO_MAX, ConfigApp.getInt(CLAVE_ALTO, PANTALLA_PEQUENA ? 130 : 280)));
+        private int altoTotal = Math.max(ALTO_MIN, Math.min(ALTO_MAX, ConfigApp.getInt(CLAVE_ALTO, PANTALLA_PEQUENA ? 130 : 190)));
         private boolean arrastrandoBorde = false;
         private int yInicioArrastre, altoInicioArrastre;
         // Vista desplazada: arrastrando con el botón izquierdo se ve otra zona SIN cambiar la frecuencia de la emisora
@@ -13164,6 +13167,23 @@ public class LibroGuardiaUI extends JFrame {
         void reiniciar() { cascada = null; espectro = null; sueloSuave = Float.NaN; repaint(); }   // el nivel del ruido se vuelve a medir
         void setModo(String m) { modo = m == null ? "" : m; }
         void setAviso(String t) { aviso = t; repaint(); }
+        /** 2.39: botón debajo del aviso («Configurar», «Conectar CAT»); null = sin botón. */
+        private final JButton botonAviso = new JButton();
+        private Runnable accionBotonAviso;
+        private int avisoCentroX = -1, avisoY = -1;
+        void setBotonAviso(String texto, Runnable accion) {
+            accionBotonAviso = accion;
+            if (botonAviso.getParent() == null) {
+                setLayout(null);
+                botonAviso.setFocusable(false);
+                botonAviso.setFont(new Font("Arial", Font.BOLD, 12));
+                botonAviso.addActionListener(e -> { if (accionBotonAviso != null) accionBotonAviso.run(); });
+                add(botonAviso);
+            }
+            botonAviso.setVisible(texto != null);
+            if (texto != null) botonAviso.setText(texto);
+            repaint();
+        }
         void setPie(String t) { pie = t == null ? "" : t; }
         double anchoHz() { return anchoHz; }
         int anchoUtil() { return Math.max(10, getWidth() - 2); }
@@ -13389,6 +13409,12 @@ public class LibroGuardiaUI extends JFrame {
                 g.fillRoundRect(x0 + w / 2 - tw / 2 - 10, yCas + altoCas / 2 - 14, tw + 20, 24, 8, 8);
                 g.setColor(new Color(240, 190, 60));
                 g.drawString(aviso, x0 + w / 2 - tw / 2, yCas + altoCas / 2 + 3);
+                int cx = x0 + w / 2, ay = yCas + altoCas / 2 + 16;
+                if (botonAviso.isVisible() && (cx != avisoCentroX || ay != avisoY)) {
+                    avisoCentroX = cx; avisoY = ay;
+                    Dimension bd = botonAviso.getPreferredSize();
+                    botonAviso.setBounds(cx - bd.width / 2, ay, bd.width, bd.height);
+                }
             }
             g.dispose();
         }
