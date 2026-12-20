@@ -5167,11 +5167,22 @@ public class ControlEmisora {
         textoFiCascada = null;
     }
 
+    /**
+     * 2.39: la ventana DIGITALES escucha el audio de la emisora. La misma entrada de sonido no se puede abrir dos veces:
+     * mientras escucha, la cascada principal (si va por audio) la suelta y avisa; al parar, vuelve sola.
+     */
+    private volatile boolean digitalesConAudio = false;
+    void digitalesUsanAudio(boolean si) {
+        digitalesConAudio = si;
+        if (si && fuenteEnMarcha != null && fuenteEnMarcha.startsWith("AUDIO")) cascadaAudio.parar();   // la suelta ya
+    }
+
     private String firmaFuente(EmisoraConfig e) {
         if (!app.catConectado) return "NOCAT";   // 2.39: sin CAT no hay cascada (no se sabe la frecuencia)
         if (!cascadaConfigurada(e)) return "SINCONFIG";   // 2.39: hasta que no se configure, no se enseña nada
         String f = fuenteCascada(e);
         if ("EMISORA".equals(f)) return "EMISORA";   // 2.24: el espectro de la propia emisora (Icom)
+        if ("AUDIO".equals(f) && digitalesConAudio) return "ENDIGITALES";   // 2.39
         return "AUDIO".equals(f) ? "AUDIO|" + entradaUsada(e) : "SDR";
     }
 
@@ -5256,6 +5267,17 @@ public class ControlEmisora {
         String firma = firmaFuente(em);
         fuenteEnMarcha = firma;
         colaLineasCascada.clear();
+        if ("ENDIGITALES".equals(firma)) {   // 2.39: el audio lo está usando la ventana DIGITALES
+            lectorCascada.parar();
+            cascadaAudio.parar();
+            pararEspectroEmisora();
+            panelCascada.setModoAudio(false);
+            panelCascada.reiniciar();
+            panelCascada.setPie("");
+            panelCascada.setBotonAviso(null, null);
+            panelCascada.setAviso("El audio de la emisora lo está usando DIGITALES: su cascada está allí");
+            return;
+        }
         if ("NOCAT".equals(firma) || "SINCONFIG".equals(firma)) {   // 2.39: no se enseña nada; aviso y botón
             lectorCascada.parar();
             cascadaAudio.parar();
@@ -5410,7 +5432,7 @@ public class ControlEmisora {
             // ¿Ha cambiado la emisora en uso (o su fuente)? La cascada pasa sola al RTL-SDR o al audio
             EmisoraConfig emF = emisoraActiva();
             if (fuenteEnMarcha != null && !firmaFuente(emF).equals(fuenteEnMarcha)) arrancarFuenteCascada();
-            if ("NOCAT".equals(fuenteEnMarcha) || "SINCONFIG".equals(fuenteEnMarcha)) return;   // 2.39: solo el aviso
+            if ("NOCAT".equals(fuenteEnMarcha) || "SINCONFIG".equals(fuenteEnMarcha) || "ENDIGITALES".equals(fuenteEnMarcha)) return;   // 2.39: solo el aviso
             if (panelCascada.modoAudio()) {
                 long hzA = dialHz();
                 panelCascada.setModo(app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString());
