@@ -348,7 +348,8 @@ public class LibroGuardiaUI extends JFrame {
         boolean puede = radioclub.puedeDecidirPropuestasCB();
         int n = puede ? radioclub.propuestasCBPendientes().size() : 0;
         btnPropuestasCB.setText("Propuestas (" + n + ")");
-        btnPropuestasCB.setVisible(vistaCBVisible && puede && n > 0);
+        btnPropuestasCB.setVisible(vistaCBVisible && puede);   // 2.38: siempre a la vista para quien puede aceptar (también con 0)
+        btnPropuestasCB.setFont(btnPropuestasCB.getFont().deriveFont(n > 0 ? Font.BOLD : Font.PLAIN));
         if (puede && Radioclub.propuestasCBNuevas > propuestasCBAvisadas && n > 0) {
             propuestasCBAvisadas = Radioclub.propuestasCBNuevas;
             JOptionPane op = new JOptionPane("Hay " + n + (n == 1 ? " indicativo propuesto" : " indicativos propuestos")
@@ -2815,7 +2816,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.37";
+    static final String VERSION_APP = "2.38";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -10385,7 +10386,7 @@ public class LibroGuardiaUI extends JFrame {
         lcdYCascada.add(cat.crearCascada(), BorderLayout.CENTER);
         arriba.add(lcdYCascada, BorderLayout.CENTER);
         // Botones de la vista BANDA CIUDADANA (solo se ven en esa vista; el formulario se oculta)
-        JPanel filaCB = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        JPanel filaCB = new JPanel(new FilaQueSeParte(FlowLayout.LEFT, 8, 4));   // 2.38: si no caben, bajan a otra línea (antes se cortaban)
         filaCB.setOpaque(false);
         filaCB.add(btnActualizarCB);
         filaCB.add(btnAgregarCB);
