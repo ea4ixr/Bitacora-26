@@ -7094,12 +7094,23 @@ class Radioclub {
         // ---- Montaje, con el mismo dibujo que la Gestión del radioclub
         JPanel p = new JPanel();
         p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
-        p.setBorder(BorderFactory.createEmptyBorder(4, 12, 8, 12));
+        p.setBorder(BorderFactory.createEmptyBorder(4, 0, 8, 12));   // sin margen a la izquierda: las franjas van de lado a lado
         java.util.function.Function<String, JLabel> titulo = t -> {
             JLabel l = new JLabel(t);
             l.setFont(l.getFont().deriveFont(Font.BOLD, 14f));
             l.setForeground(app.TEMA_AMBAR);
-            l.setBorder(BorderFactory.createEmptyBorder(12, 0, 4, 0));
+            l.setBorder(BorderFactory.createEmptyBorder(12, 12, 4, 0));
+            return l;
+        };
+        // Franja ámbar de lado a lado con texto negro: separa «lo mío» de «lo del radioclub»
+        java.util.function.Function<String, JLabel> franja = t -> {
+            JLabel l = new JLabel(t);
+            l.setFont(l.getFont().deriveFont(Font.BOLD, 15f));
+            l.setOpaque(true);
+            l.setBackground(app.TEMA_AMBAR);
+            l.setForeground(Color.BLACK);
+            l.setBorder(BorderFactory.createEmptyBorder(6, 12, 6, 12));
+            l.setMaximumSize(new Dimension(Integer.MAX_VALUE, l.getPreferredSize().height));
             return l;
         };
         java.util.function.Function<JComponent[], JPanel> fila = cs -> {
@@ -7120,26 +7131,31 @@ class Radioclub {
         JLabel lDrive = new JLabel("Google Drive:"), lFtp = new JLabel("Servidor FTP:");
         lDrive.setPreferredSize(new Dimension(95, lDrive.getPreferredSize().height));
         lFtp.setPreferredSize(lDrive.getPreferredSize());
-        poner.accept(titulo.apply("Mis diplomas y copias (" + (op.isEmpty() ? "operador" : op) + ")"));
+        poner.accept(franja.apply("MIS DIPLOMAS Y COPIAS (" + (op.isEmpty() ? "operador" : op) + ")"));
         poner.accept(titulo.apply("Dónde se guarda todo"));
         poner.accept(fila.apply(new JComponent[]{lDrive, txt, elegir}));
         poner.accept(fila.apply(new JComponent[]{lFtp, lblFtpOp, bFtpOp}));
         poner.accept(nota.apply("Google Drive: instala antes <b>Google Drive para ordenador</b> y elige una carpeta <b>dentro de «Mi unidad»</b>, mejor con tu indicativo."));
-        poner.accept(titulo.apply("1 · Diplomas de mis actividades"));
+        poner.accept(titulo.apply("Diplomas de mis actividades"));
         poner.accept(fila.apply(new JComponent[]{new JLabel("Guardar en:"), chkFtp, chkDrive, iframe}));
         poner.accept(nota.apply("Para tus actividades (las que no son del radioclub). Al crear un diploma, además de en su carpeta de siempre,<br>"
                 + "se guarda una copia en la subcarpeta de la actividad. La gente lo busca en la página de Bitácora 26."));
+        poner.accept(titulo.apply("Copia de seguridad"));
+        poner.accept(fila.apply(new JComponent[]{new JLabel("Guardar en:"), chkCopiaFtp, chkCopiaDrive, bCopia, bRestablecer}));
+        poner.accept(nota.apply("Copia de todos los datos de este ordenador (LOG, actividades, QSL…), protegida con una contraseña que eliges tú."));
         if (syncActivo()) {
             // Los diplomas del radioclub se guardan donde lo ha configurado el radioclub: aquí no se elige nada
-            poner.accept(titulo.apply("2 · Diplomas del radioclub (" + nombreRadioclub() + ")"));
+            JPanel hueco = new JPanel();
+            hueco.setOpaque(false);
+            hueco.setPreferredSize(new Dimension(1, 14));
+            hueco.setMaximumSize(new Dimension(Integer.MAX_VALUE, 14));
+            poner.accept(hueco);
+            poner.accept(franja.apply("DIPLOMAS DEL RADIOCLUB (" + nombreRadioclub() + ")"));
             JButton rc = new JButton("Generar Buscador de una actividad del radioclub…");
             rc.addActionListener(ev -> generarIframeDiplomas(rc, true));
             poner.accept(fila.apply(new JComponent[]{rc}));
             poner.accept(nota.apply("Se guardan donde lo ha configurado el ordenador del radioclub: aquí no hay que poner ninguna carpeta."));
         }
-        poner.accept(titulo.apply((syncActivo() ? "3" : "2") + " · Copia de seguridad"));
-        poner.accept(fila.apply(new JComponent[]{new JLabel("Guardar en:"), chkCopiaFtp, chkCopiaDrive, bCopia, bRestablecer}));
-        poner.accept(nota.apply("Copia de todos los datos de este ordenador (LOG, actividades, QSL…), protegida con una contraseña que eliges tú."));
         JOptionPane.showMessageDialog(app, p, "Subir Diplomas", JOptionPane.PLAIN_MESSAGE);
     }
 
