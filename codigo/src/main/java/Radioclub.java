@@ -7094,24 +7094,38 @@ class Radioclub {
         // ---- Montaje, con el mismo dibujo que la Gestión del radioclub
         JPanel p = new JPanel();
         p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
-        p.setBorder(BorderFactory.createEmptyBorder(4, 0, 8, 12));   // sin margen a la izquierda: las franjas van de lado a lado
+        p.setBorder(BorderFactory.createEmptyBorder(8, 12, 8, 12));
         java.util.function.Function<String, JLabel> titulo = t -> {
             JLabel l = new JLabel(t);
             l.setFont(l.getFont().deriveFont(Font.BOLD, 14f));
             l.setForeground(app.TEMA_AMBAR);
-            l.setBorder(BorderFactory.createEmptyBorder(12, 12, 4, 0));
+            l.setBorder(BorderFactory.createEmptyBorder(12, 0, 4, 0));
             return l;
         };
-        // Franja ámbar de lado a lado con texto negro: separa «lo mío» de «lo del radioclub»
-        java.util.function.Function<String, JLabel> franja = t -> {
-            JLabel l = new JLabel(t);
+        // Franja ámbar con las esquinas redondeadas y texto negro: separa «lo mío» de «lo del radioclub».
+        // Las dos iguales: mismo alto, mismo ancho (de lado a lado) y el mismo hueco debajo.
+        java.util.function.Function<String, JComponent> franja = t -> {
+            JLabel l = new JLabel(t) {
+                @Override protected void paintComponent(Graphics g0) {
+                    Graphics2D g = (Graphics2D) g0.create();
+                    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    g.setColor(app.TEMA_AMBAR);
+                    g.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
+                    g.dispose();
+                    super.paintComponent(g0);
+                }
+            };
+            l.setOpaque(false);
             l.setFont(l.getFont().deriveFont(Font.BOLD, 15f));
-            l.setOpaque(true);
-            l.setBackground(app.TEMA_AMBAR);
             l.setForeground(Color.BLACK);
-            l.setBorder(BorderFactory.createEmptyBorder(6, 12, 6, 12));
+            l.setBorder(BorderFactory.createEmptyBorder(7, 14, 7, 14));
             l.setMaximumSize(new Dimension(Integer.MAX_VALUE, l.getPreferredSize().height));
-            return l;
+            JPanel caja = new JPanel(new BorderLayout());
+            caja.setOpaque(false);
+            caja.setBorder(BorderFactory.createEmptyBorder(0, 0, 6, 0));   // el mismo hueco debajo de las dos
+            caja.add(l, BorderLayout.CENTER);
+            caja.setMaximumSize(new Dimension(Integer.MAX_VALUE, l.getPreferredSize().height + 6));
+            return caja;
         };
         java.util.function.Function<JComponent[], JPanel> fila = cs -> {
             JPanel f = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
@@ -7147,10 +7161,11 @@ class Radioclub {
             // Los diplomas del radioclub se guardan donde lo ha configurado el radioclub: aquí no se elige nada
             JPanel hueco = new JPanel();
             hueco.setOpaque(false);
-            hueco.setPreferredSize(new Dimension(1, 14));
-            hueco.setMaximumSize(new Dimension(Integer.MAX_VALUE, 14));
+            hueco.setPreferredSize(new Dimension(1, 18));
+            hueco.setMaximumSize(new Dimension(Integer.MAX_VALUE, 18));
             poner.accept(hueco);
             poner.accept(franja.apply("DIPLOMAS DEL RADIOCLUB (" + nombreRadioclub() + ")"));
+            poner.accept(titulo.apply("Diplomas de las actividades del radioclub"));   // igual que en lo mío: título y debajo su botón
             JButton rc = new JButton("Generar Buscador de una actividad del radioclub…");
             rc.addActionListener(ev -> generarIframeDiplomas(rc, true));
             poner.accept(fila.apply(new JComponent[]{rc}));

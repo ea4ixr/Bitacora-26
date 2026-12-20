@@ -483,8 +483,13 @@ final class VentanaClusters extends JFrame {
         }
         String nombre = id.equals("B26") ? "Bitácora 26" : id.equals("CBB") ? "Cluster CB" : fuente(id).nombre();
         int n = 0;
-        for (ClustersDX.Aviso a : todos) if (a.fuente().equals(nombre)) n++;
+        for (ClustersDX.Aviso a : todos) if (deLaPestana(a, nombre)) n++;
         return n;
+    }
+
+    /** 2.39: Bitácora 26 es para radioaficionados y para CB: su pestaña enseña también los anuncios del Cluster CB. */
+    private static boolean deLaPestana(ClustersDX.Aviso a, String nombrePestana) {
+        return a.fuente().equals(nombrePestana) || nombrePestana.equals("Bitácora 26") && a.fuente().equals("Cluster CB");
     }
 
     private static ClustersDX.Fuente fuente(String id) {
@@ -542,7 +547,7 @@ final class VentanaClusters extends JFrame {
         int total = 0;
         Set<String> contados = new HashSet<>();
         for (ClustersDX.Aviso a : todos) {
-            if (fuentePest != null && !a.fuente().equals(fuentePest)) continue;
+            if (fuentePest != null && !deLaPestana(a, fuentePest)) continue;
             if (fuentePest != null || !contados.contains(a.dx() + "|" + a.banda())) total++;
             if (fuentePest == null) contados.add(a.dx() + "|" + a.banda());
             if (a.ms() < desde && !enElAire.contains(claveEnElAire(a))) continue;
@@ -554,7 +559,7 @@ final class VentanaClusters extends JFrame {
             if (soloNuevos.isSelected() && !esNuevo(a)) continue;
             if (conEqsl.isSelected() && !conEqsl(a.dx())) continue;
             if (conLotw.isSelected() && !conLotw(a.dx())) continue;
-            if (soloB26.isSelected() && !a.fuente().equals("Bitácora 26")) continue;
+            if (soloB26.isSelected() && !deLaPestana(a, "Bitácora 26")) continue;
             // En "Todos" no se repite la misma estación en la misma banda: se queda el aviso más reciente
             if (fuentePest == null && !vistos.add(a.dx() + "|" + a.banda())) continue;
             visibles.add(a);
@@ -817,7 +822,7 @@ final class VentanaClusters extends JFrame {
         g.gridx = 0; g.gridy = y; g.weightx = 0; p.add(en, g);
         JPanel chk = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0)); chk.setOpaque(false);
         java.util.Map<String, JCheckBox> casillas = new LinkedHashMap<>();
-        casillas.put("B26", new JCheckBox("Bitácora 26", !esCb));   // el cluster propio (radioaficionado)
+        casillas.put("B26", new JCheckBox("Bitácora 26", true));   // el cluster propio: radioaficionado y CB (2.39)
         for (ClustersDX.Fuente f : ClustersDX.FUENTES) {
             if (!f.id().equals("URE") && !f.id().equals("DXFUN")) continue;
             boolean ok = Boolean.TRUE.equals(conectados.get(f.id()));
@@ -825,15 +830,17 @@ final class VentanaClusters extends JFrame {
             cb.setEnabled(ok);
             casillas.put(f.id(), cb);
         }
-        // Cluster CB: marcado solo si se está en banda CB (URE y DXFun son de radioaficionado)
+        // Cluster CB: marcado si se está en banda CB (URE y DXFun son de radioaficionado)
         JCheckBox cajaCb = new JCheckBox("Cluster CB", esCb);
+        cajaCb.setToolTipText("Los anuncios de CB salen en el Cluster CB y también en Bitácora 26");
         casillas.put("CBB", cajaCb);
         for (JCheckBox cb : casillas.values()) {
             cb.setOpaque(false); cb.setForeground(TEXTO); cb.setFont(new Font("Dialog", Font.BOLD, 13));
             chk.add(cb); chk.add(Box.createHorizontalStrut(14));
         }
         g.gridx = 1; p.add(chk, g); y++;
-        JLabel nota = new JLabel("<html>El anuncio es público: lo verán todos los conectados a esos clusters (el Cluster CB, también en bitacora26.es).<br>"
+        JLabel nota = new JLabel("<html>El anuncio es público: lo verán todos los conectados a esos clusters (Bitácora 26 y el Cluster CB, también en bitacora26.es).<br>"
+                + "Bitácora 26 es para radioaficionados y para CB: los anuncios de CB salen en Bitácora 26 y en el Cluster CB.<br>"
                 + "Sale con tu indicativo (" + (yo.isEmpty() ? "sin indicativo" : yo) + "). En Bitácora 26: nunca a ti mismo (usa ON AIR), máx. 10 por hora.<br>En el Cluster CB, si te anuncias a ti mismo, se vuelve a subir solo cada 10 minutos durante 1 hora.</html>");
         nota.setForeground(TEXTO_2); nota.setFont(new Font("Dialog", Font.PLAIN, 11));
         g.gridx = 0; g.gridy = y; g.gridwidth = 2; p.add(nota, g); y++;
@@ -868,7 +875,8 @@ final class VentanaClusters extends JFrame {
             if (!(khz >= 100)) { JOptionPane.showMessageDialog(d, "Escribe la frecuencia en kHz (por ejemplo " + (alCb ? "27555,0" : "14205,0") + ").", "Anunciar en el cluster", JOptionPane.WARNING_MESSAGE); return; }
             if (donde.isEmpty()) { JOptionPane.showMessageDialog(d, "Marca al menos un cluster.", "Anunciar en el cluster", JOptionPane.WARNING_MESSAGE); return; }
             if (alCb && !enCb) { JOptionPane.showMessageDialog(d, "Para el Cluster CB la frecuencia tiene que ser de la banda ciudadana (26 a 28 MHz).", "Anunciar en el cluster", JOptionPane.WARNING_MESSAGE); return; }
-            if (enCb && donde.size() > (alCb ? 1 : 0)) { JOptionPane.showMessageDialog(d, "Bitácora 26, URE y DXFun son clusters de radioaficionado: los anuncios de CB van solo al Cluster CB.", "Anunciar en el cluster", JOptionPane.WARNING_MESSAGE); return; }
+            if (enCb && (donde.contains("URE") || donde.contains("DXFUN"))) { JOptionPane.showMessageDialog(d, "URE y DXFun son clusters de radioaficionado: los anuncios de CB van a Bitácora 26 y al Cluster CB.", "Anunciar en el cluster", JOptionPane.WARNING_MESSAGE); return; }
+            if (enCb && donde.remove("B26") && !donde.contains("CBB")) donde.add("CBB");   // en CB, Bitácora 26 y Cluster CB son el mismo anuncio
             enviar.setEnabled(false); cancelar.setEnabled(false); enviar.setText("Enviando…");
             final double k = khz;
             final String com = tCom.getText().trim(), mc = modo;
@@ -876,7 +884,7 @@ final class VentanaClusters extends JFrame {
                 StringBuilder res = new StringBuilder();
                 boolean todoBien = true;
                 for (String id : donde) {
-                    String nombre = id.equals("URE") ? "URE" : id.equals("DXFUN") ? "DXFun" : id.equals("B26") ? "Bitácora 26" : "Cluster CB";
+                    String nombre = id.equals("URE") ? "URE" : id.equals("DXFUN") ? "DXFun" : id.equals("B26") ? "Bitácora 26" : enCb ? "Bitácora 26 y Cluster CB" : "Cluster CB";
                     String r = id.equals("CBB") ? cluster.anunciarCb(ind, Math.round(k * 1000), mc, com)
                             : id.equals("B26") ? cluster.anunciarDx(ind, Math.round(k * 1000), com) : dx.anunciar(id, k, ind, com);
                     if (r == null) res.append(nombre).append(": anunciado.\n");
