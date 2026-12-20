@@ -335,20 +335,24 @@ final class PruebaAudio {
             boolean pttPuesto = false;
             String fallo = null;
             try {
-                aviso(estado, "Bajando la potencia…");
-                if (cat != null) pot = cat.bajarPotenciaPrueba();
-                if (pot[0] == 0) {
-                    boolean[] sigue = {false};
-                    SwingUtilities.invokeAndWait(() -> sigue[0] = JOptionPane.showConfirmDialog(d,
-                            "No puedo bajar la potencia desde aquí.\nBájala TÚ a 10 W (o menos) en la emisora y pulsa Aceptar.",
-                            "Probar el audio", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) == JOptionPane.OK_OPTION);
-                    if (!sigue[0]) { aviso(estado, "Prueba cancelada."); return; }
-                }
-                // 2.31: en las Yaesu, el sonido del ordenador solo se oye en modo DATA (en LSB/USB escuchan el micrófono de delante)
+                // 2.31: en las Yaesu, el sonido del ordenador solo se oye en modo DATA (en LSB/USB escuchan el micrófono de delante).
+                // 2.32: PRIMERO el modo y DESPUÉS la potencia: en la FT-891 cada modo tiene su potencia (SSB y DATA aparte),
+                // y en la 2.31 se bajaba la de LSB y luego, en DATA, transmitía a la de DATA (100 W).
                 if (cat != null) {
                     modoAntes = cat.ponerModoDatosPrueba();
                     if (modoAntes != 0) aviso(estado, "Emisora en modo DATA para la prueba (luego vuelve al modo de antes)…");
                 }
+                aviso(estado, "Bajando la potencia…");
+                if (cat != null) pot = cat.bajarPotenciaPrueba();
+                if (pot[0] == 0) {
+                    boolean[] sigue = {false};
+                    String enModo = modoAntes != 0 ? " en el modo DATA en el que está ahora" : "";
+                    SwingUtilities.invokeAndWait(() -> sigue[0] = JOptionPane.showConfirmDialog(d,
+                            "No puedo bajar la potencia desde aquí.\nBájala TÚ a 10 W (o menos) en la emisora" + enModo + " y pulsa Aceptar.",
+                            "Probar el audio", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) == JOptionPane.OK_OPTION);
+                    if (!sigue[0]) { aviso(estado, "Prueba cancelada."); return; }
+                }
+                System.out.println("[Audio] Prueba: potencia " + (pot[0] == 1 ? "a 10 W (antes " + pot[1] + ")" : "bajada a mano por el usuario"));
                 linea = EmisorDigitales.abrirAltavoz(salida);
                 int fs = linea.tasa(), canales = linea.canales();
                 String canal = AudioEmisora.canalSalida();
