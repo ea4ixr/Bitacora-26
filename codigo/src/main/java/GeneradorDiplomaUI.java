@@ -500,7 +500,11 @@ public class GeneradorDiplomaUI extends JFrame {
         String subDis = carpetaDisenoRadioclub(numeral);
         // 2.19: se baja por detrás (antes se bajaba aquí y, si el FTP iba lento, la ventana se quedaba congelada)
         if (subDis != null) {
-            disenoAlAbrir = firmaDiseno(exportarConfiguracion());   // 2.33: para saber si cambias algo mientras se baja
+            // 2.36: la foto se hace DESPUÉS de lo que la ventana pone sola al abrirse (la plantilla de ejemplo va en un
+            // invokeLater del constructor). En la 2.33-2.35 se hacía antes: en un ordenador sin diseño guardado, la plantilla
+            // de ejemplo contaba como «has hecho cambios» y el diseño del radioclub no se ponía nunca.
+            disenoAlAbrir = null;
+            SwingUtilities.invokeLater(() -> disenoAlAbrir = firmaDiseno(exportarConfiguracion()));
             log("Cargando el diseño del diploma del radioclub…");
             String miDestino = txtDestino.getText().trim();
             Thread t = new Thread(() -> cargarConfiguracionRadioclub(subDis, miDestino), "DisenoDiplomaRC");
