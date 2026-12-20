@@ -635,6 +635,7 @@ class Radioclub {
             syncTerminoBien = false;
             sincronizarRadioclubEnCarpeta();
             if (syncTerminoBien) llevarAlFtp(ftp);
+            if (syncTerminoBien) copiarDiplomasADrivePronto();   // 2.35
         } catch (Exception ex) {
             fallosSeguidosFtp++;
             String motivo = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
@@ -6657,7 +6658,13 @@ class Radioclub {
     static boolean dipEnFtp() {
         String v = LibroGuardiaUI.ConfigApp.get("RC_DIP_FTP", "");
         boolean hayFtp = !LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", "").isBlank();
-        return hayFtp && (v.isEmpty() ? syncPorFtp() : "1".equals(v));
+        if (!hayFtp) return false;
+        if (v.isEmpty() ? syncPorFtp() : "1".equals(v)) return true;
+        // 2.35: el radioclub guarda los diplomas en Drive, pero este ordenador (un socio) no tiene esa carpeta: no podría
+        // dejarlos en ningún sitio (antes se los saltaba sin avisar). Van al servidor/FTP del radioclub, y el PC Radioclub
+        // los copia a su Drive (copiarDiplomasADrive).
+        boolean driveElegido = !"0".equals(LibroGuardiaUI.ConfigApp.get("RC_DIP_DRIVE", ""));
+        return syncPorFtp() && driveElegido && LibroGuardiaUI.ConfigApp.get("RC_CARPETA_DIPLOMAS", "").isBlank();
     }
 
     /** ¿Se guardan en la carpeta de Drive del radioclub (la de este ordenador)? */
@@ -6665,6 +6672,52 @@ class Radioclub {
         String v = LibroGuardiaUI.ConfigApp.get("RC_DIP_DRIVE", "");
         boolean hayCarpeta = !LibroGuardiaUI.ConfigApp.get("RC_CARPETA_DIPLOMAS", "").isBlank();
         return hayCarpeta && (v.isEmpty() || "1".equals(v));
+    }
+
+    // 2.35: el PC Radioclub copia a su carpeta de Drive los diplomas que los socios han subido al servidor/FTP
+    private static final java.util.concurrent.atomic.AtomicBoolean copiandoDiplomas = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static volatile long ultimaCopiaDiplomasMs = 0;
+
+    void copiarDiplomasADrivePronto() {
+        if (!esOrdenadorRadioclub() || !syncPorFtp() || LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", "").isBlank()) return;
+        if ("0".equals(LibroGuardiaUI.ConfigApp.get("RC_DIP_DRIVE", ""))) return;
+        String raiz = LibroGuardiaUI.ConfigApp.get("RC_CARPETA_DIPLOMAS", "");
+        if (raiz.isBlank() || System.currentTimeMillis() - ultimaCopiaDiplomasMs < 15 * 60_000L) return;
+        if (!copiandoDiplomas.compareAndSet(false, true)) return;
+        ultimaCopiaDiplomasMs = System.currentTimeMillis();
+        Thread t = new Thread(() -> {
+            int copiados = 0;
+            try {
+                java.util.List<String> subs = new ArrayList<>();
+                try (Connection c = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = c.createStatement();
+                     ResultSet rs = st.executeQuery("SELECT nombre FROM actividades WHERE COALESCE(radioclub,0) = 1 AND numeral > 0")) {
+                    while (rs.next()) { String sb = GeneradorDiplomaUI.subcarpetaWeb(rs.getString(1)); if (!sb.isEmpty() && !subs.contains(sb)) subs.add(sb); }
+                }
+                for (String sb : subs) {
+                    File dir = new File(raiz, sb);
+                    try (LibroGuardiaUI.FtpSimple f = abrirFtpDiplomas(sb)) {
+                        for (Map.Entry<String, Long> e : f.archivos().entrySet()) {
+                            String n = e.getKey();
+                            if (!n.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf")) continue;
+                            File destino = new File(dir, n);
+                            if (destino.isFile() && (e.getValue() == null || e.getValue() <= 0 || destino.length() == e.getValue())) continue;
+                            byte[] b = f.bajar(n, 0);
+                            if (b == null || b.length == 0) continue;
+                            java.nio.file.Files.createDirectories(dir.toPath());
+                            java.nio.file.Files.write(destino.toPath(), b);
+                            copiados++;
+                        }
+                    } catch (Exception ex) {
+                        Registro.info("Diplomas a Drive (" + sb + "): " + ex.getMessage());
+                    }
+                }
+                if (copiados > 0) Registro.info("Diplomas de los socios copiados a la carpeta de Drive del radioclub: " + copiados);
+            } catch (Exception ex) {
+                Registro.info("Diplomas a Drive: " + ex.getMessage());
+            } finally { copiandoDiplomas.set(false); }
+        }, "DiplomasADrive");
+        t.setDaemon(true);
+        t.start();
     }
 
     private static LibroGuardiaUI.FtpSimple abrirFtpDiplomas(String sub) throws Exception {
