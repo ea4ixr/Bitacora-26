@@ -4628,7 +4628,10 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     /** Sube un contacto a los servicios del operador que lo hizo. null = no tocaba subirlo; true = bien; false = algún servicio falló. */
-    private Boolean subirQsoAhora(String uuid) {
+    private Boolean subirQsoAhora(String uuid) { return subirQsoAhora(uuid, null); }
+
+    /** solo = los servicios que fallaron la otra vez (null = todos): a los que ya lo tienen no se les manda otra vez. */
+    private Boolean subirQsoAhora(String uuid, java.util.Set<String> solo) {
         {
             String[] q = leerQsoParaSubir(uuid);
             if (q == null) return null;
@@ -4637,20 +4640,28 @@ public class LibroGuardiaUI extends JFrame {
             // En CB no hay logbook online (y QRZ.com no se usa en CB)
             if ("CB".equalsIgnoreCase(q[3])) return null;
             mostrarSubida("Subiendo " + q[0] + " a los servicios online…", TEMA_TEXTO, null);
+            // Apuntado antes de empezar: si se cierra el programa a medias, se termina al abrir
+            apuntarSubidaPendiente(uuid, solo == null ? "" : String.join("|", solo));
             List<String> bien = new ArrayList<>(), mal = new ArrayList<>();
             String opq = operadorDe(q);
-            subirA(opq, "QRZ_SUBIR_AUTO", "QRZ.com", () -> subirQrz(q), bien, mal);
-            subirA(opq, "EQSL_SUBIR_AUTO", "eQSL", () -> subirEqsl(q), bien, mal);
-            subirA(opq, "CLUBLOG_SUBIR_AUTO", "Club Log", () -> subirClubLog(q), bien, mal);
-            subirA(opq, "HRDLOG_SUBIR_AUTO", "HRDLog", () -> subirHrdLog(q), bien, mal);
-            subirA(opq, "HAMQTH_SUBIR_AUTO", "HamQTH", () -> subirHamQth(q), bien, mal);
-            subirA(opq, "LOTW_SUBIR_AUTO", "LoTW", () -> subirLotw(q), bien, mal);
+            if (solo == null || solo.contains("QRZ.com")) subirA(opq, "QRZ_SUBIR_AUTO", "QRZ.com", () -> subirQrz(q), bien, mal);
+            if (solo == null || solo.contains("eQSL")) subirA(opq, "EQSL_SUBIR_AUTO", "eQSL", () -> subirEqsl(q), bien, mal);
+            if (solo == null || solo.contains("Club Log")) subirA(opq, "CLUBLOG_SUBIR_AUTO", "Club Log", () -> subirClubLog(q), bien, mal);
+            if (solo == null || solo.contains("HRDLog")) subirA(opq, "HRDLOG_SUBIR_AUTO", "HRDLog", () -> subirHrdLog(q), bien, mal);
+            if (solo == null || solo.contains("HamQTH")) subirA(opq, "HAMQTH_SUBIR_AUTO", "HamQTH", () -> subirHamQth(q), bien, mal);
+            if (solo == null || solo.contains("LoTW")) subirA(opq, "LOTW_SUBIR_AUTO", "LoTW", () -> subirLotw(q), bien, mal);
             if (mal.isEmpty()) {
                 try (Connection conn = DatabaseManager.conectar();
                      PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET subido = 1 WHERE uuid = ?")) {
                     ps.setString(1, uuid);
                     ps.executeUpdate();
                 } catch (Exception ignored) { }
+            }
+            if (mal.isEmpty()) quitarSubidaPendiente(uuid);
+            else {
+                java.util.Set<String> fallan = new java.util.LinkedHashSet<>();
+                for (String m : mal) fallan.add(m.substring(0, m.indexOf(':')));
+                apuntarSubidaPendiente(uuid, String.join("|", fallan));
             }
             ultimaSubidaUuid = uuid;
             ultimoDetalleSubida = new ArrayList<>();
@@ -4666,102 +4677,50 @@ public class LibroGuardiaUI extends JFrame {
         }
     }
 
-    /**
-     * Sube a los servicios online los contactos de este log que aún no se han subido.
-     * Solo los que no son de CB y cuyo operador tiene en este ordenador algún servicio con "Subir automáticamente".
-     * aviso: texto que va delante en la pregunta (o null). Si no hay nada que subir: con aviso se muestra, sin aviso no sale nada.
-     */
-    private void subirContactosSinSubir(int numeral, boolean vistaRC, String aviso) {
-        String filtro = numeral > 0 ? "actividad_numeral = ?" : vistaRC ? "radioclub = 1" : "operador = ?";
-        List<String[]> sinSubir = new ArrayList<>();   // {uuid, id}
-        try (Connection conn = DatabaseManager.conectar();
-             PreparedStatement ps = conn.prepareStatement("SELECT COALESCE(uuid,''), id, COALESCE(operador,'') FROM qsos WHERE " + filtro
-                     + " AND COALESCE(subido,0) = 0 AND UPPER(COALESCE(banda,'')) <> 'CB' ORDER BY id")) {
-            if (numeral > 0) ps.setInt(1, numeral);
-            else if (!vistaRC) ps.setString(1, operadorActual == null ? "" : operadorActual);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    String op = rs.getString(3).trim().toUpperCase();
-                    if (op.isEmpty()) op = operadorActual == null ? "" : operadorActual.trim().toUpperCase();
-                    if (algunServicioActivo(op)) sinSubir.add(new String[]{rs.getString(1), String.valueOf(rs.getInt(2))});
-                }
-            }
-        } catch (Exception ex) {
-            return;
-        }
-        if (sinSubir.isEmpty()) {
-            if (aviso != null) JOptionPane.showMessageDialog(this, aviso + "\nY no queda ningún contacto por subir a tus servicios online.\nNo falta nada.",
-                    TITULO_COMPLETAR, JOptionPane.INFORMATION_MESSAGE);
-            return;
-        }
-        Object[] botones = {"Subirlos ahora", "Ya están subidos", "Ahora no"};
-        int r = JOptionPane.showOptionDialog(this, (aviso == null ? "" : aviso + "\n\n")
-                        + sinSubir.size() + " contactos de este log no se han subido todavía a tus servicios online\n"
-                        + "(los que tienes marcados en Mi Estación → Servicios online).\n\n"
-                        + "• \"Subirlos ahora\": se suben uno a uno. Si alguno ya estaba en el servicio, no se duplica.\n"
-                        + "• \"Ya están subidos\": si los subiste con otro programa; se apuntan como subidos sin enviarlos.\n"
-                        + "• \"Ahora no\": no se hace nada.",
-                TITULO_COMPLETAR, JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, botones, botones[0]);
-        if (r == 1) {
-            try (Connection conn = DatabaseManager.conectar(); PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET subido = 1 WHERE id = ?")) {
-                for (String[] q : sinSubir) { ps.setInt(1, Integer.parseInt(q[1])); ps.executeUpdate(); }
-            } catch (Exception ignored) { }
-            JOptionPane.showMessageDialog(this, sinSubir.size() + " contactos apuntados como ya subidos.", TITULO_COMPLETAR, JOptionPane.INFORMATION_MESSAGE);
-            return;
-        }
-        if (r != 0) return;
+    // ---------- 2.43: las subidas que fallan se reintentan solas al abrir ----------
+    /** Días que se sigue intentando subir un contacto que falló (después, con el botón derecho). */
+    private static final long DIAS_REINTENTANDO_SUBIDA = 30;
 
-        JDialog dlg = new JDialog(this, "Subir contactos", Dialog.ModalityType.APPLICATION_MODAL);
-        JProgressBar barra = new JProgressBar(0, sinSubir.size());
-        barra.setStringPainted(true);
-        JLabel lbl = new JLabel("Empezando…");
-        JButton bParar = new JButton("Parar");
-        final boolean[] parar = {false};
-        bParar.addActionListener(e -> { parar[0] = true; bParar.setEnabled(false); lbl.setText("Parando…"); });
-        JPanel pp = new JPanel(new BorderLayout(8, 8));
-        pp.setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
-        pp.add(lbl, BorderLayout.NORTH);
-        pp.add(barra, BorderLayout.CENTER);
-        JPanel abajo = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        abajo.add(bParar);
-        pp.add(abajo, BorderLayout.SOUTH);
-        dlg.setContentPane(pp);
-        dlg.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
-        dlg.setSize(460, 150);
-        dlg.setLocationRelativeTo(this);
-        int[] cuenta = new int[3];   // 0 bien, 1 con fallos, 2 revisados
-        Thread hilo = new Thread(() -> {
-            try {
-                for (int k = 0; k < sinSubir.size() && !parar[0]; k++) {
-                    String[] q = sinSubir.get(k);
-                    final int paso = k;
-                    SwingUtilities.invokeLater(() -> { barra.setValue(paso); if (!parar[0]) lbl.setText("Subiendo contacto " + (paso + 1) + " de " + sinSubir.size() + "…"); });
-                    String uuid = q[0];
-                    if (uuid.isEmpty()) {   // contactos antiguos sin identificador: se le pone uno
-                        uuid = java.util.UUID.randomUUID().toString();
-                        try (Connection conn = DatabaseManager.conectar(); PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET uuid = ? WHERE id = ?")) {
-                            ps.setString(1, uuid); ps.setInt(2, Integer.parseInt(q[1])); ps.executeUpdate();
-                        } catch (Exception ignored) { }
-                    }
-                    Boolean ok = subirQsoAhora(uuid);
-                    cuenta[2]++;
-                    if (Boolean.TRUE.equals(ok)) cuenta[0]++; else if (Boolean.FALSE.equals(ok)) cuenta[1]++;
-                    try { Thread.sleep(300); } catch (InterruptedException ie) { break; }
-                }
-            } finally {
-                SwingUtilities.invokeLater(() -> {
-                    dlg.dispose();
-                    String msg = "Contactos subidos: " + cuenta[0] + " de " + sinSubir.size() + ".";
-                    if (cuenta[1] > 0) msg += "\n" + cuenta[1] + " no se han podido subir a algún servicio: se volverán a ofrecer la próxima vez.\n"
-                            + "(Pincha el aviso de abajo para ver el motivo del último.)";
-                    if (parar[0]) msg += "\n\n(Has parado la subida antes de terminar.)";
-                    JOptionPane.showMessageDialog(LibroGuardiaUI.this, msg, "Subir contactos", JOptionPane.INFORMATION_MESSAGE);
-                });
+    /** servicios: los que faltan, separados por | (vacío = todos). La fecha es la del primer intento. */
+    private static void apuntarSubidaPendiente(String uuid, String servicios) {
+        try (Connection conn = DatabaseManager.conectar(); Statement st = conn.createStatement()) {
+            st.execute("CREATE TABLE IF NOT EXISTS subidas_pendientes (uuid TEXT PRIMARY KEY, servicios TEXT DEFAULT '', f INTEGER)");
+            try (PreparedStatement ps = conn.prepareStatement("INSERT INTO subidas_pendientes (uuid, servicios, f) VALUES (?, ?, ?) "
+                    + "ON CONFLICT(uuid) DO UPDATE SET servicios = excluded.servicios")) {
+                ps.setString(1, uuid); ps.setString(2, servicios); ps.setLong(3, System.currentTimeMillis()); ps.executeUpdate();
             }
-        }, "SubirSinSubir");
-        hilo.setDaemon(true);
-        hilo.start();
-        dlg.setVisible(true);
+        } catch (Exception ex) { System.err.println("[Subidas] no se ha podido apuntar: " + ex.getMessage()); }
+    }
+
+    private static void quitarSubidaPendiente(String uuid) {
+        try (Connection conn = DatabaseManager.conectar(); PreparedStatement ps = conn.prepareStatement("DELETE FROM subidas_pendientes WHERE uuid = ?")) {
+            ps.setString(1, uuid); ps.executeUpdate();
+        } catch (Exception ignored) { }
+    }
+
+    /**
+     * Al abrir: se suben los contactos que este programa intentó subir y no pudo, y solo al servicio que falló. Los importados
+     * o subidos con otro programa no se tocan. Con tres fallos seguidos (sin internet) se deja para la próxima vez.
+     */
+    private void reintentarSubidasPendientes() throws Exception {
+        List<String[]> lista = new ArrayList<>();
+        try (Connection conn = DatabaseManager.conectar(); Statement st = conn.createStatement()) {
+            st.execute("CREATE TABLE IF NOT EXISTS subidas_pendientes (uuid TEXT PRIMARY KEY, servicios TEXT DEFAULT '', f INTEGER)");
+            // Fuera las antiguas, las de contactos borrados y las que ya se subieron (aquí o en otro ordenador mío)
+            st.executeUpdate("DELETE FROM subidas_pendientes WHERE f < " + (System.currentTimeMillis() - DIAS_REINTENTANDO_SUBIDA * 86_400_000L)
+                    + " OR NOT EXISTS (SELECT 1 FROM qsos q WHERE q.uuid = subidas_pendientes.uuid AND COALESCE(q.subido,0) = 0)");
+            try (ResultSet rs = st.executeQuery("SELECT uuid, COALESCE(servicios,'') FROM subidas_pendientes ORDER BY f")) {
+                while (rs.next()) lista.add(new String[]{rs.getString(1), rs.getString(2)});
+            }
+        }
+        int bien = 0, seguidos = 0;
+        for (String[] p : lista) {
+            Boolean ok = subirQsoAhora(p[0], p[1].isEmpty() ? null : new java.util.LinkedHashSet<>(java.util.Arrays.asList(p[1].split("\\|"))));
+            if (Boolean.TRUE.equals(ok)) { bien++; seguidos = 0; }
+            else if (Boolean.FALSE.equals(ok) && ++seguidos >= 3) break;
+            Thread.sleep(300);
+        }
+        if (!lista.isEmpty()) System.out.println("[Subidas] reintentadas al abrir: " + bien + " bien de " + lista.size());
     }
 
     /** Botón derecho → "Subir a los servicios online" sobre un contacto del log. */
@@ -4832,7 +4791,7 @@ public class LibroGuardiaUI extends JFrame {
                 if (q == null) continue;
                 List<String> bien = new ArrayList<>(), mal = new ArrayList<>();
                 if (!"CB".equalsIgnoreCase(q[3])) subirA(operadorDe(q), "LOTW_SUBIR_AUTO", "LoTW", () -> subirLotw(q), bien, mal);
-                if (!mal.isEmpty()) continue;   // se queda sin subir: se puede subir con el botón derecho
+                if (!mal.isEmpty()) { apuntarSubidaPendiente(uuid, "LoTW"); continue; }   // se reintenta al abrir
                 try (Connection conn = DatabaseManager.conectar();
                      PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET subido = 1 WHERE uuid = ?")) {
                     ps.setString(1, uuid);
@@ -5059,7 +5018,7 @@ public class LibroGuardiaUI extends JFrame {
     private String subirQrz(String[] q, String key, String forzado, boolean reemplazar) throws Exception {
         if (key == null || key.isEmpty()) return "falta la API Key";
         String est = forzado == null || forzado.isEmpty() ? estacionDe(q) : forzado;
-        String[] r = enviarFormulario("https://logbook.qrz.com/api", reemplazar
+        String[] r = enviarFormulario(System.getProperty("b26.qrz", "https://logbook.qrz.com") + "/api", reemplazar
                 ? formulario("KEY", key, "ACTION", "INSERT", "OPTION", "REPLACE", "ADIF", registroAdif(q, est, null))
                 : formulario("KEY", key, "ACTION", "INSERT", "ADIF", registroAdif(q, est, null)));
         String b = r[1];
@@ -6555,7 +6514,6 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     // ===================== RELLENAR SOLO, AL ABRIR, LOS DATOS QUE FALTAN (2.43; antes, botón «Actualizar contactos») =====================
-    private static final String TITULO_COMPLETAR = "Subir contactos";
     private JButton btnRevisarCB;
 
     private void actualizarBotonRevisarCB() {
@@ -6691,9 +6649,10 @@ public class LibroGuardiaUI extends JFrame {
             try {
                 Thread.sleep(15_000);
                 for (int i = 0; i < 600 && radioclub.sincronizandoAhora(); i++) Thread.sleep(1000);   // antes, lo que llegue de los demás
-                rellenarDatosQueFaltan();
+                try { rellenarDatosQueFaltan(); } catch (InterruptedException ie) { throw ie; } catch (Exception ex) { System.err.println("[Rellenar datos] " + ex); }
+                reintentarSubidasPendientes();   // después, para que suban ya con los datos completos
             } catch (InterruptedException ignored) {
-            } catch (Exception ex) { System.err.println("[Rellenar datos] " + ex); }
+            } catch (Exception ex) { System.err.println("[Subidas] " + ex); }
         }, "RellenarDatosAlAbrir");
         t.setDaemon(true);
         t.setPriority(Thread.MIN_PRIORITY);
