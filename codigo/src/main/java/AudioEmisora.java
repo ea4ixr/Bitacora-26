@@ -98,7 +98,7 @@ final class AudioEmisora {
             LibroGuardiaUI.ConfigApp.put("DIGITALES_SALIDA", salida);
             LibroGuardiaUI.ConfigApp.put("DIGITALES_CANAL", canalEnt);
             LibroGuardiaUI.ConfigApp.put("DIGITALES_CANAL_SALIDA", canalSal);
-            // WSPR también lo lee de aquí (antes tenía el suyo en «Archivo → Configurar audio»)
+            // WSPR también lo lee de aquí (antes tenía el suyo en «Mi Estación → Audio»)
             LibroGuardiaUI.ConfigApp.put("AUDIO_ENTRADA", entrada);
             LibroGuardiaUI.ConfigApp.put("AUDIO_SALIDA", salida);
             LibroGuardiaUI.ConfigApp.put("AUDIO_CANAL", canalEnt);
@@ -141,7 +141,7 @@ final class AudioEmisora {
         return "";
     }
 
-    // ---------------------------------------------------------------- ventana (Archivo → Configurar audio y al añadir una emisora)
+    // ---------------------------------------------------------------- ventana (Mi Estación → Audio y al añadir una emisora)
     private static final String[][] CANALES = {{"MONO", "Mono"}, {"IZQ", "Izquierdo"}, {"DCHA", "Derecho"}, {"AUTO", "Automático"}};
     private static final String POR_DEFECTO = "(la de por defecto de Windows)";
 

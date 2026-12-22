@@ -5024,6 +5024,12 @@ public class ControlEmisora {
     private long ultimoCentroCascada = 0;
     // ---- Fuente de la cascada según la emisora en uso: RTL-SDR (FI) o audio (emisoras sin FI, como la FT-891) ----
     private CascadaAudio cascadaAudio;
+    /** 2.42: para el registro: de dónde sale la cascada ahora mismo. */
+    String cascadaParaRegistro() {
+        if (panelCascada == null || !panelCascada.isVisible()) return "cerrada";
+        return fuenteEnMarcha == null ? "abierta, sin fuente" : fuenteEnMarcha.replaceFirst("\\|.*", "");
+    }
+
     private String fuenteEnMarcha = null;   // qué fuente está funcionando ahora ("SDR" o "AUDIO|entrada")
     private static final Map<String, String> cacheFuente = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -5093,7 +5099,7 @@ public class ControlEmisora {
         return sinSdr.contains(claveCascada(e)) ? "AUDIO" : "SDR";
     }
 
-    /** 2.27: la entrada de la cascada de audio: la elegida aquí a propósito o, si no, la del audio de la emisora (Archivo → Configurar audio). */
+    /** 2.27: la entrada de la cascada de audio: la elegida aquí a propósito o, si no, la del audio de la emisora (Mi Estación → Audio). */
     private String entradaUsada(EmisoraConfig e) {
         String ent = e == null ? null : entradaPrueba.get(claveCascada(e));   // 2.29: la que se está probando
         if (ent == null) ent = entradaCascada(e);
@@ -5319,7 +5325,7 @@ public class ControlEmisora {
             };
             if (!espectroPosible(em)) panelCascada.setAviso(em != null && em.directa()
                     ? "Conecta el CAT para ver el espectro de la " + em.modelo
-                    : "El espectro de la emisora necesita el CAT directo (sin OmniRig): Mi Estación → Emisora");
+                    : "El espectro de la emisora necesita el CAT directo (sin OmniRig): Mi Estación → Mis emisoras");
             else panelCascada.setAviso("Esperando el espectro de la " + em.modelo + "…");
             pedirEspectroEmisora();
         } else if (firma.startsWith("AUDIO")) {
@@ -5867,7 +5873,7 @@ public class ControlEmisora {
         if (dialogoCascadaAbierto && ventanaCascada != null && ventanaCascada.isShowing()) { ventanaCascada.toFront(); return; }
         java.util.List<EmisoraConfig> todasCas = cargarEmisoras();
         if (todasCas.isEmpty()) {
-            JOptionPane.showMessageDialog(app, "Añade antes tu emisora en Mi Estación → Emisora.", "Configurar Cascada", JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(app, "Añade antes tu emisora en Mi Estación → Mis emisoras.", "Configurar Cascada", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         EmisoraConfig activa = emisoraActiva();

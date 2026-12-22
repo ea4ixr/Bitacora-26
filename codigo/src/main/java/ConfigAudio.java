@@ -5,7 +5,7 @@ import javax.swing.*;
 import java.awt.*;
 
 /**
- * Archivo → Configurar audio. Desde la 2.27 abre AudioEmisora (el audio de cada emisora, en un solo sitio).
+ * Mi Estación → Audio. Desde la 2.27 abre AudioEmisora (el audio de cada emisora, en un solo sitio).
  * Aquí quedan los desplegables de canal que usan las demás ventanas.
  */
 final class ConfigAudio {
@@ -42,7 +42,7 @@ final class ConfigAudio {
         return c;
     }
 
-    /** 2.27: Archivo → Configurar audio abre el audio de la emisora (el mismo de DIGITALES, CW, WSPR y la cascada). */
+    /** 2.27: Mi Estación → Audio abre el audio de la emisora (el mismo de DIGITALES, CW, WSPR y la cascada). */
     static void abrir(JFrame padre) { AudioEmisora.abrir(padre); }
 
     /** La ventana de antes (solo WSPR). Ya no se usa: se deja por si hay que volver atrás. */

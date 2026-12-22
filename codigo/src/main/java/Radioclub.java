@@ -1397,10 +1397,11 @@ class Radioclub {
         t.start();
     }
 
-    /** Archivo → Sincronizar ordenadores: contactos, actividades, QSL recibidas y diplomas recibidos, con ventana de progreso. */
-    void sincronizarOrdenadoresConVentana() {
+    private static final String[] PASOS_MIO = {"Contactos y actividades", "QSL y diplomas recibidos"};
+
+    /** Los dos pasos de «lo mío» (mis ordenadores y lo que haya traído el móvil). */
+    private void pasosDeLoMio(java.util.List<java.util.function.Function<java.util.function.Consumer<String>, String>> pasos) {
         String op = app.operadorActual == null ? "" : app.operadorActual.trim();
-        java.util.List<java.util.function.Function<java.util.function.Consumer<String>, String>> pasos = new ArrayList<>();
         pasos.add(av -> {
             av.accept("Enviando y recibiendo contactos y actividades…");
             exigirVersionAlDia();
@@ -1413,24 +1414,49 @@ class Radioclub {
                 return r[0] + " enviados, " + r[1] + " recibidos";
             } catch (Exception ex) { throw new RuntimeException(ex.getMessage() == null ? ex.toString() : ex.getMessage(), ex); }
         });
-        ventanaProgreso("Sincronizar ordenadores · " + op, new String[]{"Contactos y actividades", "QSL y diplomas recibidos"}, pasos, () -> {
-            refrescarTrasSincronizar();
-        });
     }
 
-    /** Archivo → Sincronizar Datos del Radioclub: todo lo del radioclub (datos, socios, actividades, contactos…), con ventana de progreso. */
-    void sincronizarRadioclubConVentana() {
-        java.util.List<java.util.function.Function<java.util.function.Consumer<String>, String>> pasos = new ArrayList<>();
+    private void pasoDelRadioclub(java.util.List<java.util.function.Function<java.util.function.Consumer<String>, String>> pasos) {
         pasos.add(av -> {
             av.accept("Datos del radioclub, socios, actividades, contactos y directorio CB…");
             exigirVersionAlDia();
             sincronizarRadioclub();
             return "hecho";
         });
-        ventanaProgreso("Sincronizar Datos del Radioclub", new String[]{"Todos los datos del radioclub"}, pasos, () -> {
-            refrescarTrasSincronizar();
-            SwingUtilities.invokeLater(this::elegirActividadesRadioclub);
-        });
+    }
+
+    /** Archivo → Sincronizar → Solo lo mío: contactos, actividades, QSL recibidas y diplomas recibidos, con ventana de progreso. */
+    void sincronizarOrdenadoresConVentana() {
+        java.util.List<java.util.function.Function<java.util.function.Consumer<String>, String>> pasos = new ArrayList<>();
+        pasosDeLoMio(pasos);
+        ventanaProgreso("Sincronizar lo mío · " + (app.operadorActual == null ? "" : app.operadorActual.trim()), PASOS_MIO, pasos, this::refrescarTrasSincronizar);
+    }
+
+    /** Archivo → Sincronizar → Solo el radioclub. 2.42: ya no abre después la ventana de elegir actividades (está en Ver actividades). */
+    void sincronizarRadioclubConVentana() {
+        java.util.List<java.util.function.Function<java.util.function.Consumer<String>, String>> pasos = new ArrayList<>();
+        pasoDelRadioclub(pasos);
+        ventanaProgreso("Sincronizar el radioclub", new String[]{"Todos los datos del radioclub"}, pasos, this::refrescarTrasSincronizar);
+    }
+
+    /** 2.42: Archivo → Sincronizar → Todo: lo mío y el radioclub, seguido. */
+    void sincronizarTodoConVentana() {
+        java.util.List<java.util.function.Function<java.util.function.Consumer<String>, String>> pasos = new ArrayList<>();
+        pasosDeLoMio(pasos);
+        pasoDelRadioclub(pasos);
+        ventanaProgreso("Sincronizar todo", new String[]{PASOS_MIO[0], PASOS_MIO[1], "Todos los datos del radioclub"}, pasos, this::refrescarTrasSincronizar);
+    }
+
+    /** 2.42: {actividades del radioclub que hay, cuántas no se ven en este ordenador}. */
+    int[] actividadesRcTotalYOcultas() {
+        int total = 0, ocultas = 0;
+        inicializarActividadesRcVisibles();
+        java.util.Set<String> vis = actividadesRcVisibles();
+        try (Connection c = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = c.createStatement();
+             ResultSet rs = st.executeQuery("SELECT uuid FROM actividades WHERE COALESCE(radioclub,0) = 1 AND COALESCE(uuid,'') <> ''")) {
+            while (rs.next()) { total++; if (!vis.contains(rs.getString(1))) ocultas++; }
+        } catch (Exception ignored) { }
+        return new int[]{total, ocultas};
     }
 
     // ================================================================ actividades del radioclub que se ven en este PC
@@ -1502,7 +1528,7 @@ class Radioclub {
         if (n == 0) return;
         JOptionPane.showMessageDialog(app, "Novedad: ahora eliges qué actividades del radioclub quieres ver en este ordenador.\n\n"
                         + "Las que desmarques desaparecen solo de aquí: en el ordenador del radioclub siguen\n"
-                        + "intactas y puedes volver a marcarlas cuando quieras (Archivo → Sincronizar Datos del Radioclub).\n\n"
+                        + "intactas y puedes volver a marcarlas cuando quieras (Actividades → Ver actividades).\n\n"
                         + "No hace falta borrar ninguna actividad del radioclub: basta con desmarcarla.",
                 "Actividades del radioclub", JOptionPane.INFORMATION_MESSAGE);
         elegirActividadesRadioclub();
@@ -1910,7 +1936,7 @@ class Radioclub {
 
     /**
      * Los archivos van solos a mis otros ordenadores: las imágenes de «Diseñar mi QSL» (2.00) y, desde la 2.01, también
-     * las QSL y los diplomas recibidos (antes solo con Archivo → Sincronizar ordenadores, y si no se pulsaba, una QSL
+     * las QSL y los diplomas recibidos (antes solo con Archivo → Sincronizar, y si no se pulsaba, una QSL
      * de Bitácora 26 solo estaba en el ordenador que la bajó). Solo añade, nunca borra. Se mira como mucho cada
      * 10 minutos, o en seguida si en este ordenador ha cambiado algo de esas carpetas. Si falla, no molesta.
      */
@@ -3422,7 +3448,7 @@ class Radioclub {
             String[] r = app.cuentaB26.firmadoB26(cuenta, "rc_papel_poner", "{\"club\":\"" + app.jsonTexto(club) + "\",\"cuenta\":\""
                     + app.jsonTexto(cta) + "\",\"papel\":\"" + papel + "\"}");
             if (!"200".equals(r[0]) && !"404".equals(r[0])) todoBien = false;   // 404: esa persona no tiene cuenta
-            System.out.println("[Radioclub] cargo de " + e.getKey() + " apuntado en el servidor: " + r[0] + " " + r[1]);
+            System.out.println("[Radioclub] cargo de un socio apuntado en el servidor: " + r[0] + " " + r[1]);
         }
         if (todoBien) LibroGuardiaUI.ConfigApp.put(marca, "1");
     }
@@ -7033,7 +7059,12 @@ class Radioclub {
         return null;
     }
 
-    void diplomasWebOperador() {
+    void diplomasWebOperador() { diplomasWebOperador(false); }
+
+    /** 2.42: Archivo → Copia de seguridad: lo mismo que hay en «Subir Diplomas», pero solo la copia. */
+    void copiaSeguridadOperador() { diplomasWebOperador(true); }
+
+    private void diplomasWebOperador(boolean soloCopia) {
         String op = LibroGuardiaUI.operadorActual == null ? "" : LibroGuardiaUI.operadorActual;
         // ---- Mis datos: dónde se guarda todo (Google Drive y mi FTP)
         JTextField txt = new JTextField(LibroGuardiaUI.ConfigApp.get("OP_CARPETA_DIPLOMAS_" + op, ""), 30);
@@ -7145,19 +7176,21 @@ class Radioclub {
         JLabel lDrive = new JLabel("Google Drive:"), lFtp = new JLabel("Servidor FTP:");
         lDrive.setPreferredSize(new Dimension(95, lDrive.getPreferredSize().height));
         lFtp.setPreferredSize(lDrive.getPreferredSize());
-        poner.accept(franja.apply("MIS DIPLOMAS Y COPIAS (" + (op.isEmpty() ? "operador" : op) + ")"));
-        poner.accept(titulo.apply("Dónde se guarda todo"));
+        poner.accept(franja.apply((soloCopia ? "COPIA DE SEGURIDAD (" : "MIS DIPLOMAS Y COPIAS (") + (op.isEmpty() ? "operador" : op) + ")"));
+        poner.accept(titulo.apply(soloCopia ? "Dónde se guarda" : "Dónde se guarda todo"));
         poner.accept(fila.apply(new JComponent[]{lDrive, txt, elegir}));
         poner.accept(fila.apply(new JComponent[]{lFtp, lblFtpOp, bFtpOp}));
         poner.accept(nota.apply("Google Drive: instala antes <b>Google Drive para ordenador</b> y elige una carpeta <b>dentro de «Mi unidad»</b>, mejor con tu indicativo."));
+        if (!soloCopia) {
         poner.accept(titulo.apply("Diplomas de mis actividades"));
         poner.accept(fila.apply(new JComponent[]{new JLabel("Guardar en:"), chkFtp, chkDrive, iframe}));
         poner.accept(nota.apply("Para tus actividades (las que no son del radioclub). Al crear un diploma, además de en su carpeta de siempre,<br>"
                 + "se guarda una copia en la subcarpeta de la actividad. La gente lo busca en la página de Bitácora 26."));
-        poner.accept(titulo.apply("Copia de seguridad"));
+        }
+        poner.accept(titulo.apply(soloCopia ? "Hacer o recuperar la copia" : "Copia de seguridad"));
         poner.accept(fila.apply(new JComponent[]{new JLabel("Guardar en:"), chkCopiaFtp, chkCopiaDrive, bCopia, bRestablecer}));
         poner.accept(nota.apply("Copia de todos los datos de este ordenador (LOG, actividades, QSL…), protegida con una contraseña que eliges tú."));
-        if (syncActivo()) {
+        if (syncActivo() && !soloCopia) {
             // Los diplomas del radioclub se guardan donde lo ha configurado el radioclub: aquí no se elige nada
             JPanel hueco = new JPanel();
             hueco.setOpaque(false);
@@ -7171,7 +7204,7 @@ class Radioclub {
             poner.accept(fila.apply(new JComponent[]{rc}));
             poner.accept(nota.apply("Se guardan donde lo ha configurado el ordenador del radioclub: aquí no hay que poner ninguna carpeta."));
         }
-        JOptionPane.showMessageDialog(app, p, "Subir Diplomas", JOptionPane.PLAIN_MESSAGE);
+        JOptionPane.showMessageDialog(app, p, soloCopia ? "Copia de seguridad" : "Subir Diplomas", JOptionPane.PLAIN_MESSAGE);
     }
 
     void generarIframeDiplomas(Component padre, boolean delRadioclub) {
@@ -8551,7 +8584,7 @@ class Radioclub {
                 ps.setString(1, r[0]); ps.setInt(2, (Integer) s[0]);
                 if (ps.executeUpdate() > 0) {
                     alguna = true;
-                    System.out.println("[Radioclub] cuenta de Bitácora 26 encontrada para el socio " + hf + ": " + r[0]);
+                    System.out.println("[Radioclub] cuenta de Bitácora 26 encontrada para un socio: " + r[0]);
                 }
             } catch (Exception ignored) { }
         }
@@ -8600,7 +8633,7 @@ class Radioclub {
                 // El servidor dice si este radioclub está autorizado a compartir por https (para enseñar o no ese botón)
                 LibroGuardiaUI.ConfigApp.put("RC_HTTPS_OK", r[1].replace(" ", "").contains("\"https\":true") ? "1" : "0");
                 ultimoRepartoMs = ahora;
-                System.out.println("[Radioclub] accesos de los socios con cuenta: " + n + " (" + r[1] + ")");
+                System.out.println("[Radioclub] accesos de los socios con cuenta: " + n);
             } else {
                 System.out.println("[Radioclub] no se han podido repartir los accesos: " + CuentaBitacora.errorJson(r));
             }

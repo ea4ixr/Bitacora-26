@@ -13,8 +13,10 @@ import java.util.regex.Pattern;
  *  - Como mucho 2 MB por día: si se llena, se deja de escribir hasta el día siguiente.
  *  - Apunta todo lo que el programa ya escribía por consola (System.out y System.err) y los fallos sin controlar,
  *    con su detalle (dónde falló), más abrir y cerrar el programa.
- *  - Nunca apunta contraseñas, claves ni fichas (se tapan si aparecen).
- *  - Si hay un fallo y está activado (por defecto sí; Ayuda → Enviar los fallos automáticamente), manda lo último
+ *  - 2.42: también qué se pulsa, qué ventanas y avisos salen y cómo está el programa (CAT, emisora, vista…).
+ *  - Nunca apunta contraseñas, claves ni fichas (se tapan si aparecen). Tampoco lo que se escribe, ni contactos:
+ *    los indicativos de otros, los nombres y la carpeta personal de Windows se tapan.
+ *  - Si hay un fallo y está activado (por defecto sí; se quita en Ayuda → Tengo un problema…), manda lo último
  *    del registro al servidor de Bitácora 26 para poder ver la causa. Como mucho 1 vez por hora y 5 al día.
  * Nada de esto puede romper el programa: cualquier problema del registro se ignora.
  */
@@ -85,7 +87,80 @@ final class Registro {
         for (File f : fs) if (f.lastModified() < limite) f.delete();
     }
 
-    static String tapar(String t) { return SECRETO.matcher(t).replaceAll("$1***"); }
+    // Indicativos de radioaficionado (EA4ABC), de CB (30CS26) y locators: letras-número-letras o número-letras-número
+    private static final Pattern INDICATIVO = Pattern.compile("(?<![\\p{L}\\p{N}_\\\\/.-])(?:[A-Z]{1,2}\\d{1,4}[A-Z]{1,5}|\\d[A-Z]{1,2}\\d{1,3}[A-Z]{1,5}|\\d{1,3}[A-Z]{1,5}\\d{1,4})(?![\\p{L}\\p{N}_])");
+    private static final Pattern CARPETA_USUARIO = Pattern.compile("(?i)([\\\\/](?:Users|home)[\\\\/])[^\\\\/\\n\"»]+");
+    // Palabras en mayúsculas que son del programa y no de una persona
+    private static final java.util.Set<String> DEL_PROGRAMA = java.util.Set.of("CAT", "QSL", "QSO", "QSOS", "LOG", "ADI", "PDF", "FTP", "USB", "LSB", "SSB", "FM", "AM", "CW",
+            "FT", "RTTY", "WSPR", "SSTV", "PTT", "COM", "VFO", "SPLIT", "RIT", "XIT", "SEND", "DOWN", "UP", "HF", "CB", "UTC", "LOCAL", "TODOS", "CONFIRMADOS", "DIGITALES", "VOZ",
+            "DIGITAL", "RTL", "SDR", "FI", "OUT", "IF", "QRZ", "TQSL", "RST", "TX", "RX", "ON", "AIR", "PC", "NO", "ESTE", "OK", "PNG", "JPG", "KB", "MB", "HZ", "DX", "RBN", "URE",
+            "BANDA", "CIUDADANA", "RADIOCLUB", "PRINCIPAL", "MAPA", "CLUSTER", "MIC", "PWR", "AGC", "NB", "NR", "ATT", "IPO", "AMP", "DNF", "CTCSS", "FOX", "OJO", "API", "KEY", "IP", "CI", "REMOTE", "JACOB", "QTH", "QRA");
+    private static final Pattern MAYUSCULAS = Pattern.compile("(?<![\\p{L}\\p{N}])\\p{Lu}[\\p{Lu}'’]+(?![\\p{L}\\p{N}])");
+
+    /** Lo que nunca sale en el registro: claves, la carpeta personal y los indicativos (menos el del operador). */
+    static String tapar(String t) {
+        String r = SECRETO.matcher(t).replaceAll("$1***");
+        r = CARPETA_USUARIO.matcher(r).replaceAll("$1***");
+        String mio = LibroGuardiaUI.operadorActual == null ? "" : LibroGuardiaUI.operadorActual.trim();
+        return INDICATIVO.matcher(r).replaceAll(m -> m.group().equals(mio) ? java.util.regex.Matcher.quoteReplacement(mio) : "***");
+    }
+
+    /**
+     * Para los textos de botones, títulos y avisos: además tapa lo que va entre comillas y las palabras en MAYÚSCULAS que
+     * no son del programa (los nombres y los indicativos de CB se guardan siempre en mayúsculas).
+     */
+    static String sinDatos(String t) {
+        if (t == null) return "";
+        String r = t.replaceAll("(?s)<style.*?</style>", " ").replaceAll("<[^>]{0,200}>", " ").replace("&nbsp;", " ").replaceAll("\\s+", " ").trim();
+        r = tapar(r).replaceAll("'[^']{1,80}'", "'***'").replaceAll("\"[^\"]{1,80}\"", "\"***\"").replaceAll("[\\w.+-]+@[\\w.-]+", "***");
+        r = r.replaceAll("(?<=QSL (?:a|de) |diploma de ).*", "***");
+        r = MAYUSCULAS.matcher(r).replaceAll(m -> DEL_PROGRAMA.contains(m.group()) ? java.util.regex.Matcher.quoteReplacement(m.group()) : "***");
+        return r.length() > 220 ? r.substring(0, 220) + "…" : r;
+    }
+
+    /** «INDICATIVO - 11 - ACTIVIDAD.pdf» sin el indicativo de la persona. */
+    static String sinPersona(String archivo) {
+        int i = archivo == null ? -1 : archivo.indexOf(" - ");
+        return i < 0 ? "***" : "***" + archivo.substring(i);
+    }
+
+    private static boolean vigilando = false;
+
+    /** 2.42: apunta qué se pulsa y qué ventanas y avisos salen. Se llama una vez, al montar los menús. */
+    static synchronized void vigilarVentanas() {
+        if (vigilando) return;
+        vigilando = true;
+        try {
+            Toolkit.getDefaultToolkit().addAWTEventListener(ev -> {
+                try { mirar(ev); } catch (Throwable ignored) { }
+            }, AWTEvent.MOUSE_EVENT_MASK | AWTEvent.WINDOW_EVENT_MASK);
+        } catch (Throwable ignored) { }
+    }
+
+    private static void mirar(AWTEvent ev) {
+        if (ev instanceof java.awt.event.MouseEvent m && m.getID() == java.awt.event.MouseEvent.MOUSE_RELEASED) {
+            if (!(m.getSource() instanceof AbstractButton b) || !b.isEnabled() || !b.contains(m.getPoint())) return;
+            String t = sinDatos(b.getText());
+            if (t.isBlank()) t = sinDatos(b.getToolTipText());
+            if (t.isBlank()) return;
+            String que = b instanceof JMenuItem ? "Menú" : b instanceof JCheckBox || b instanceof JRadioButton || b instanceof JToggleButton ? "Marca" : "Botón";
+            info("[Pulsa] " + que + " «" + t + "»" + (que.equals("Marca") ? b.isSelected() ? " (puesto)" : " (quitado)" : ""));
+        } else if (ev.getSource() instanceof JDialog d) {
+            if (ev.getID() == java.awt.event.WindowEvent.WINDOW_OPENED) {
+                JOptionPane op = buscarAviso(d.getContentPane());
+                String txt = op == null ? "" : op.getMessage() instanceof String s ? sinDatos(s) : op.getMessage() instanceof JLabel l ? sinDatos(l.getText()) : "";
+                info((op != null && !txt.isEmpty() ? "[Aviso] «" : "[Ventana] Se abre «") + sinDatos(d.getTitle()) + "»" + (txt.isEmpty() ? "" : ": " + txt));
+            } else if (ev.getID() == java.awt.event.WindowEvent.WINDOW_CLOSED) info("[Ventana] Se cierra «" + sinDatos(d.getTitle()) + "»");
+        }
+    }
+
+    private static JOptionPane buscarAviso(Container c) {
+        for (Component x : c.getComponents()) {
+            if (x instanceof JOptionPane o) return o;
+            if (x instanceof Container k) { JOptionPane o = buscarAviso(k); if (o != null) return o; }
+        }
+        return null;
+    }
 
     private static void linea(String nivel, String texto) {
         if (carpeta == null || texto == null || DENTRO.get()) return;
@@ -139,7 +214,7 @@ final class Registro {
         private void soltar() {
             String t = buf.toString(StandardCharsets.UTF_8);
             buf.reset();
-            if (t.isBlank()) return;
+            if (t.isBlank() || t.startsWith("SLF4J:")) return;   // 2.42: salía en cada arranque y no dice nada
             linea(errores ? "ERR" : "OUT", t);
             // Un fallo con su detalle (Exception / Error y las líneas «at …»): se avisa para mandarlo
             if (errores && !DENTRO.get() && (t.contains("Exception") || t.startsWith("\tat ") || t.contains("Error:")))
@@ -219,17 +294,25 @@ final class Registro {
         return new String(b, desde, b.length - desde, StandardCharsets.UTF_8);
     }
 
+    /** 2.42: como jsonTexto, pero guardando los saltos de línea (antes llegaba todo en una sola línea). */
+    static String jsonConLineas(String t) {
+        StringBuilder sb = new StringBuilder(t.length() + 256);
+        for (String l : t.replace("\r", "").split("\n", -1)) sb.append(sb.length() == 0 ? "" : "\\n").append(LibroGuardiaUI.jsonTexto(l));
+        return sb.toString();
+    }
+
     /** Manda el registro. Devuelve el código HTTP (200 = bien) o -1 si no hay conexión. */
     static int enviar(String motivo) {
         try {
-            String texto = ultimo();
+            info("[Estado] " + LibroGuardiaUI.estadoParaRegistro());   // 2.42: cómo está todo al mandarlo
+            String texto = tapar(ultimo());   // también lo apuntado antes de la 2.42
             if (texto.isBlank()) return 0;
             String op = LibroGuardiaUI.operadorActual == null ? "" : LibroGuardiaUI.operadorActual;
             String equipo = System.getenv().getOrDefault("COMPUTERNAME", "");
             String cuerpo = "{\"i\":\"" + idEquipo() + "\",\"p\":\"PC\",\"v\":\"" + LibroGuardiaUI.jsonTexto(LibroGuardiaUI.VERSION_APP)
                     + "\",\"s\":\"" + LibroGuardiaUI.jsonTexto(System.getProperty("os.name", "") + " " + System.getProperty("os.version", "") + " · Java " + System.getProperty("java.version", ""))
                     + "\",\"o\":\"" + LibroGuardiaUI.jsonTexto(op) + "\",\"e\":\"" + LibroGuardiaUI.jsonTexto(equipo)
-                    + "\",\"n\":\"" + LibroGuardiaUI.jsonTexto(motivo == null ? "" : motivo) + "\",\"t\":\"" + LibroGuardiaUI.jsonTexto(texto) + "\"}";
+                    + "\",\"n\":\"" + LibroGuardiaUI.jsonTexto(motivo == null ? "" : motivo) + "\",\"t\":\"" + jsonConLineas(texto) + "\"}";
             java.net.http.HttpClient cli = java.net.http.HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(15)).build();
             java.net.http.HttpResponse<String> r = cli.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(URL))
                     .timeout(java.time.Duration.ofSeconds(40)).header("Content-Type", "application/json")
@@ -243,36 +326,45 @@ final class Registro {
         }
     }
 
-    /** Ayuda → Enviar el registro de fallos: enseña lo que se va a mandar y lo manda si el usuario quiere. */
+    /** Ayuda → Tengo un problema… (2.42): se cuenta qué ha pasado y se manda con el registro. */
     static void enviarAMano(Component padre) {
-        String texto = ultimo();
-        if (texto.isBlank()) {
-            JOptionPane.showMessageDialog(padre, "Todavía no hay nada en el registro.", "Enviar el registro de fallos", JOptionPane.INFORMATION_MESSAGE);
-            return;
+        JTextArea nota = new JTextArea(6, 46);
+        nota.setLineWrap(true);
+        nota.setWrapStyleWord(true);
+        nota.setFont(new Font("Arial", Font.PLAIN, 13));
+        nota.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+        JLabel que = new JLabel("Cuéntanos qué ha pasado y qué estabas haciendo:");
+        que.setFont(que.getFont().deriveFont(Font.BOLD, 13f));
+        JLabel falta = new JLabel(" ");
+        falta.setForeground(new Color(255, 150, 150));
+        JLabel linea = new JLabel("<html><div style='width:400px'>Se envía tu indicativo, el nombre del equipo y lo que ha hecho el programa. "
+                + "Nunca tus contactos ni tus contraseñas.</div></html>");
+        linea.setFont(new Font("Arial", Font.PLAIN, 12));
+        linea.setForeground(new Color(169, 186, 211));
+        JCheckBox auto = new JCheckBox("Enviar los fallos automáticamente", autoActivado());
+        auto.setToolTipText("Si el programa tiene un fallo, manda solo lo último del registro a Bitácora 26 (como mucho una vez por hora)");
+        auto.addActionListener(e -> LibroGuardiaUI.ConfigApp.put(CLAVE_AUTO, auto.isSelected() ? "1" : "0"));
+        JPanel p = new JPanel();
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+        JScrollPane sp = new JScrollPane(nota);
+        for (JComponent c : new JComponent[]{que, sp, falta, linea, auto}) {
+            c.setAlignmentX(Component.LEFT_ALIGNMENT);
+            p.add(c);
+            p.add(Box.createVerticalStrut(c == falta ? 2 : 8));
         }
-        JTextArea ver = new JTextArea(texto, 16, 80);
-        ver.setEditable(false);
-        ver.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
-        ver.setCaretPosition(ver.getDocument().getLength());
-        JTextField nota = new JTextField(50);
-        JPanel p = new JPanel(new BorderLayout(6, 6));
-        p.add(new JLabel("<html><div style='width:600px'>Si algo no funciona como esperas, envía este registro y lo revisamos para corregirlo."
-                + "<br>Se envía lo que ves abajo (lo que ha hecho el programa hoy), la versión, el sistema y tu indicativo de operador. "
-                + "Las contraseñas y claves nunca se apuntan.</div></html>"), BorderLayout.NORTH);
-        p.add(new JScrollPane(ver), BorderLayout.CENTER);
-        JPanel abajo = new JPanel(new BorderLayout(6, 0));
-        abajo.add(new JLabel("¿Qué ha pasado? (opcional):"), BorderLayout.WEST);
-        abajo.add(nota, BorderLayout.CENTER);
-        p.add(abajo, BorderLayout.SOUTH);
         Object[] op = {"Enviar", "Cancelar"};
-        if (JOptionPane.showOptionDialog(padre, p, "Enviar el registro de fallos", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, op, op[0]) != 0) return;
+        while (true) {
+            if (JOptionPane.showOptionDialog(padre, p, "Tengo un problema", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, op, op[0]) != 0) return;
+            if (!nota.getText().isBlank()) break;
+            falta.setText("Escribe antes qué ha pasado: así se encuentra mucho mejor.");
+        }
         String motivo = "A mano: " + nota.getText().trim();
         new Thread(() -> {
             int c = enviar(motivo);
-            String msg = c == 200 ? "Registro enviado. ¡Gracias!\n\nNúmero de equipo: " + idEquipo().toUpperCase()
+            String msg = c == 200 ? "Enviado. ¡Gracias!\n\nNúmero de equipo: " + idEquipo().toUpperCase()
                     : c == 429 ? "Ya se han enviado muchos registros. Prueba otra vez dentro de un rato."
                     : c < 0 ? "No se ha podido enviar: ¿hay conexión a Internet?" : "No se ha podido enviar (el servidor contesta " + c + ").";
-            SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(padre, msg, "Enviar el registro de fallos",
+            SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(padre, msg, "Tengo un problema",
                     c == 200 ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.WARNING_MESSAGE));
         }, "EnvioRegistroManual").start();
     }

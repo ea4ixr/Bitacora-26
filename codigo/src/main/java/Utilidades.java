@@ -15,7 +15,7 @@ import java.util.Map;
 /**
  * Menú «Utilidades» (versión 2.00, idea de Javier, 8-dic-2026): tabla de canales de CB, bandas de radioaficionado,
  * código Q y RST, alfabeto fonético, calculadora de dipolo, hora en el mundo y convertidor de unidades.
- * (El código Morse no va aquí: ya está en Ayuda → Aprender CW.) Cada ventana se abre una vez y no bloquea el programa.
+ * Cada ventana se abre una vez y no bloquea el programa.
  */
 final class Utilidades {
     private Utilidades() { }
@@ -25,23 +25,27 @@ final class Utilidades {
     static JMenu crearMenu(LibroGuardiaUI app) {
         JMenu m = new JMenu("Utilidades");
         Object[][] items = {
+                {"Mapa de mis contactos", "Todos tus contactos en el mapa (también con el botón derecho en el mapa pequeño)"},   // 2.42: antes en Archivo
+                null,
                 {"Canales de CB", "Los 40 canales y las columnas A a F; con un clic se pone la frecuencia"},
                 {"Bandas de radioaficionado", "Las bandas de España con sus límites; con un clic el programa se pone en ella"},
                 {"Propagación", "Qué bandas están abiertas ahora: señales en directo de PSK Reporter, clúster y previsión"},
-                {"Mapa de mis contactos", "Todos tus contactos en el mapa (también con el botón derecho en el mapa pequeño)"},   // 2.42
                 null,
                 {"Código Q y RST", "Todo el código Q, cómo se usa, y cómo dar el RST"},
                 {"Alfabeto fonético", "Para deletrear indicativos"},
                 null,
                 {"Calculadora de dipolo", "La medida de un dipolo o una vertical para una frecuencia"},
                 {"Hora en el mundo", "La hora UTC, la tuya y la de otros sitios"},
-                {"Convertidor de unidades", "Vatios ↔ dBm, frecuencia ↔ longitud de onda, ROE ↔ pérdida de retorno"}};
+                {"Convertidor de unidades", "Vatios ↔ dBm, frecuencia ↔ longitud de onda, ROE ↔ pérdida de retorno"},
+                null,
+                {"Aprender CW", "Escuchar letras (método Koch), copiar, practicar con tu manipulador y simulador de QSO"}};   // 2.42: antes en Ayuda
         for (Object[] it : items) {
             if (it == null) { m.addSeparator(); continue; }
             JMenuItem mi = new JMenuItem((String) it[0] + "…");
             mi.setToolTipText((String) it[1]);
             String nombre = (String) it[0];
             if (nombre.equals("Mapa de mis contactos")) mi.addActionListener(e -> MapaContactos.abrir(app));   // 2.42: su propia ventana
+            else if (nombre.equals("Aprender CW")) mi.addActionListener(e -> AprenderCw.abrir(app));
             else mi.addActionListener(e -> abrir(app, nombre));
             m.add(mi);
         }

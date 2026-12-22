@@ -1096,7 +1096,7 @@ public class LibroGuardiaUI extends JFrame {
                             cargarQSOsDesdeBaseDatos();   // se deja como estaba
                             JOptionPane.showMessageDialog(this,
                                     "<html><b>Esto no se cambia aquí.</b><br><br>La banda, el modo y la frecuencia de una actividad<br>"
-                                            + "se cambian en <b>Actividades → Gestión de actividades</b>:<br>elige la actividad y cámbialo allí.</html>",
+                                            + "se cambian en <b>Actividades → Ver actividades</b>:<br>elige la actividad y cámbialo allí.</html>",
                                     "Contacto de una actividad", JOptionPane.WARNING_MESSAGE);
                         });
                         return;
@@ -3844,24 +3844,29 @@ public class LibroGuardiaUI extends JFrame {
 
         // ---- Archivo
         JMenu menuArchivo = new JMenu("Archivo");
-        JMenuItem itemSyncContactos = new JMenuItem("Sincronizar ordenadores");
-        itemSyncContactos.setToolTipText("Contactos, actividades, QSL y diplomas recibidos: los pone igual en todos tus ordenadores");
-        itemSyncContactos.addActionListener(e -> sincronizarContactosDesdeMenu());   // sin cuenta también (7-dic-2026)
-        menuArchivo.add(itemSyncContactos);
-        JMenuItem itemSyncRadioclub = new JMenuItem("Sincronizar Datos del Radioclub");
-        itemSyncRadioclub.setToolTipText("Datos del radioclub, socios, actividades, contactos y directorio CB: envía lo nuevo y recoge lo de los demás socios");
+        // 2.42: una sola entrada «Sincronizar» y se elige qué
+        JMenu menuSync = new JMenu("Sincronizar");
+        JMenuItem itemSyncMio = new JMenuItem("Solo lo mío");
+        itemSyncMio.setToolTipText("Mis ordenadores: contactos, actividades, QSL y diplomas recibidos (y lo que haya traído el móvil)");
+        itemSyncMio.addActionListener(e -> sincronizarContactosDesdeMenu());   // sin cuenta también (7-dic-2026)
+        JMenuItem itemSyncRadioclub = new JMenuItem("Solo el radioclub");
+        itemSyncRadioclub.setToolTipText("Datos del radioclub, socios, actividades, contactos y lista BANDA CIUDADANA");
         itemSyncRadioclub.addActionListener(e -> {
             if (!radioclub.syncActivo()) { sincronizarDesdeBoton(); return; }
             radioclub.sincronizarRadioclubConVentana();
         });
-        menuArchivo.add(itemSyncRadioclub);
-        JMenuItem itemPapelera = new JMenuItem("Recuperar contactos borrados");
-        itemPapelera.addActionListener(e -> radioclub.abrirPapelera());
-        menuArchivo.add(itemPapelera);
-        JMenuItem itemMapaContactos = new JMenuItem("Mapa de mis contactos");
-        itemMapaContactos.setToolTipText("Todos los contactos de la vista abierta en un mapa grande, un color por banda");
-        itemMapaContactos.addActionListener(e -> MapaContactos.abrir(this));
-        menuArchivo.add(itemMapaContactos);
+        JMenuItem itemSyncTodo = new JMenuItem("Todo");
+        itemSyncTodo.setToolTipText("Lo mío y el radioclub, seguido");
+        itemSyncTodo.addActionListener(e -> {
+            // Lo que no esté configurado se salta; si solo hay una de las dos cosas, es como pedir esa
+            if (!radioclub.syncActivo()) sincronizarContactosDesdeMenu();
+            else if (operadorActual == null || operadorActual.isBlank() || !radioclub.syncOpActivo()) radioclub.sincronizarRadioclubConVentana();
+            else radioclub.sincronizarTodoConVentana();
+        });
+        menuSync.add(itemSyncMio);
+        menuSync.add(itemSyncRadioclub);
+        menuSync.add(itemSyncTodo);
+        menuArchivo.add(menuSync);
         menuArchivo.addSeparator();
         JMenuItem itemImportarAdi = new JMenuItem("Importar");
         itemImportarAdi.setToolTipText("Importar contactos de un archivo ADI");
@@ -3872,10 +3877,13 @@ public class LibroGuardiaUI extends JFrame {
         itemExportarAdi.addActionListener(e -> exportarFicheroAdi());
         menuArchivo.add(itemExportarAdi);
         menuArchivo.addSeparator();
-        JMenuItem itemAudio = new JMenuItem("Configurar audio...");
-        itemAudio.setToolTipText("La tarjeta de sonido de cada emisora (entrada y salida): la usan DIGITALES, CW, WSPR y la cascada de audio");
-        itemAudio.addActionListener(e -> ConfigAudio.abrir(this));
-        menuArchivo.add(itemAudio);
+        JMenuItem itemCopia = new JMenuItem("Copia de seguridad");
+        itemCopia.setToolTipText("Guardar o recuperar una copia de todos los datos de este ordenador");
+        itemCopia.addActionListener(e -> radioclub.copiaSeguridadOperador());
+        menuArchivo.add(itemCopia);
+        JMenuItem itemPapelera = new JMenuItem("Recuperar contactos borrados");
+        itemPapelera.addActionListener(e -> radioclub.abrirPapelera());
+        menuArchivo.add(itemPapelera);
         menuArchivo.addSeparator();
         JMenuItem itemSalir = new JMenuItem("Salir");
         // Igual que cerrar la ventana con la X
@@ -3893,6 +3901,10 @@ public class LibroGuardiaUI extends JFrame {
         itemAntenas.setToolTipText("Tus antenas, su acoplador y los ajustes por banda");
         itemAntenas.addActionListener(e -> MisAntenas.abrir(this));
         menuEstacion.add(itemAntenas);
+        JMenuItem itemAudio = new JMenuItem("Audio");   // 2.42: antes en Archivo
+        itemAudio.setToolTipText("La tarjeta de sonido de cada emisora (entrada y salida): la usan DIGITALES, CW, WSPR y la cascada de audio");
+        itemAudio.addActionListener(e -> ConfigAudio.abrir(this));
+        menuEstacion.add(itemAudio);
         JMenuItem itemCascada = new JMenuItem("Cascada");
         itemCascada.addActionListener(e -> cat.abrirDialogoCascada());
         menuEstacion.add(itemCascada);
@@ -3908,7 +3920,7 @@ public class LibroGuardiaUI extends JFrame {
         JMenuItem itemActividad = new JMenuItem("Nueva Actividad");
         itemActividad.addActionListener(e -> abrirDialogoGestionActividades());
         menuActividades.add(itemActividad);
-        JMenuItem itemGestionarActividades = new JMenuItem("Gestionar Actividades");
+        JMenuItem itemGestionarActividades = new JMenuItem("Ver actividades");
         itemGestionarActividades.addActionListener(e -> abrirDialogoGestionarActividades());
         menuActividades.add(itemGestionarActividades);
         JMenuItem itemDiplomasWeb = new JMenuItem("Subir Diplomas");
@@ -3940,11 +3952,6 @@ public class LibroGuardiaUI extends JFrame {
         barraMenu.add(Utilidades.crearMenu(this));   // canales de CB, bandas, código Q, alfabeto, dipolo, hora, unidades
 
         JMenu menuAcercaDe = new JMenu("Ayuda");
-        JMenuItem itemAprenderCw = new JMenuItem("Aprender CW…");
-        itemAprenderCw.setToolTipText("Escuchar letras (método Koch), copiar, practicar con tu manipulador y simulador de QSO");
-        itemAprenderCw.addActionListener(e -> AprenderCw.abrir(this));
-        menuAcercaDe.add(itemAprenderCw);
-        menuAcercaDe.addSeparator();
         JMenuItem itemGuia = new JMenuItem("Guía de Uso");
         itemGuia.setToolTipText("Abre la guía de uso en el navegador (bitacora26.es)");
         itemGuia.addActionListener(e -> {
@@ -3966,23 +3973,11 @@ public class LibroGuardiaUI extends JFrame {
                         "Web de Bitácora 26", JOptionPane.INFORMATION_MESSAGE);
             }
         });
-        // 2.22 (Javier): registro de fallos
-        menuAcercaDe.addSeparator();
-        JMenuItem itemRegistro = new JMenuItem("Enviar el registro de fallos…");
-        itemRegistro.setToolTipText("Si algo no funciona como esperas, manda lo que ha hecho el programa para poder arreglarlo");
-        itemRegistro.addActionListener(e -> Registro.enviarAMano(this));
-        menuAcercaDe.add(itemRegistro);
-        JCheckBoxMenuItem itemAuto = new JCheckBoxMenuItem("Enviar los fallos automáticamente", Registro.autoActivado());
-        itemAuto.setToolTipText("Si el programa tiene un fallo, manda solo lo último del registro a Bitácora 26 (como mucho una vez por hora)");
-        itemAuto.addActionListener(e -> ConfigApp.put(Registro.CLAVE_AUTO, itemAuto.isSelected() ? "1" : "0"));
-        menuAcercaDe.add(itemAuto);
-        JMenuItem itemCarpetaReg = new JMenuItem("Abrir la carpeta de registros");
-        itemCarpetaReg.addActionListener(e -> {
-            try { Desktop.getDesktop().open(Registro.carpeta()); } catch (Exception ex) {
-                JOptionPane.showMessageDialog(this, "La carpeta es:\n" + Registro.carpeta(), "Registros", JOptionPane.INFORMATION_MESSAGE);
-            }
-        });
-        menuAcercaDe.add(itemCarpetaReg);
+        // 2.42 (Javier): las tres opciones del registro de fallos, en una ventana
+        JMenuItem itemProblema = new JMenuItem("Tengo un problema…");
+        itemProblema.setToolTipText("Cuéntanos qué ha pasado: se manda junto con lo que ha hecho el programa para poder arreglarlo");
+        itemProblema.addActionListener(e -> Registro.enviarAMano(this));
+        menuAcercaDe.add(itemProblema);
         menuAcercaDe.addSeparator();
         JMenuItem itemInformacion = new JMenuItem("Información de la aplicación");
         itemInformacion.addActionListener(e -> abrirVentanaAcercaDe());
@@ -3990,6 +3985,25 @@ public class LibroGuardiaUI extends JFrame {
         barraMenu.add(menuAcercaDe);
 
         setJMenuBar(barraMenu);
+        Registro.vigilarVentanas();   // 2.42: qué se pulsa y qué avisos salen (sin datos de nadie)
+    }
+
+    /** 2.42: cómo está el programa ahora, para el registro (sin contactos, nombres ni claves). */
+    static String estadoParaRegistro() {
+        StringBuilder s = new StringBuilder("CAT ").append(catConectado ? "conectado" : "sin conectar");
+        try {
+            ControlEmisora.EmisoraConfig em = ControlEmisora.emisoraActiva();
+            s.append(" · emisora ").append(em == null ? "ninguna" : em.modelo + (em.red() ? " (red)" : ""));
+        } catch (Throwable ignored) { }
+        LibroGuardiaUI a = CuentaBitacora.instanciaB26;
+        if (a == null) return s.toString();
+        try { s.append(" · vista ").append(a.mostrandoVistaCB ? "BANDA CIUDADANA" : a.mostrandoVistaPuntos ? "puntos" : a.cbSelectorActividad.getSelectedIndex() <= 0 ? "LOG Principal" : "otro LOG o actividad"); } catch (Throwable ignored) { }
+        try { s.append(" · cascada ").append(a.cat.cascadaParaRegistro()); } catch (Throwable ignored) { }
+        try {
+            s.append(" · radioclub ").append(!a.radioclub.syncActivo() ? "no" : a.radioclub.soyOrdenadorRadioclub() ? "sí (PC del radioclub)" : "sí (socio)");
+            s.append(" · mis ordenadores ").append(a.radioclub.syncOpActivo() ? "sí" : "no");
+        } catch (Throwable ignored) { }
+        return s.toString();
     }
 
     /** Frecuencia para diplomas y QSL: "14.2" -> "14.200 MHz" (al menos 3 decimales; si ya trae "Hz", se deja). */
@@ -8327,7 +8341,7 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     private void abrirDialogoGestionarActividades() {
-        JDialog dialogo = new JDialog(this, "Mis actividades", true);
+        JDialog dialogo = new JDialog(this, "Actividades", true);
         dialogo.setSize(760, 440);
         dialogo.setLocationRelativeTo(this);
         dialogo.setLayout(new BorderLayout(10, 10));
@@ -8355,6 +8369,7 @@ public class LibroGuardiaUI extends JFrame {
         tabla.getColumnModel().getColumn(1).setCellRenderer(new javax.swing.table.DefaultTableCellRenderer() {
             @Override public Component getTableCellRendererComponent(JTable t, Object v, boolean sel, boolean foco, int f, int c) {
                 int mf = t.convertRowIndexToModel(f);
+                if (esTituloDeActividades(modelo, mf)) return tituloDeActividades((JLabel) super.getTableCellRendererComponent(t, "", false, false, f, c));
                 boolean puntos = "PUNTOS".equalsIgnoreCase(String.valueOf(v));
                 String texto = puntos ? "Por puntos" : "Un contacto por estación";
                 String banda = String.valueOf(modelo.getValueAt(mf, 4)), modo = String.valueOf(modelo.getValueAt(mf, 5));
@@ -8365,6 +8380,17 @@ public class LibroGuardiaUI extends JFrame {
         });
         tabla.getColumnModel().getColumn(2).setCellRenderer(new javax.swing.table.DefaultTableCellRenderer() {
             { setHorizontalAlignment(CENTER); }
+            @Override public Component getTableCellRendererComponent(JTable t, Object v, boolean sel, boolean foco, int f, int c) {
+                if (esTituloDeActividades(modelo, t.convertRowIndexToModel(f))) return tituloDeActividades((JLabel) super.getTableCellRendererComponent(t, "", false, false, f, c));
+                return super.getTableCellRendererComponent(t, v, sel, foco, f, c);
+            }
+        });
+        // 2.42: «MÍAS» y «DEL RADIOCLUB» en dos grupos, con su título en ámbar
+        tabla.getColumnModel().getColumn(0).setCellRenderer(new javax.swing.table.DefaultTableCellRenderer() {
+            @Override public Component getTableCellRendererComponent(JTable t, Object v, boolean sel, boolean foco, int f, int c) {
+                if (esTituloDeActividades(modelo, t.convertRowIndexToModel(f))) return tituloDeActividades((JLabel) super.getTableCellRendererComponent(t, v, false, false, f, c));
+                return super.getTableCellRendererComponent(t, v, sel, foco, f, c);
+            }
         });
 
         JScrollPane scroll = new JScrollPane(tabla);
@@ -8385,6 +8411,7 @@ public class LibroGuardiaUI extends JFrame {
                 return;
             }
 
+            if (esTituloDeActividades(modelo, fila)) return;
             String nombreVisible = (String) modelo.getValueAt(fila, 0);
             int numQSOs = (int) modelo.getValueAt(fila, 2);
 
@@ -8410,7 +8437,7 @@ public class LibroGuardiaUI extends JFrame {
                 }
                 if (JOptionPane.showConfirmDialog(dialogo, "'" + nombreVisible + "' es una actividad del radioclub.\n\n"
                                 + "Si la borras, se borrará también en el ordenador del radioclub y en los de todos los socios.\n"
-                                + "Si solo quieres dejar de verla aquí, pulsa NO y desmárcala en Archivo → Sincronizar Datos del Radioclub.\n\n"
+                                + "Si solo quieres dejar de verla aquí, pulsa NO y desmárcala en «Elegir las del radioclub…».\n\n"
                                 + "¿Borrarla para todos?", "Actividad del radioclub", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
             }
 
@@ -8545,7 +8572,7 @@ public class LibroGuardiaUI extends JFrame {
             private void menuDerecho(MouseEvent e) {
                 if (!e.isPopupTrigger()) return;
                 int f = tabla.rowAtPoint(e.getPoint());
-                if (f < 0) return;
+                if (f < 0 || esTituloDeActividades(modelo, f)) return;
                 tabla.setRowSelectionInterval(f, f);
                 menuFila.show(tabla, e.getX(), e.getY());
             }
@@ -8569,7 +8596,7 @@ public class LibroGuardiaUI extends JFrame {
         // Se habilitan según la actividad elegida («Tabla de puntos…» solo sale en las de puntos)
         Runnable botonesSegunFila = () -> {
             int fila = tabla.getSelectedRow();
-            boolean hay = fila >= 0;
+            boolean hay = fila >= 0 && !esTituloDeActividades(modelo, tabla.convertRowIndexToModel(fila));
             btnAbrir.setEnabled(hay);
             btnModificar.setEnabled(hay);
             btnDiploma.setEnabled(hay);
@@ -8577,13 +8604,30 @@ public class LibroGuardiaUI extends JFrame {
             btnPuntos.setVisible(hay && "PUNTOS".equalsIgnoreCase(String.valueOf(modelo.getValueAt(tabla.convertRowIndexToModel(fila), 1))));
         };
         tabla.getSelectionModel().addListSelectionListener(e -> botonesSegunFila.run());
-        if (modelo.getRowCount() > 0) tabla.setRowSelectionInterval(0, 0);
+        for (int i = 0; i < modelo.getRowCount(); i++) if (!esTituloDeActividades(modelo, i)) { tabla.setRowSelectionInterval(i, i); break; }
         botonesSegunFila.run();
+        // 2.42: qué actividades del radioclub se ven aquí (antes salía al sincronizar el radioclub)
+        JButton btnElegirRc = new JButton();
+        btnElegirRc.setToolTipText("Marca qué actividades del radioclub quieres ver en este ordenador (no se borra nada)");
+        Runnable textoElegirRc = () -> {
+            int[] n = radioclub.actividadesRcTotalYOcultas();
+            btnElegirRc.setVisible(n[0] > 0);
+            btnElegirRc.setText("Elegir las del radioclub…" + (n[1] > 0 ? " (" + n[1] + (n[1] == 1 ? " oculta)" : " ocultas)") : ""));
+        };
+        textoElegirRc.run();
+        btnElegirRc.addActionListener(e -> {
+            radioclub.elegirActividadesRadioclub();
+            modelo.setRowCount(0);
+            cargarActividadesEnTabla(modelo);
+            actualizarDesplegableActividades();
+            textoElegirRc.run();
+        });
 
         JLabel lblInfo = new JLabel("<html><div style='width:520px'><font color='#8796ad'>Doble clic en una actividad para abrirla. "
                 + "Al borrar una actividad, los contactos no se borran: se quedan en tu LOG.</font></div></html>");
         lblInfo.setFont(lblInfo.getFont().deriveFont(Font.PLAIN, 12f));
         JPanel filaCerrar = new JPanel(new FlowLayout(FlowLayout.CENTER));
+        filaCerrar.add(btnElegirRc);
         filaCerrar.add(btnCerrar);
         JPanel abajo = new JPanel();
         abajo.setLayout(new BoxLayout(abajo, BoxLayout.Y_AXIS));
@@ -8623,7 +8667,19 @@ public class LibroGuardiaUI extends JFrame {
         }
     }
 
+    /** 2.42: ¿es la fila de título de un grupo («MÍAS», «DEL RADIOCLUB») y no una actividad? */
+    private static boolean esTituloDeActividades(DefaultTableModel m, int fila) {
+        return fila >= 0 && fila < m.getRowCount() && Integer.valueOf(0).equals(m.getValueAt(fila, 7));
+    }
+
+    private static Component tituloDeActividades(JLabel l) {
+        l.setFont(l.getFont().deriveFont(Font.BOLD));
+        l.setForeground(TEMA_AMBAR);
+        return l;
+    }
+
     private void cargarActividadesEnTabla(DefaultTableModel modelo) {
+        java.util.List<Object[]> mias = new ArrayList<>(), delRadioclub = new ArrayList<>();
         String sql = "SELECT a.nombre, a.numeral, " +
                 "COALESCE(a.tipo, 'SIMPLE') AS tipo, " +
                 "(SELECT COUNT(*) FROM qsos q WHERE q.actividad_numeral = a.numeral) AS num_qsos, " +
@@ -8641,7 +8697,7 @@ public class LibroGuardiaUI extends JFrame {
                 if (!radioclub.actividadEnDesplegable(rs.getInt("radioclub"), rs.getString("uuid"))) continue;   // no elegida para este PC (también PC Radioclub y Super Admin: así no se borran por error)
 
                 boolean puntos = "PUNTOS".equalsIgnoreCase(rs.getString("tipo"));
-                modelo.addRow(new Object[]{
+                (rs.getInt("radioclub") == 1 ? delRadioclub : mias).add(new Object[]{
                         nombreVisible,
                         rs.getString("tipo"),
                         rs.getInt("num_qsos"),
@@ -8652,6 +8708,13 @@ public class LibroGuardiaUI extends JFrame {
                         rs.getInt("numeral")
                 });
             }
+            // Los títulos solo salen si hay actividades del radioclub (si no, todas son mías)
+            if (!delRadioclub.isEmpty()) {
+                if (!mias.isEmpty()) modelo.addRow(new Object[]{"MÍAS", "", 0, "", "", "", "", 0});
+                for (Object[] f : mias) modelo.addRow(f);
+                modelo.addRow(new Object[]{"DEL RADIOCLUB", "", 0, "", "", "", "", 0});
+                for (Object[] f : delRadioclub) modelo.addRow(f);
+            } else for (Object[] f : mias) modelo.addRow(f);
         } catch (Exception ex) {
             System.err.println("Error al cargar actividades: " + ex.getMessage());
         }
@@ -9621,13 +9684,13 @@ public class LibroGuardiaUI extends JFrame {
     private void sincronizarContactosDesdeMenu() {
         String op = operadorActual == null ? "" : operadorActual.trim();
         if (op.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "Elige primero un operador.", "Sincronizar ordenadores", JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, "Elige primero un operador.", "Sincronizar", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         if (!radioclub.syncOpActivo()) {
             int r = JOptionPane.showConfirmDialog(this, "Todavía no has configurado dónde se sincronizan los contactos de " + op + " entre tus ordenadores\n"
                             + "(una carpeta de la nube o un FTP).\n\n¿Configurarlo ahora?",
-                    "Sincronizar ordenadores", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+                    "Sincronizar", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
             if (r == JOptionPane.YES_OPTION) radioclub.configurarSyncMisOrdenadores(this, op);
             return;
         }

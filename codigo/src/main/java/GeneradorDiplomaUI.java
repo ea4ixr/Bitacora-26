@@ -2010,7 +2010,7 @@ public class GeneradorDiplomaUI extends JFrame {
         if (subRC != null && !Radioclub.dipEnFtp() && !Radioclub.dipEnDrive()) {
             logSeguro("OJO: " + pdf.getName() + " NO se ha subido al radioclub: en este ordenador no está puesto dónde se guardan los diplomas "
                     + "del radioclub (ni FTP ni carpeta de Drive). Se pone en Gestión del radioclub → «Dónde se guarda todo».");
-            Registro.info("Diploma sin subir al radioclub (sin FTP ni Drive en este ordenador): " + pdf.getName());
+            Registro.info("Diploma sin subir al radioclub (sin FTP ni Drive en este ordenador): " + Registro.sinPersona(pdf.getName()));
             return;
         }
         if (subRC != null && Radioclub.dipEnFtp()) {
@@ -2318,7 +2318,7 @@ public class GeneradorDiplomaUI extends JFrame {
         }
         long tam = new File(archivoDestino).length();
         if (tam <= 1_950_000L || nivel >= ImagenesDiploma.PPP_NIVELES.length - 1) break;
-        Registro.info("Diploma " + nombreArchivo + ": " + (tam / 1024) + " KB; se vuelve a hacer con imágenes más ligeras");
+        Registro.info("Diploma " + Registro.sinPersona(nombreArchivo) + ": " + (tam / 1024) + " KB; se vuelve a hacer con imágenes más ligeras");
         }
         copiarACarpetaWeb(new File(archivoDestino));
         log("Generado: " + nombreArchivo);

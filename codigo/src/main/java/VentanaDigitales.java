@@ -470,7 +470,7 @@ class VentanaDigitales extends JFrame {
         try { Class.forName(nombre); return true; } catch (Throwable e) { return false; }
     }
 
-    /** Canales propios de DIGITALES (si no se han elegido, los de «Archivo → Configurar audio»). */
+    /** Canales propios de DIGITALES (si no se han elegido, los de «Mi Estación → Audio»). */
     static String canalEntrada() { return AudioEmisora.canalEntrada(); }   // 2.27: los de la emisora en uso
     static String canalSalida() { return AudioEmisora.canalSalida(); }
 
@@ -2620,7 +2620,7 @@ class VentanaDigitales extends JFrame {
                 btnProbarAudio,
                 fila("Entrada (lo que se oye)", dosCombos(entrada, canEnt)),
                 fila("Salida (lo que se transmite)", dosCombos(salida, canSal)),
-                lbl("<html><span style='color:#8fa6c8'>Es el audio de la emisora en uso («" + AudioEmisora.nombre() + "»): el mismo que «Archivo → Configurar audio».<br>"
+                lbl("<html><span style='color:#8fa6c8'>Es el audio de la emisora en uso («" + AudioEmisora.nombre() + "»): el mismo que «Mi Estación → Audio».<br>"
                         + "Cada emisora guarda el suyo. Lo usan DIGITALES, CW, WSPR y la cascada de audio.<br>"
                         + "Elige la tarjeta de sonido que va a la emisora: la que lleve<br>"
                         + "la propia emisora o la del interfaz externo (la FT-891 no trae).<br>"

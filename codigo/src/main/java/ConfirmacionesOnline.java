@@ -48,21 +48,13 @@ final class ConfirmacionesOnline {
             t.setDaemon(true);
             return t;
         });
-        reloj.scheduleWithFixedDelay(() -> ejecutar(app, false, null), 60, 3 * 3600, java.util.concurrent.TimeUnit.SECONDS);
+        reloj.scheduleWithFixedDelay(() -> ejecutar(app, null), 60, 3 * 3600, java.util.concurrent.TimeUnit.SECONDS);
     }
 
-    static void ejecutarEnSegundoPlano(LibroGuardiaUI app, boolean avisar) {
-        ejecutarEnSegundoPlano(app, avisar, null);
-    }
-
-    /** Fechas de los contactos (UTC, ambas incluidas) de los que se piden las confirmaciones. */
     record Rango(LocalDate desde, LocalDate hasta) { }
 
-    static void ejecutarEnSegundoPlano(LibroGuardiaUI app, boolean avisar, Rango rango) {
-        Thread t = new Thread(() -> ejecutar(app, avisar, rango), "ConfirmacionesOnline-ya");
-        t.setDaemon(true);
-        t.start();
-    }
+    /** 2.42: a mano, desde QSL → Comprobar confirmaciones: devuelve el resumen (rango null = solo lo nuevo). */
+    static String comprobar(LibroGuardiaUI app, Rango rango) { return ejecutar(app, rango); }
 
     /** La fecha del contacto más antiguo del LOG (null si no hay ninguno). */
     static LocalDate contactoMasAntiguo(Connection conn) {
@@ -86,8 +78,8 @@ final class ConfirmacionesOnline {
         }
     }
 
-    /** Menú QSL: se eligen las fechas de los contactos («Desde» / «Hasta») y se bajan sus confirmaciones. */
-    static void pedirFechasYBajar(LibroGuardiaUI app) {
+    /** QSL → Comprobar confirmaciones → Elegir fechas…: las fechas de los contactos («Desde» / «Hasta»), o null si se cancela. */
+    static Rango pedirFechas(LibroGuardiaUI app) {
         LocalDate hoy = LocalDate.now(ZoneOffset.UTC), antiguo = contactoMasAntiguo();
         JTextField tDesde = new JTextField((antiguo == null ? hoy : antiguo).format(LibroGuardiaUI.FMT_FECHA_UI), 10);
         JTextField tHasta = new JTextField(hoy.format(LibroGuardiaUI.FMT_FECHA_UI), 10);
@@ -106,7 +98,7 @@ final class ConfirmacionesOnline {
             Object[] botones = {"Bajar", "Cancelar"};
             int r = JOptionPane.showOptionDialog(app, p, "Bajar confirmaciones de eQSL, LoTW y QRZ", JOptionPane.OK_CANCEL_OPTION,
                     JOptionPane.PLAIN_MESSAGE, null, botones, botones[0]);
-            if (r != 0) return;
+            if (r != 0) return null;
             LocalDate d, h;
             try {
                 d = LocalDate.parse(tDesde.getText().trim(), LibroGuardiaUI.FMT_FECHA_UI);
@@ -119,16 +111,13 @@ final class ConfirmacionesOnline {
                 JOptionPane.showMessageDialog(app, "La fecha «Hasta» no puede ser anterior a «Desde».", "Bajar confirmaciones", JOptionPane.WARNING_MESSAGE);
                 continue;
             }
-            ejecutarEnSegundoPlano(app, true, new Rango(d, h));
-            return;
+            return new Rango(d, h);
         }
     }
 
-    private static void ejecutar(LibroGuardiaUI app, boolean avisar, Rango rango) {
+    private static String ejecutar(LibroGuardiaUI app, Rango rango) {
         if (!enMarcha.compareAndSet(false, true)) {
-            if (avisar) SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(app, "Ya se están bajando las confirmaciones; espera un poco.",
-                    "Confirmaciones online", JOptionPane.INFORMATION_MESSAGE));
-            return;
+            return "eQSL, LoTW y QRZ.com: ya se están bajando ahora mismo; prueba otra vez dentro de un rato.";
         }
         StringBuilder resumen = new StringBuilder();
         int marcados = 0, imagenes = 0;
@@ -194,11 +183,9 @@ final class ConfirmacionesOnline {
         if (im > 0) app.cuentaB26.refrescarQslSinLeer();
         SwingUtilities.invokeLater(() -> {
             if (m > 0 && app.tablaQSOs != null && !app.mostrandoVistaPuntos && !app.mostrandoVistaCB) app.cargarQSOsDesdeBaseDatos();
-            if (!avisar) return;
-            if (!hubo) JOptionPane.showMessageDialog(app, "No hay ningún servicio con «Bajar…» marcado.\n"
-                    + "Ve a Archivo → Servicios online (eQSL, LoTW o QRZ.com), marca la casilla «Bajar…» y guarda.", "Confirmaciones online", JOptionPane.INFORMATION_MESSAGE);
-            else JOptionPane.showMessageDialog(app, txt + "\n\nContactos marcados con la ★: " + m, "Confirmaciones online", JOptionPane.INFORMATION_MESSAGE);
         });
+        if (!hubo) return "eQSL, LoTW y QRZ.com: ninguno tiene marcada la casilla «Bajar…» (se marca en Mi Estación → Servicios online).";
+        return txt + "\n\nContactos marcados con la ★: " + m;
     }
 
     // ------------------------------------------------------------------ eQSL

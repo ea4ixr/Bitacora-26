@@ -262,9 +262,10 @@ class CuentaBitacora {
     }
 
     /** Sube los contactos nuevos o cambiados, recoge las confirmaciones, manda las QSL automáticas y mira el buzón. */
-    private void sincronizarCuentasB26(boolean avisar) {
+    /** Con «avisar» (a mano) devuelve cómo ha ido, para enseñarlo. */
+    private String sincronizarCuentasB26(boolean avisar) {
         List<String> cuentas = cuentasB26();
-        if (cuentas.isEmpty() || !syncCuentasEnMarcha.compareAndSet(false, true)) return;
+        if (cuentas.isEmpty() || !syncCuentasEnMarcha.compareAndSet(false, true)) return "ya se está comprobando en este momento.";
         String problema = null;
         try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar()) {
             Map<String, String[]> cacheOps = new HashMap<>();
@@ -446,10 +447,10 @@ class CuentaBitacora {
         SwingUtilities.invokeLater(() -> {
             actualizarMenuQsl();
             if (app.tablaQSOs != null && !app.mostrandoVistaPuntos && !app.mostrandoVistaCB) app.cargarQSOsDesdeBaseDatos();
-            if (avisar) JOptionPane.showMessageDialog(app, p == null ? "Hecho: contactos subidos, confirmaciones al día y QSL descargadas."
-                    + (qslSinLeer > 0 ? "\nTienes " + qslSinLeer + " QSL nuevas en \"QSL recibidas\"." : "")
-                    : "No se ha podido completar: " + p, "Confirmaciones", p == null ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.WARNING_MESSAGE);
         });
+        return p == null ? "contactos subidos, confirmaciones al día y QSL descargadas."
+                + (qslSinLeer > 0 ? " Tienes " + qslSinLeer + " sin ver en «QSL recibidas»." : "")
+                : "no se ha podido completar: " + p;
     }
 
     /** Cuentas a las que ya se les ha preguntado en esta sesión por las condiciones nuevas. */
@@ -653,24 +654,76 @@ class CuentaBitacora {
         qslSinLeer = contarQslSinVer();
         SwingUtilities.invokeLater(this::actualizarMenuQsl);
         iBuzon.addActionListener(e -> abrirBuzonQsl(null));
-        JMenuItem iYa = new JMenuItem("Comprobar confirmaciones ahora");
-        iYa.addActionListener(e -> {
-            if (cuentasB26().isEmpty()) { avisoSinCuentaB26(); return; }
-            new Thread(() -> sincronizarCuentasB26(true), "CuentasB26-ya").start();
-        });
-        JMenuItem iOnline = new JMenuItem("Bajar confirmaciones de eQSL, LoTW y QRZ ahora");
-        iOnline.addActionListener(e -> ConfirmacionesOnline.pedirFechasYBajar(app));   // con «Desde» / «Hasta» (8-dic-2026)
+        JMenuItem iYa = new JMenuItem("Comprobar confirmaciones");   // 2.42: Bitácora 26, eQSL, LoTW y QRZ, de una vez
+        iYa.setToolTipText("Mira y baja lo nuevo de Bitácora 26, eQSL, LoTW y QRZ.com");
+        iYa.addActionListener(e -> comprobarConfirmaciones(null));
         JMenuItem iDiplomas = new JMenuItem("Diplomas recibidos…");
         iDiplomas.addActionListener(e -> abrirDiplomasRecibidos());
         menuQsl.add(iDiseno);
         menuQsl.add(iBuzon);
         menuQsl.addSeparator();
         menuQsl.add(iYa);
-        menuQsl.add(iOnline);
         arrancarCuentasB26();
         return menuQsl;
     }
 
+
+    private JDialog ventanaConfirmaciones;
+
+    /**
+     * 2.42: QSL → Comprobar confirmaciones. Primero Bitácora 26 y luego eQSL, LoTW y QRZ.com (los que tengan «Bajar…» marcado).
+     * Sin fechas pide solo lo nuevo; con «Elegir fechas…» se piden las de los contactos de esas fechas. No bloquea el programa.
+     */
+    private void comprobarConfirmaciones(ConfirmacionesOnline.Rango rango) {
+        if (ventanaConfirmaciones != null && ventanaConfirmaciones.isShowing()) { ventanaConfirmaciones.toFront(); return; }
+        JDialog d = new JDialog(app, "Comprobar confirmaciones", false);
+        ventanaConfirmaciones = d;
+        d.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        JTextArea t = new JTextArea(8, 50);
+        t.setEditable(false);
+        t.setFocusable(false);
+        t.setLineWrap(true);
+        t.setWrapStyleWord(true);
+        t.setOpaque(false);
+        t.setFont(new Font("Arial", Font.PLAIN, 13));
+        JLabel estado = new JLabel("Comprobando… puedes seguir usando el programa.");
+        estado.setFont(estado.getFont().deriveFont(Font.BOLD));
+        estado.setForeground(app.TEMA_AMBAR);
+        JButton bFechas = new JButton("Elegir fechas…"), bCerrar = new JButton("Cerrar");
+        bFechas.setToolTipText("Para pedir otra vez a eQSL, LoTW y QRZ.com las confirmaciones de unas fechas concretas");
+        bFechas.setEnabled(false);
+        bFechas.addActionListener(e -> {
+            ConfirmacionesOnline.Rango r = ConfirmacionesOnline.pedirFechas(app);
+            if (r == null) return;
+            d.dispose();
+            comprobarConfirmaciones(r);
+        });
+        bCerrar.addActionListener(e -> d.dispose());
+        JPanel p = new JPanel(new BorderLayout(0, 10)), bot = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        p.setBorder(BorderFactory.createEmptyBorder(12, 16, 10, 16));
+        bot.add(bFechas);
+        bot.add(bCerrar);
+        p.add(estado, BorderLayout.NORTH);
+        p.add(t, BorderLayout.CENTER);
+        p.add(bot, BorderLayout.SOUTH);
+        d.setContentPane(p);
+        d.pack();
+        d.setLocationRelativeTo(app);
+        d.setVisible(true);
+        t.setForeground(app.TEMA_TEXTO);   // después de abrir: el tema del programa pinta los textos en ámbar
+        Thread h = new Thread(() -> {
+            String b26 = cuentasB26().isEmpty() ? "sin cuenta conectada (se conecta en Mi Estación → Operador)." : sincronizarCuentasB26(true);
+            SwingUtilities.invokeLater(() -> t.setText("Bitácora 26: " + b26 + "\n\neQSL, LoTW y QRZ.com: comprobando… (las imágenes de eQSL van despacio, puede tardar unos minutos)"));
+            String online = ConfirmacionesOnline.comprobar(app, rango);
+            SwingUtilities.invokeLater(() -> {
+                t.setText("Bitácora 26: " + b26 + "\n\n" + online);
+                estado.setText("Terminado");
+                bFechas.setEnabled(true);
+            });
+        }, "ComprobarConfirmaciones");
+        h.setDaemon(true);
+        h.start();
+    }
 
     private void avisoSinCuentaB26() {
         JOptionPane.showMessageDialog(app, "Para confirmar contactos y mandar QSL, conecta tu indicativo a tu cuenta Bitácora 26 en\n"
@@ -2635,7 +2688,7 @@ class CuentaBitacora {
         if (diplomas > 0) t.append(diplomas == 1 ? "un diploma nuevo" : diplomas + " diplomas nuevos");
         t.append(".\n\n");
         if (qsl > 0) t.append("QSL: menú QSL → QSL recibidas.\n");
-        if (diplomas > 0) t.append("Diplomas: menú QSL → Diplomas recibidos (carpeta ").append(carpetaDiplomasRecibidos().getAbsolutePath()).append(").\n");
+        if (diplomas > 0) t.append("Diplomas: menú Actividades → Diplomas recibidos (carpeta ").append(carpetaDiplomasRecibidos().getAbsolutePath()).append(").\n");
         t.append("\nLo que te mandan solo se guarda ").append(DIAS_EN_SERVIDOR).append(" días en el servidor: abre Bitácora 26 a menudo para no perder nada.");
         SwingUtilities.invokeLater(() -> {
             JOptionPane p = new JOptionPane(t.toString(), JOptionPane.INFORMATION_MESSAGE);
