@@ -503,7 +503,7 @@ final class SyncWifi {
             r.append(",\"equipo\":").append(js(equipo())).append('}');
         }
         // Lo del móvil se aplica ya (en segundo plano), como al pulsar «Sincronizar»
-        if (llegadas > 0 && app != null) app.radioclub.sincronizarMisOrdenadoresEnSegundoPlano();
+        if (llegadas > 0 && app != null) app.radioclub.sincronizarMisOrdenadoresPronto();
         return r.toString();
     }
 

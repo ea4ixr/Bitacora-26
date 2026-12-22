@@ -196,7 +196,7 @@ class Radioclub {
 
     private boolean periodicaArrancada;
 
-    /** Mientras el programa está abierto, el radioclub se sincroniza solo cada 2 minutos. */
+    /** Mientras el programa está abierto, el radioclub y (2.43) mis ordenadores se sincronizan solos cada 2 minutos. */
     private void arrancarSyncPeriodica() {
         synchronized (candadoArranques) {
             if (periodicaArrancada) return;
@@ -205,6 +205,11 @@ class Radioclub {
         Thread t = new Thread(() -> {
             while (true) {
                 try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+                // Mis ordenadores, con su propia cuenta: si no, un contacto del radioclub cada minuto lo dejaría siempre para luego
+                if (System.currentTimeMillis() >= proximaSyncOpMs) {
+                    proximaSyncOpMs = System.currentTimeMillis() + 120_000;
+                    try { sincronizarMisOrdenadoresPronto(); } catch (Exception ignored) { }
+                }
                 if (System.currentTimeMillis() < proximaSyncMs) continue;
                 proximaSyncMs = System.currentTimeMillis() + 120_000;
                 try { if (syncActivo() && app.cuentaB26.sincronizarPermitido()) sincronizarPronto(); } catch (Exception ignored) { }
@@ -225,6 +230,29 @@ class Radioclub {
                 do { syncOtraVez = false; sincronizarRadioclub(); } while (syncOtraVez);
             } finally { syncEnCola.set(false); proximaSyncMs = System.currentTimeMillis() + 120_000; }
         }, "SyncRadioclub");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** 2.43: contacto recién guardado: al radioclub si es suyo y a mis otros ordenadores si está en mi log. En segundo plano. */
+    void enviarContactoYa(boolean delRadioclub, int actividadNumeral) {
+        if (delRadioclub || (actividadNumeral > 0 && esActividadDelRadioclub(actividadNumeral))) sincronizarPronto();
+        if (!delRadioclub) sincronizarMisOrdenadoresPronto();
+    }
+
+    /** Cuándo toca la próxima sincronización automática de mis ordenadores. */
+    private volatile long proximaSyncOpMs = System.currentTimeMillis() + 120_000;
+    private volatile boolean syncOpOtraVez;
+
+    /** Mis ordenadores, sola y sin molestar (con cada contacto y cada 2 minutos): la barra de abajo solo cambia al terminar. */
+    void sincronizarMisOrdenadoresPronto() {
+        if (!syncOpActivo() || !app.cuentaB26.sincronizarPermitido()) return;
+        if (!syncOpEnCola.compareAndSet(false, true)) { syncOpOtraVez = true; return; }
+        Thread t = new Thread(() -> {
+            try {
+                do { syncOpOtraVez = false; sincronizarMisOrdenadores(true); } while (syncOpOtraVez);
+            } finally { syncOpEnCola.set(false); proximaSyncOpMs = System.currentTimeMillis() + 120_000; }
+        }, "SyncMisOrdenadoresSola");
         t.setDaemon(true);
         t.start();
     }
@@ -1000,7 +1028,7 @@ class Radioclub {
                    + " para crear tu cuenta (gratuita) · pulsa aquí" : "");
         actualizarEstadoSync(txt, rechazados > 0 ? new Color(255, 110, 90)
                 : (pendientes > 0 || diasCuenta > 0) ? app.TEMA_AMBAR : app.cat.VERDE_ENCENDIDO);
-        if (hayCambiosRecibidos) SwingUtilities.invokeLater(this::refrescarTrasSincronizar);
+        if (hayCambiosRecibidos) refrescarCuandoNoMoleste();
         SwingUtilities.invokeLater(this::ofrecerActivarCargo);
         subirClaveRCALaCuenta();   // la cuenta lleva el radioclub (para los demás ordenadores de la persona)
         repartirAccesosSocios();   // PC Radioclub: cada socio con cuenta recibe su acceso en el servidor (sin clave de invitación)
@@ -1865,7 +1893,8 @@ class Radioclub {
 
     /** Sincroniza mis ordenadores en segundo plano (al arrancar, con el botón o al activarlo). */
     void sincronizarMisOrdenadoresEnSegundoPlano() {
-        if (!syncOpActivo() || !syncOpEnCola.compareAndSet(false, true)) return;
+        if (!syncOpActivo()) return;
+        if (!syncOpEnCola.compareAndSet(false, true)) { syncOpOtraVez = true; return; }
         if (btnSincronizarOp != null) { btnSincronizarOp.setEnabled(false); btnSincronizarOp.setText("Sincronizando…"); }
         actualizarEstadoSyncOp("Mis ordenadores: sincronizando…", app.TEMA_TEXTO);
         Thread t = new Thread(() -> {
@@ -1890,7 +1919,14 @@ class Radioclub {
     }
 
     /** Sincroniza el log del operador actual con sus otros ordenadores (si lo tiene activado). */
-    synchronized void sincronizarMisOrdenadores() {
+    void sincronizarMisOrdenadores() { sincronizarMisOrdenadores(false); }
+
+    /** Fallos seguidos con el FTP en las automáticas: un corte de un momento no pone la barra en rojo (como en el radioclub). */
+    private int fallosSeguidosOp;
+    private boolean opHaIdoBien;
+
+    /** sola = la automática, a mitad de sesión: no enseña avisos ni cambia la configuración que se está usando. */
+    private synchronized void sincronizarMisOrdenadores(boolean sola) {
         String op = app.operadorActual;
         if (!syncOpActivo(op)) return;
         if (!app.cuentaB26.sincronizarPermitido()) return;   // sin cuenta (pasados los días de margen) no se sincroniza
@@ -1901,8 +1937,8 @@ class Radioclub {
             return;
         }
         if (!syncOpPorFtp(op)) {
-            if (sincronizarMisOrdenadoresEnCarpeta(op, new File(carpetaBaseSyncOp(LibroGuardiaUI.ConfigApp.get(claveSyncOp(op, "CARPETA"), ""), op)))) {
-                revisarCodigoRecuperacionEnUnRato();
+            if (sincronizarMisOrdenadoresEnCarpeta(op, new File(carpetaBaseSyncOp(LibroGuardiaUI.ConfigApp.get(claveSyncOp(op, "CARPETA"), ""), op)), sola)) {
+                if (!sola) revisarCodigoRecuperacionEnUnRato();
                 disenosQslAMisOrdenadores(op);
             }
             return;
@@ -1912,8 +1948,18 @@ class Radioclub {
             File espejo = carpetaEspejoFtpOp(op);
             File dir = new File(espejo, nombreCarpetaSyncOp(op));
             traerDelFtpA(ftp, dir);
-            if (sincronizarMisOrdenadoresEnCarpeta(op, espejo)) { llevarAlFtpDesde(ftp, dir); revisarCodigoRecuperacionEnUnRato(); bien = true; }
+            if (sincronizarMisOrdenadoresEnCarpeta(op, espejo, sola)) {
+                llevarAlFtpDesde(ftp, dir);
+                if (!sola) revisarCodigoRecuperacionEnUnRato();
+                bien = true;
+                fallosSeguidosOp = 0;
+                opHaIdoBien = true;
+            }
         } catch (Exception ex) {
+            if (sola && opHaIdoBien && ++fallosSeguidosOp < FALLOS_ANTES_DE_AVISAR) {
+                System.out.println("[Mis ordenadores FTP] intento fallido " + fallosSeguidosOp + ": " + ex.getMessage());
+                return;   // se vuelve a intentar en 2 minutos; en la barra se queda la hora de la última buena
+            }
             actualizarEstadoSyncOp("Mis ordenadores (FTP): " + (ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage()), new Color(255, 110, 90));
         }
         if (bien) disenosQslAMisOrdenadores(op);
@@ -2396,7 +2442,7 @@ class Radioclub {
     }
 
     /** Sincroniza con la carpeta del operador (la de la nube, o la copia del FTP). Devuelve true si ha ido bien. */
-    private boolean sincronizarMisOrdenadoresEnCarpeta(String op, File base) {
+    private boolean sincronizarMisOrdenadoresEnCarpeta(String op, File base, boolean sola) {
         File dir = new File(base, nombreCarpetaSyncOp(op));
         String problema = prepararCarpetaSyncOp(base, dir);
         if (problema != null) {
@@ -2458,6 +2504,23 @@ class Radioclub {
                     nuevasPos.put(fi.getName(), pos + ultimo + 1);
                 }
             }
+            // La configuración que llega a mitad de sesión (la emisora en uso, por ejemplo) no se cambia mientras se trabaja:
+            // se guarda y se aplica al abrir, al cerrar o con Archivo → Sincronizar (2.43)
+            File cfgLuego = new File(new File(LibroGuardiaUI.DatabaseManager.obtenerRutaActiva()).getParentFile(),
+                    "config_recibida_" + nombreCarpetaSyncOp(op) + ".txt");
+            if (sola) {
+                StringBuilder luego = new StringBuilder();
+                for (java.util.Iterator<String> it = lineas.iterator(); it.hasNext(); ) {
+                    String l = it.next();
+                    if (!"CFG".equals(decodificar(l).get("t"))) continue;
+                    luego.append(l).append('\n');
+                    it.remove();
+                }
+                if (luego.length() > 0) java.nio.file.Files.writeString(cfgLuego.toPath(), luego.toString(), StandardCharsets.UTF_8,
+                        java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+            } else if (cfgLuego.isFile()) {
+                for (String l : java.nio.file.Files.readAllLines(cfgLuego.toPath(), StandardCharsets.UTF_8)) if (!l.isBlank()) lineas.add(l);
+            }
             List<String> deOtrosPc = new ArrayList<>(lineas);   // para pasárselo también a los móviles por WiFi
             lineas.addAll(lineasBz);   // y lo que ha llegado del móvil
             // Lo que ha traído el móvil por el WiFi de casa (SyncWifi)
@@ -2481,6 +2544,7 @@ class Radioclub {
             }
             conn.commit();
             conn.setAutoCommit(true);
+            if (!sola) java.nio.file.Files.deleteIfExists(cfgLuego.toPath());   // ya aplicada
             recibidosBz = lineasBz.size() + lineasWifi.size();
             if (!lineasWifi.isEmpty()) {
                 // A mis otros ordenadores también: se escriben tal cual en mi archivo de la carpeta (con su fecha y su móvil)
@@ -2625,7 +2689,7 @@ class Radioclub {
         actualizarEstadoSyncOp("Mis ordenadores: sincronizado " + hora
                 + (recibidos > 0 ? " · recibidos " + recibidos : "") + (enviados > 0 ? " · enviados " + enviados : "")
                 + (recibidosBz > 0 ? " · del móvil " + recibidosBz : ""), app.cat.VERDE_ENCENDIDO);
-        if (recibidos > 0) SwingUtilities.invokeLater(this::refrescarTrasSincronizar);
+        if (recibidos > 0) refrescarCuandoNoMoleste();
         return true;
     }
 
@@ -2735,6 +2799,63 @@ class Radioclub {
             SwingUtilities.invokeLater(app::actualizarVisibilidadBotonDiploma);
             return;
         }
+    }
+
+    private javax.swing.Timer relojRefrescar;
+
+    /** 2.43: han llegado datos de fuera: la tabla se recarga cuando no se esté escribiendo en ella ni haya un menú o una ventana abiertos. */
+    private void refrescarCuandoNoMoleste() {
+        SwingUtilities.invokeLater(() -> {
+            if (relojRefrescar != null) return;   // ya está esperando
+            if (!ocupadoConLaTabla()) { refrescarSinPerderElSitio(); return; }
+            relojRefrescar = new javax.swing.Timer(700, e -> {
+                if (ocupadoConLaTabla()) return;
+                relojRefrescar.stop();
+                relojRefrescar = null;
+                refrescarSinPerderElSitio();
+            });
+            relojRefrescar.start();
+        });
+    }
+
+    private boolean ocupadoConLaTabla() {
+        if (app.tablaQSOs != null && app.tablaQSOs.isEditing()) return true;
+        if (app.cbSelectorActividad != null && app.cbSelectorActividad.isPopupVisible()) return true;
+        if (MenuSelectionManager.defaultManager().getSelectedPath().length > 0) return true;
+        for (Window w : Window.getWindows()) if (w instanceof Dialog d && d.isShowing() && d.isModal()) return true;
+        return false;
+    }
+
+    /** Recarga la tabla y deja las mismas filas marcadas y el mismo sitio de la lista. */
+    private void refrescarSinPerderElSitio() {
+        JTable t = app.tablaQSOs;
+        Set<String> marcados = clavesMarcadas(t);
+        Point sitio = t != null && t.getParent() instanceof JViewport v ? v.getViewPosition() : null;
+        refrescarTrasSincronizar();
+        if (t == null) return;
+        int col = columnaClave(t);
+        if (!marcados.isEmpty() && col >= 0) {
+            t.clearSelection();
+            for (int f = 0; f < t.getRowCount(); f++) {
+                if (marcados.contains(String.valueOf(t.getModel().getValueAt(t.convertRowIndexToModel(f), col)))) t.addRowSelectionInterval(f, f);
+            }
+        }
+        if (sitio != null && sitio.y > 0) SwingUtilities.invokeLater(() -> {
+            if (t.getParent() instanceof JViewport v)
+                v.setViewPosition(new Point(sitio.x, Math.max(0, Math.min(sitio.y, t.getHeight() - v.getHeight()))));
+        });
+    }
+
+    private static int columnaClave(JTable t) {
+        for (int c = 0; c < t.getModel().getColumnCount(); c++) if ("ID".equals(t.getModel().getColumnName(c))) return c;
+        return -1;
+    }
+
+    private static Set<String> clavesMarcadas(JTable t) {
+        Set<String> r = new java.util.HashSet<>();
+        int col = t == null ? -1 : columnaClave(t);
+        if (col >= 0) for (int f : t.getSelectedRows()) r.add(String.valueOf(t.getModel().getValueAt(t.convertRowIndexToModel(f), col)));
+        return r;
     }
 
     void refrescarTrasSincronizar() {
@@ -4752,7 +4873,7 @@ class Radioclub {
                 : pasados + (pasados == 1 ? " contacto sacado" : " contactos sacados") + " de la actividad (siguen en el log).";
         if (sinPermiso > 0) msg += "\n\n" + sinPermiso + " son de otros operadores y tu papel no tiene permiso para cambiarlos.\n"
                 + "Hazlo desde el PC Radioclub.";
-        if (syncActivo() && pasados > 0 && (actRc || hayDelRc)) msg += "\n\nPulsa Sincronizar para que el cambio llegue a los demás.";
+        if (syncActivo() && pasados > 0 && (actRc || hayDelRc)) msg += "\n\nEl cambio llegará solo a los demás en un par de minutos.";
         JOptionPane.showMessageDialog(app, msg, "Pasar a otra actividad", JOptionPane.INFORMATION_MESSAGE);
         app.cargarQSOsDesdeBaseDatos();
     }
