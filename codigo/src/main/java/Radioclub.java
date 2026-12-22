@@ -6978,6 +6978,19 @@ class Radioclub {
         return out.toByteArray();
     }
 
+    /** 2.44: la copia de mis datos va sin contraseña (Javier). La del radioclub sigue cifrada: la carpeta la ven los socios. */
+    private static final byte[] CABECERA_SIN_CLAVE = "B26COPIA0".getBytes(StandardCharsets.US_ASCII);
+
+    private static byte[] copiaSinClave(byte[] datos) {
+        byte[] r = java.util.Arrays.copyOf(CABECERA_SIN_CLAVE, CABECERA_SIN_CLAVE.length + datos.length);
+        System.arraycopy(datos, 0, r, CABECERA_SIN_CLAVE.length, datos.length);
+        return r;
+    }
+
+    private static boolean esCopiaSinClave(byte[] todo) {
+        return todo.length > CABECERA_SIN_CLAVE.length && java.util.Arrays.equals(java.util.Arrays.copyOf(todo, CABECERA_SIN_CLAVE.length), CABECERA_SIN_CLAVE);
+    }
+
     private static byte[] descifrarCopia(byte[] todo, char[] clave) throws Exception {
         byte[] cab = "B26COPIA1".getBytes(StandardCharsets.US_ASCII);
         if (todo.length < cab.length + 28 || !java.util.Arrays.equals(java.util.Arrays.copyOf(todo, cab.length), cab)) throw new Exception("no es una copia de Bitácora 26");
@@ -6996,7 +7009,7 @@ class Radioclub {
         if (aFtp && LibroGuardiaUI.ConfigApp.get("RC_FTP_SERVIDOR", "").isBlank()) { JOptionPane.showMessageDialog(padre, "Falta poner los datos del FTP (arriba, en «Dónde se guarda todo»).\nSi los acabas de poner, pulsa Aceptar y vuelve a abrir esta ventana.", "Copia de seguridad", JOptionPane.WARNING_MESSAGE); return; }
         String ind = LibroGuardiaUI.ConfigApp.get("RADIOCLUB_IND_HF", "").trim();
         if (ind.isEmpty()) ind = LibroGuardiaUI.ConfigApp.get("RADIOCLUB_IND_CB", "").trim();
-        hacerCopia(padre, aFtp, aDrive, carpetaCopiasDrive(carpetaDrive), Radioclub::abrirFtpCopias, ind.isEmpty() ? "radioclub" : ind);
+        hacerCopia(padre, aFtp, aDrive, carpetaCopiasDrive(carpetaDrive), Radioclub::abrirFtpCopias, ind.isEmpty() ? "radioclub" : ind, true);
     }
 
     interface AbrirFtp { LibroGuardiaUI.FtpSimple abrir() throws Exception; }
@@ -7013,12 +7026,12 @@ class Radioclub {
         } catch (Exception ex) { f.close(); throw ex; }
     }
 
-    /** Copia de toda la base de datos, comprimida y cifrada, al FTP y/o a una carpeta de Drive. */
-    void hacerCopia(Component padre, boolean aFtp, boolean aDrive, File dirDrive, AbrirFtp ftp, String indNombre) {
+    /** Copia de toda la base de datos, comprimida (y cifrada, si conClave), al FTP y/o a una carpeta de Drive. */
+    void hacerCopia(Component padre, boolean aFtp, boolean aDrive, File dirDrive, AbrirFtp ftp, String indNombre, boolean conClave) {
         if (!aFtp && !aDrive) { JOptionPane.showMessageDialog(padre, "Marca dónde guardar la copia: Servidor FTP y/o Google Drive.", "Copia de seguridad", JOptionPane.INFORMATION_MESSAGE); return; }
-        if (aDrive && dirDrive == null) { JOptionPane.showMessageDialog(padre, "Falta elegir la carpeta de Google Drive (en «Dónde se guarda todo»).", "Copia de seguridad", JOptionPane.WARNING_MESSAGE); return; }
-        char[] clave = pedirClaveCopia(padre, true);
-        if (clave == null) return;
+        if (aDrive && dirDrive == null) { JOptionPane.showMessageDialog(padre, "Falta elegir la carpeta de Google Drive (arriba, en la misma ventana).", "Copia de seguridad", JOptionPane.WARNING_MESSAGE); return; }
+        char[] clave = conClave ? pedirClaveCopia(padre, true) : null;
+        if (conClave && clave == null) return;
         padre.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
         StringBuilder hecho = new StringBuilder(), err = new StringBuilder();
         File tmp = null;
@@ -7030,7 +7043,7 @@ class Radioclub {
             }
             java.io.ByteArrayOutputStream bz = new java.io.ByteArrayOutputStream();
             try (java.util.zip.GZIPOutputStream gz = new java.util.zip.GZIPOutputStream(bz)) { gz.write(java.nio.file.Files.readAllBytes(tmp.toPath())); }
-            byte[] cifrado = cifrarCopia(bz.toByteArray(), clave);
+            byte[] cifrado = conClave ? cifrarCopia(bz.toByteArray(), clave) : copiaSinClave(bz.toByteArray());
             String nombre = "copia_" + indNombre.toLowerCase().replaceAll("[^a-z0-9]+", "_") + "_"
                     + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd_HHmm")) + ".b26copia";
             if (aFtp) {
@@ -7053,7 +7066,7 @@ class Radioclub {
             JOptionPane.showMessageDialog(padre, "No se ha podido hacer la copia: " + e.getMessage(), "Copia de seguridad", JOptionPane.ERROR_MESSAGE);
         } finally {
             if (tmp != null) tmp.delete();
-            java.util.Arrays.fill(clave, '\0');
+            if (clave != null) java.util.Arrays.fill(clave, '\0');
         }
     }
 
@@ -7087,15 +7100,21 @@ class Radioclub {
                         + "se sustituirán por los de la copia <b>" + c[1] + "</b>.<br><br>"
                         + "Antes se guarda una copia de los datos de ahora en Documentos\\Libro de Guardia, por si acaso.<br><br>¿Seguir?</html>",
                 "Restablecer copia", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
-        char[] clave = pedirClaveCopia(padre, false);
-        if (clave == null) return;
+        char[] clave = null;
         padre.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
         try {
             byte[] cifrado;
             if (c[0].equals("FTP")) { try (LibroGuardiaUI.FtpSimple f = ftp.abrir()) { cifrado = f.bajar(c[1], 0); } }
             else cifrado = java.nio.file.Files.readAllBytes(new File(dirDrive, c[1]).toPath());
+            byte[] datos;
+            if (esCopiaSinClave(cifrado)) datos = java.util.Arrays.copyOfRange(cifrado, CABECERA_SIN_CLAVE.length, cifrado.length);
+            else {   // las del radioclub, y las mías hechas antes de la 2.44
+                clave = pedirClaveCopia(padre, false);
+                if (clave == null) { padre.setCursor(Cursor.getDefaultCursor()); return; }
+                datos = descifrarCopia(cifrado, clave);
+            }
             byte[] db;
-            try (java.util.zip.GZIPInputStream gz = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(descifrarCopia(cifrado, clave)))) { db = gz.readAllBytes(); }
+            try (java.util.zip.GZIPInputStream gz = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(datos))) { db = gz.readAllBytes(); }
             if (db.length < 16 || !new String(db, 0, 15, StandardCharsets.US_ASCII).equals("SQLite format 3")) throw new Exception("la copia está dañada");
             File actual = new File(LibroGuardiaUI.DatabaseManager.obtenerRutaActiva());
             File antes = new File(actual.getParentFile(), "antes_de_restablecer_" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd_HHmm")) + ".db");
@@ -7111,7 +7130,7 @@ class Radioclub {
             padre.setCursor(Cursor.getDefaultCursor());
             JOptionPane.showMessageDialog(padre, "No se ha podido restablecer: " + e.getMessage() + "\n\nLos datos de este ordenador no se han tocado.", "Restablecer copia", JOptionPane.ERROR_MESSAGE);
         } finally {
-            java.util.Arrays.fill(clave, '\0');
+            if (clave != null) java.util.Arrays.fill(clave, '\0');
         }
     }
 
@@ -7172,7 +7191,7 @@ class Radioclub {
 
     void diplomasWebOperador() { diplomasWebOperador(false); }
 
-    /** 2.42: Archivo → Copia de seguridad: lo mismo que hay en «Subir Diplomas», pero solo la copia. */
+    /** Archivo → Copia de seguridad (hasta la 2.43 estaba también en «Subir Diplomas»). */
     void copiaSeguridadOperador() { diplomasWebOperador(true); }
 
     private void diplomasWebOperador(boolean soloCopia) {
@@ -7228,7 +7247,7 @@ class Radioclub {
         chkCopiaDrive.addActionListener(guardarCopiaOp);
         JButton bCopia = new JButton("Hacer copia ahora");
         bCopia.addActionListener(ev -> hacerCopia(bCopia, chkCopiaFtp.isSelected(), chkCopiaDrive.isSelected(),
-                txt.getText().isBlank() ? null : new File(txt.getText(), CARPETA_COPIAS), () -> abrirFtpCopiasOperador(op), op));
+                txt.getText().isBlank() ? null : new File(txt.getText(), CARPETA_COPIAS), () -> abrirFtpCopiasOperador(op), op, false));
         JButton bRestablecer = new JButton("Restablecer…");
         bRestablecer.addActionListener(ev -> restablecerCopia(bRestablecer,
                 txt.getText().isBlank() ? null : new File(txt.getText(), CARPETA_COPIAS), ftpOp[0].isBlank() ? null : () -> abrirFtpCopiasOperador(op)));
@@ -7287,8 +7306,8 @@ class Radioclub {
         JLabel lDrive = new JLabel("Google Drive:"), lFtp = new JLabel("Servidor FTP:");
         lDrive.setPreferredSize(new Dimension(95, lDrive.getPreferredSize().height));
         lFtp.setPreferredSize(lDrive.getPreferredSize());
-        poner.accept(franja.apply((soloCopia ? "COPIA DE SEGURIDAD (" : "MIS DIPLOMAS Y COPIAS (") + (op.isEmpty() ? "operador" : op) + ")"));
-        poner.accept(titulo.apply(soloCopia ? "Dónde se guarda" : "Dónde se guarda todo"));
+        poner.accept(franja.apply((soloCopia ? "COPIA DE SEGURIDAD (" : "MIS DIPLOMAS (") + (op.isEmpty() ? "operador" : op) + ")"));
+        poner.accept(titulo.apply(soloCopia ? "Dónde se guarda" : "Dónde se guardan"));
         poner.accept(fila.apply(new JComponent[]{lDrive, txt, elegir}));
         poner.accept(fila.apply(new JComponent[]{lFtp, lblFtpOp, bFtpOp}));
         poner.accept(nota.apply("Google Drive: instala antes <b>Google Drive para ordenador</b> y elige una carpeta <b>dentro de «Mi unidad»</b>, mejor con tu indicativo."));
@@ -7297,10 +7316,11 @@ class Radioclub {
         poner.accept(fila.apply(new JComponent[]{new JLabel("Guardar en:"), chkFtp, chkDrive, iframe}));
         poner.accept(nota.apply("Para tus actividades (las que no son del radioclub). Al crear un diploma, además de en su carpeta de siempre,<br>"
                 + "se guarda una copia en la subcarpeta de la actividad. La gente lo busca en la página de Bitácora 26."));
-        }
-        poner.accept(titulo.apply(soloCopia ? "Hacer o recuperar la copia" : "Copia de seguridad"));
+        } else {
+        poner.accept(titulo.apply("Hacer o recuperar la copia"));
         poner.accept(fila.apply(new JComponent[]{new JLabel("Guardar en:"), chkCopiaFtp, chkCopiaDrive, bCopia, bRestablecer}));
-        poner.accept(nota.apply("Copia de todos los datos de este ordenador (LOG, actividades, QSL…), protegida con una contraseña que eliges tú."));
+        poner.accept(nota.apply("Copia del LOG, las actividades y las listas de este ordenador. No lleva contraseña: no compartas la carpeta<br>«copias_seguridad» con nadie. Las copias antiguas, hechas con contraseña, la siguen pidiendo al restablecer."));
+        }
         if (syncActivo() && !soloCopia) {
             // Los diplomas del radioclub se guardan donde lo ha configurado el radioclub: aquí no se elige nada
             JPanel hueco = new JPanel();

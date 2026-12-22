@@ -2808,6 +2808,9 @@ class CuentaBitacora {
     /** Ventana "QSL recibidas" (las que están en la carpeta QSL). Si soloDe (uuid de un contacto) no es null, abre directamente esa QSL. */
     void abrirBuzonQsl(String soloDe) {
         try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar()) { asociarImagenesDeCarpeta(conn); } catch (Exception ignored) { }
+        // 2.44: el indicativo de cada cuenta se busca una sola vez (cada búsqueda lee del disco la configuración entera,
+        // y se hacía dos veces por cada QSL: con cientos de ellas la ventana tardaba varios segundos en abrirse)
+        Map<String, String> indicativos = new HashMap<>();
         List<String[]> filas = new ArrayList<>();   // {id, fichero, de, contacto, banda, modo, mi indicativo, llegada, nueva, uuid}
         java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm");
         try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = conn.createStatement();
@@ -2815,7 +2818,7 @@ class CuentaBitacora {
             while (rs.next()) {
                 java.time.LocalDateTime f = java.time.LocalDateTime.ofEpochSecond(rs.getLong(4) * 60, 0, ZoneOffset.UTC);
                 filas.add(new String[]{String.valueOf(rs.getInt(1)), rs.getString(2), rs.getString(3), f.format(app.FMT_FECHA_UI) + " " + f.format(app.FMT_HORA_UI) + " UTC",
-                        rs.getString(5), rs.getString(6), indicativoParaMostrar(rs.getString(7)), fmt.format(new java.util.Date(rs.getLong(8))), rs.getInt(9) == 0 ? "NUEVA" : "",
+                        rs.getString(5), rs.getString(6), indicativos.computeIfAbsent(rs.getString(7) == null ? "" : rs.getString(7), this::indicativoParaMostrar), fmt.format(new java.util.Date(rs.getLong(8))), rs.getInt(9) == 0 ? "NUEVA" : "",
                         rs.getString(10), String.valueOf(rs.getLong(4)), rs.getString(11)});
             }
         } catch (Exception ignored) { }
