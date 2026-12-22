@@ -234,6 +234,8 @@ class Radioclub {
         t.start();
     }
 
+    boolean sincronizandoAhora() { return syncEnCola.get() || syncOpEnCola.get(); }
+
     /** 2.43: contacto recién guardado: al radioclub si es suyo y a mis otros ordenadores si está en mi log. En segundo plano. */
     void enviarContactoYa(boolean delRadioclub, int actividadNumeral) {
         if (delRadioclub || (actividadNumeral > 0 && esActividadDelRadioclub(actividadNumeral))) sincronizarPronto();
@@ -2804,7 +2806,7 @@ class Radioclub {
     private javax.swing.Timer relojRefrescar;
 
     /** 2.43: han llegado datos de fuera: la tabla se recarga cuando no se esté escribiendo en ella ni haya un menú o una ventana abiertos. */
-    private void refrescarCuandoNoMoleste() {
+    void refrescarCuandoNoMoleste() {
         SwingUtilities.invokeLater(() -> {
             if (relojRefrescar != null) return;   // ya está esperando
             if (!ocupadoConLaTabla()) { refrescarSinPerderElSitio(); return; }

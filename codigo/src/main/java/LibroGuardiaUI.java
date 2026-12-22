@@ -525,7 +525,7 @@ public class LibroGuardiaUI extends JFrame {
         javax.swing.plaf.ColorUIResource texto = new javax.swing.plaf.ColorUIResource(TEMA_TEXTO);
         javax.swing.plaf.ColorUIResource oscuro = new javax.swing.plaf.ColorUIResource(new Color(20, 28, 40));
         javax.swing.plaf.ColorUIResource linea = new javax.swing.plaf.ColorUIResource(TEMA_LINEA);
-        // Barras de progreso (Actualizar Contactos, copias...): se rellenan en ámbar sobre fondo oscuro
+        // Barras de progreso (subir contactos, copias...): se rellenan en ámbar sobre fondo oscuro
         UIManager.put("ProgressBar.foreground", ambar);
         UIManager.put("ProgressBar.background", campo);
         UIManager.put("ProgressBar.selectionBackground", ambar);   // texto sobre la parte vacía
@@ -1183,13 +1183,7 @@ public class LibroGuardiaUI extends JFrame {
         casillaBuscar.add(btnLimpiarBuscar, BorderLayout.EAST);
         filaBuscar.add(lblBuscarCB);
         filaBuscar.add(casillaBuscar);
-        // A la derecha del buscador: rellenar los datos que faltan (solo al pulsarlo)
-        btnActualizarContactos = new JButton(TITULO_COMPLETAR);
-        btnActualizarContactos.setToolTipText("Rellena el nombre, QTH o locator que falten en los contactos de este log o actividad (solo lo vacío) y después ofrece subir a tus servicios online los que falten");
-        btnActualizarContactos.setMargin(new Insets(2, 10, 2, 10));
-        btnActualizarContactos.addActionListener(e -> actualizarContactosQueFaltan());
         filaBuscar.add(Box.createHorizontalStrut(14));   // separación con la casilla de buscar
-        filaBuscar.add(btnActualizarContactos);
         // 12-dic-2026 (Javier): revisar los contactos de CB del LOG Radioclub con la lista BANDA CIUDADANA
         btnRevisarCB = new JButton("Revisar con la lista CB");
         btnRevisarCB.setToolTipText("Busca contactos de CB cuyo indicativo casi coincide con uno de la lista BANDA CIUDADANA (por ejemplo LOBOBLANCO y LOBO BLANCO) y te deja corregirlos");
@@ -1307,6 +1301,7 @@ public class LibroGuardiaUI extends JFrame {
         javax.swing.Timer primeraSync = new javax.swing.Timer(5000, e -> radioclub.sincronizarAlArrancar());
         primeraSync.setRepeats(false);
         primeraSync.start();
+        arrancarRellenoAlAbrir();
         logWeb.arrancar();
         ConfigAudio.aplicarAlArrancar();   // canal de audio elegido para la entrada y la salida
         ConfirmacionesOnline.arrancar(this);   // eQSL, LoTW y QRZ.com: confirmaciones al minuto de arrancar y cada 3 horas
@@ -4672,7 +4667,7 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     /**
-     * Botón «Actualizar Contactos» (segunda parte): sube a los servicios online los contactos de este log que aún no se han subido.
+     * Sube a los servicios online los contactos de este log que aún no se han subido.
      * Solo los que no son de CB y cuyo operador tiene en este ordenador algún servicio con "Subir automáticamente".
      * aviso: texto que va delante en la pregunta (o null). Si no hay nada que subir: con aviso se muestra, sin aviso no sale nada.
      */
@@ -4837,7 +4832,7 @@ public class LibroGuardiaUI extends JFrame {
                 if (q == null) continue;
                 List<String> bien = new ArrayList<>(), mal = new ArrayList<>();
                 if (!"CB".equalsIgnoreCase(q[3])) subirA(operadorDe(q), "LOTW_SUBIR_AUTO", "LoTW", () -> subirLotw(q), bien, mal);
-                if (!mal.isEmpty()) continue;   // se queda sin subir: «Actualizar Contactos» lo intentará otra vez
+                if (!mal.isEmpty()) continue;   // se queda sin subir: se puede subir con el botón derecho
                 try (Connection conn = DatabaseManager.conectar();
                      PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET subido = 1 WHERE uuid = ?")) {
                     ps.setString(1, uuid);
@@ -6508,6 +6503,7 @@ public class LibroGuardiaUI extends JFrame {
                 String xml = r.body();
                 String error = extraerXmlTag(xml, "error");
                 if (error.toLowerCase().contains("session")) { hamqthSesion = null; continue; }   // sesión caducada: se entra otra vez
+                if (xml.contains("<search") || error.toLowerCase().contains("not found")) SERVICIO_CONTESTA.set(true);
                 if (!error.isEmpty() || !xml.contains("<search")) return null;
                 String nombre = extraerXmlTag(xml, "adr_name");
                 if (nombre.isEmpty()) nombre = extraerXmlTag(xml, "nick");
@@ -6521,6 +6517,9 @@ public class LibroGuardiaUI extends JFrame {
         return null;
     }
 
+    /** QRZ.com (con -Db26.qrz se cambia en las pruebas, para no consultar el de verdad). */
+    private static String servidorQrz() { return System.getProperty("b26.qrz", "https://xmldata.qrz.com"); }
+
     /** Busca un indicativo en QRZ.com (XML) con la cuenta guardada. Devuelve {nombre, qth, grid} o null. Fuera del hilo de la ventana. */
     private String[] buscarEnQrzSincrono(String call) {
         String usr = ConfigApp.get("QRZ_USER", ""), pwd = ConfigApp.get("QRZ_PWD", "");
@@ -6529,19 +6528,20 @@ public class LibroGuardiaUI extends JFrame {
                 .connectTimeout(java.time.Duration.ofSeconds(10)).build()) {
             for (int intento = 0; intento < 2; intento++) {
                 if (qrzSessionKey == null || qrzSessionKey.isEmpty()) {
-                    String loginUrl = "https://xmldata.qrz.com/xml/current/?username=" + URLEncoder.encode(usr, StandardCharsets.UTF_8)
+                    String loginUrl = servidorQrz() + "/xml/current/?username=" + URLEncoder.encode(usr, StandardCharsets.UTF_8)
                             + ";password=" + URLEncoder.encode(pwd, StandardCharsets.UTF_8) + ";agent=EA4IXR_LogBook";
                     HttpResponse<String> r = client.send(HttpRequest.newBuilder().uri(URI.create(loginUrl))
                             .timeout(java.time.Duration.ofSeconds(15)).header("User-Agent", "EA4IXR-LogBook/1.0").build(), HttpResponse.BodyHandlers.ofString());
                     qrzSessionKey = extraerXmlTag(r.body(), "Key");
                     if (qrzSessionKey.isEmpty()) return null;
                 }
-                String queryUrl = "https://xmldata.qrz.com/xml/current/?s=" + qrzSessionKey + ";callsign=" + URLEncoder.encode(call.trim(), StandardCharsets.UTF_8);
+                String queryUrl = servidorQrz() + "/xml/current/?s=" + qrzSessionKey + ";callsign=" + URLEncoder.encode(call.trim(), StandardCharsets.UTF_8);
                 HttpResponse<String> r = client.send(HttpRequest.newBuilder().uri(URI.create(queryUrl))
                         .timeout(java.time.Duration.ofSeconds(15)).header("User-Agent", "EA4IXR-LogBook/1.0").build(), HttpResponse.BodyHandlers.ofString());
                 String xml = r.body();
                 if (xml.contains("Session Timeout") || xml.contains("Invalid session key")) { qrzSessionKey = null; continue; }
                 boolean existe = (xml.contains("<Callsign>") || xml.contains("<Callsign ")) && extraerXmlTag(xml, "call").equalsIgnoreCase(call.trim());
+                if (existe || extraerXmlTag(xml, "Error").toLowerCase().contains("not found")) SERVICIO_CONTESTA.set(true);
                 if (!existe) return null;
                 String nombre = (extraerXmlTag(xml, "fname") + " " + extraerXmlTag(xml, "name")).trim();
                 String qth = extraerXmlTag(xml, "qth");
@@ -6554,10 +6554,8 @@ public class LibroGuardiaUI extends JFrame {
         return null;
     }
 
-    // ===================== ACTUALIZAR CONTACTOS: rellenar los datos que faltan =====================
-    /** Rellena los datos vacíos y después ofrece subir los que falten a los servicios online. */
-    private static final String TITULO_COMPLETAR = "Actualizar Contactos";
-    private JButton btnActualizarContactos;
+    // ===================== RELLENAR SOLO, AL ABRIR, LOS DATOS QUE FALTAN (2.43; antes, botón «Actualizar contactos») =====================
+    private static final String TITULO_COMPLETAR = "Subir contactos";
     private JButton btnRevisarCB;
 
     private void actualizarBotonRevisarCB() {
@@ -6680,137 +6678,132 @@ public class LibroGuardiaUI extends JFrame {
         cargarQSOsDesdeBaseDatos();
     }
 
+    /** Indicativos distintos que se consultan fuera cada vez que se abre (QRZ.com limita las consultas de cada día). */
+    private static final int MAX_BUSQUEDAS_AL_ABRIR = 100;
+    /** Si un indicativo no está (o le falta algo) en ningún sitio, no se vuelve a preguntar por él hasta pasados estos días. */
+    private static final long DIAS_SIN_REPETIR_BUSQUEDA = 30;
+    /** ¿Ha contestado el servicio a la última búsqueda de este hilo? (distingue «no está» de «no hay internet o no deja entrar»). */
+    private static final ThreadLocal<Boolean> SERVICIO_CONTESTA = ThreadLocal.withInitial(() -> false);
+
+    /** 2.43 (Javier): al abrir, cuando termina la primera sincronización, se rellenan solos los datos que faltan. */
+    private void arrancarRellenoAlAbrir() {
+        Thread t = new Thread(() -> {
+            try {
+                Thread.sleep(15_000);
+                for (int i = 0; i < 600 && radioclub.sincronizandoAhora(); i++) Thread.sleep(1000);   // antes, lo que llegue de los demás
+                rellenarDatosQueFaltan();
+            } catch (InterruptedException ignored) {
+            } catch (Exception ex) { System.err.println("[Rellenar datos] " + ex); }
+        }, "RellenarDatosAlAbrir");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.start();
+    }
+
     /**
-     * Botón «Actualizar Contactos»: en el log o actividad que se está viendo, busca los datos que faltan
-     * (nombre, QTH, locator) y rellena solo lo vacío. Orden: datos propios; en CB la lista BANDA CIUDADANA
-     * (nunca QRZ.com); en las demás bandas QRZ.com y, si no está, HamQTH.
+     * Nombre, QTH y locator vacíos de mis contactos (también los que hice en el radioclub). Solo se rellena lo vacío. Orden: datos propios; en CB la lista
+     * BANDA CIUDADANA (nunca QRZ.com); fichas de Bitácora 26; y en las demás bandas QRZ.com y, si no está, HamQTH.
+     * Sin ventanas ni preguntas: al terminar se dice en la barra de abajo cuántos se han completado.
      */
-    private void actualizarContactosQueFaltan() {
-        if (mostrandoVistaCB) {
-            JOptionPane.showMessageDialog(this, "Elige un log o una actividad: esta vista es la lista de indicativos de Banda Ciudadana.",
-                    TITULO_COMPLETAR, JOptionPane.INFORMATION_MESSAGE);
-            return;
-        }
-        int numeral = obtenerNumeralDeActividadDesdeSeleccion();
-        boolean vistaRC = numeral <= 0 && radioclub.esVistaRadioclubSeleccionada();
-        String filtro = numeral > 0 ? "actividad_numeral = ?" : vistaRC ? "radioclub = 1" : "operador = ?";
-        List<Object[]> pendientes = new ArrayList<>();   // {id, operador, indicativo, banda, nombre, qth, grid}
-        try (Connection conn = DatabaseManager.conectar();
-             PreparedStatement ps = conn.prepareStatement("SELECT id, COALESCE(operador,''), COALESCE(indicativo,''), COALESCE(banda,''), "
-                     + "COALESCE(nombre,''), COALESCE(qth,''), COALESCE(grid,'') FROM qsos WHERE " + filtro
-                     + " AND (TRIM(COALESCE(nombre,'')) = '' OR TRIM(COALESCE(qth,'')) = '' OR TRIM(COALESCE(grid,'')) = '') ORDER BY id")) {
-            if (numeral > 0) ps.setInt(1, numeral);
-            else if (!vistaRC) ps.setString(1, operadorActual == null ? "" : operadorActual);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    if (rs.getString(3).trim().isEmpty()) continue;
-                    pendientes.add(new Object[]{rs.getInt(1), rs.getString(2), rs.getString(3).trim().toUpperCase(), rs.getString(4),
-                            rs.getString(5).trim(), rs.getString(6).trim(), rs.getString(7).trim()});
+    private void rellenarDatosQueFaltan() throws Exception {
+        String yo = operadorActual == null ? "" : operadorActual.trim();
+        if (yo.isEmpty()) return;
+        List<Object[]> pendientes = new ArrayList<>();   // {id, indicativo, banda, nombre, qth, grid}
+        Map<String, Long> yaBuscados = new HashMap<>();
+        try (Connection conn = DatabaseManager.conectar()) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("CREATE INDEX IF NOT EXISTS idx_qsos_indicativo ON qsos(indicativo)");   // con miles de contactos, buscar los propios es inmediato
+                st.execute("CREATE TABLE IF NOT EXISTS datos_buscados (clave TEXT PRIMARY KEY, f INTEGER)");
+                st.executeUpdate("DELETE FROM datos_buscados WHERE f < " + (System.currentTimeMillis() - DIAS_SIN_REPETIR_BUSQUEDA * 86_400_000L));
+                try (ResultSet rs = st.executeQuery("SELECT clave, f FROM datos_buscados")) { while (rs.next()) yaBuscados.put(rs.getString(1), rs.getLong(2)); }
+            }
+            try (PreparedStatement ps = conn.prepareStatement("SELECT id, COALESCE(indicativo,''), COALESCE(banda,''), "
+                    + "COALESCE(nombre,''), COALESCE(qth,''), COALESCE(grid,'') FROM qsos "
+                    + "WHERE (operador = ? OR (COALESCE(operador,'') = '' AND COALESCE(radioclub,0) = 0)) "
+                    + "AND (TRIM(COALESCE(nombre,'')) = '' OR TRIM(COALESCE(qth,'')) = '' OR TRIM(COALESCE(grid,'')) = '') ORDER BY id DESC")) {   // los últimos, primero
+                ps.setString(1, yo);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        String ind = rs.getString(2).trim().toUpperCase();
+                        if (!ind.isEmpty()) pendientes.add(new Object[]{rs.getInt(1), ind, rs.getString(3).trim(),
+                                rs.getString(4).trim(), rs.getString(5).trim(), rs.getString(6).trim()});
+                    }
                 }
             }
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "Error al leer los contactos: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
-            return;
         }
-        if (pendientes.isEmpty()) {
-            subirContactosSinSubir(numeral, vistaRC, "Todos los contactos de este log tienen nombre, QTH y locator.");
-            return;
-        }
+        if (pendientes.isEmpty()) return;
         boolean hayQrz = !ConfigApp.get("QRZ_USER", "").isEmpty() && !ConfigApp.get("QRZ_PWD", "").isEmpty();
         boolean hayHamQth = hayCuentaHamQth();
-        String fuentes = "tus propios contactos, la lista BANDA CIUDADANA (en CB)"
-                + (CuentaBitacora.cuentasB26().isEmpty() ? "" : ", las fichas de Bitácora 26")
-                + (hayQrz ? ", QRZ.com" : "") + (hayHamQth ? ", HamQTH" : "");
-        int r = JOptionPane.showConfirmDialog(this, pendientes.size() + " contactos tienen algún dato sin rellenar (nombre, QTH o locator).\n\n"
-                        + "Se buscarán en: " + fuentes + ".\n"
-                        + "Solo se rellena lo que está vacío: lo que ya está escrito no se cambia.\n"
-                        + (hayQrz || hayHamQth ? "" : "\n(No tienes cuenta de QRZ.com ni de HamQTH en Servicios Online: solo se usarán tus datos.)\n")
-                        + "\n¿Empezar?", TITULO_COMPLETAR, JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
-        if (r != JOptionPane.YES_OPTION) return;
-
-        JDialog dlg = new JDialog(this, TITULO_COMPLETAR, Dialog.ModalityType.APPLICATION_MODAL);
-        JProgressBar barra = new JProgressBar(0, pendientes.size());
-        barra.setStringPainted(true);
-        JLabel lbl = new JLabel("Empezando…");
-        JButton bParar = new JButton("Parar");
-        final boolean[] parar = {false};
-        bParar.addActionListener(e -> { parar[0] = true; bParar.setEnabled(false); lbl.setText("Parando…"); });
-        JPanel pp = new JPanel(new BorderLayout(8, 8));
-        pp.setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
-        pp.add(lbl, BorderLayout.NORTH);
-        pp.add(barra, BorderLayout.CENTER);
-        JPanel abajo = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        abajo.add(bParar);
-        pp.add(abajo, BorderLayout.SOUTH);
-        dlg.setContentPane(pp);
-        dlg.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
-        dlg.setSize(460, 150);
-        dlg.setLocationRelativeTo(this);
-
-        boolean permisoOtros = !radioclub.syncActivo() || radioclub.tengoPermiso("CONTACTOS");
-        String yo = operadorActual == null ? "" : operadorActual;
-        int[] cuenta = new int[4];   // 0 completados, 1 sin datos, 2 sin permiso, 3 revisados
-        Map<String, String[]> cache = new HashMap<>();
-        Thread hilo = new Thread(() -> {
-            try (Connection conn = DatabaseManager.conectar();
-                 PreparedStatement psUpd = conn.prepareStatement("UPDATE qsos SET nombre = ?, qth = ?, grid = ?, modificado_por = ? WHERE id = ?")) {
-                for (int k = 0; k < pendientes.size() && !parar[0]; k++) {
-                    Object[] q = pendientes.get(k);
-                    int id = (Integer) q[0];
-                    String op = (String) q[1], call = (String) q[2], banda = (String) q[3];
-                    String nom = (String) q[4], qth = (String) q[5], grid = (String) q[6];
-                    boolean esCB = "CB".equalsIgnoreCase(banda.trim());
-                    final int paso = k;
-                    SwingUtilities.invokeLater(() -> { barra.setValue(paso); if (!parar[0]) lbl.setText("Buscando " + call + "…  (" + (paso + 1) + " de " + pendientes.size() + ")"); });
-                    cuenta[3]++;
-                    if (!(op.isEmpty() || op.equalsIgnoreCase(yo) || permisoOtros)) { cuenta[2]++; continue; }
-
-                    String[] datos = buscarDatosPropios(conn, call, esCB, id, nom, qth);
-                    String[] completo = mezclarDatos(new String[]{nom, qth, grid}, datos);
-                    if (faltaAlgo(completo) && cuentaB26 != null && !CuentaBitacora.cuentasB26().isEmpty()) {
-                        // Base de datos de Bitácora 26 (en CB solo si no hay duda: un único operador con ese indicativo)
-                        List<String[]> fichas = cuentaB26.buscarFichasB26(call, esCB);
-                        if (fichas != null && fichas.size() == 1) completo = mezclarDatos(completo, fichas.getFirst());
-                    }
-                    if (!esCB && faltaAlgo(completo)) {
-                        String[] ext = cache.get(call);
-                        if (ext == null && !cache.containsKey(call)) {
-                            ext = hayQrz ? buscarEnQrzSincrono(call) : null;
-                            if (ext == null && hayHamQth) ext = buscarEnHamQth(call);
-                            cache.put(call, ext);
-                            try { Thread.sleep(250); } catch (InterruptedException ie) { break; }
+        boolean hayB26 = !CuentaBitacora.cuentasB26().isEmpty();
+        int completados = 0, buscados = 0, sinRespuesta = 0;
+        Map<String, String[]> encontrados = new HashMap<>();   // lo hallado fuera en esta pasada, por indicativo
+        try (Connection conn = DatabaseManager.conectar();
+             PreparedStatement psUpd = conn.prepareStatement("UPDATE qsos SET nombre = CASE WHEN TRIM(COALESCE(nombre,'')) = '' THEN ? ELSE nombre END, "
+                     + "qth = CASE WHEN TRIM(COALESCE(qth,'')) = '' THEN ? ELSE qth END, grid = CASE WHEN TRIM(COALESCE(grid,'')) = '' THEN ? ELSE grid END, "
+                     + "modificado_por = ? WHERE id = ? AND UPPER(TRIM(indicativo)) = ?");   // si se ha tocado mientras tanto, manda lo escrito
+             PreparedStatement psYa = conn.prepareStatement("INSERT OR REPLACE INTO datos_buscados (clave, f) VALUES (?, ?)")) {
+            for (Object[] q : pendientes) {
+                int id = (Integer) q[0];
+                String call = (String) q[1], nom = (String) q[3], qth = (String) q[4], grid = (String) q[5];
+                boolean esCB = "CB".equalsIgnoreCase((String) q[2]);
+                String clave = call + (esCB ? "|CB" : "|HF");
+                String[] completo = mezclarDatos(new String[]{nom, qth, grid}, buscarDatosPropios(conn, call, esCB, id, nom, qth));
+                boolean fuera = hayB26 || (!esCB && (hayQrz || hayHamQth));
+                if (faltaAlgo(completo) && fuera) {
+                    if (!encontrados.containsKey(clave) && !yaBuscados.containsKey(clave) && buscados < MAX_BUSQUEDAS_AL_ABRIR && sinRespuesta < 3) {
+                        buscados++;
+                        int preguntados = 0, contestan = 0;
+                        String[] ext = {"", "", ""};
+                        String base = CuentaBitacora.baseIndicativo(call);
+                        if (hayB26 && base.length() >= 3 && (esCB || base.matches(".*[0-9][A-Z]+"))) {
+                            // En CB solo si no hay duda: un único operador con ese indicativo
+                            preguntados++;
+                            List<String[]> fichas = cuentaB26.buscarFichasB26(call, esCB);
+                            if (fichas != null) contestan++;
+                            if (fichas != null && fichas.size() == 1) ext = mezclarDatos(ext, fichas.getFirst());
                         }
-                        completo = mezclarDatos(completo, ext);
+                        if (!esCB && faltaAlgo(ext)) {
+                            String[] e = null;
+                            if (hayQrz) {
+                                preguntados++;
+                                SERVICIO_CONTESTA.set(false);
+                                e = buscarEnQrzSincrono(call);
+                                if (SERVICIO_CONTESTA.get()) contestan++;
+                            }
+                            if (e == null && hayHamQth) {
+                                preguntados++;
+                                SERVICIO_CONTESTA.set(false);
+                                e = buscarEnHamQth(call);
+                                if (SERVICIO_CONTESTA.get()) contestan++;
+                            }
+                            ext = mezclarDatos(ext, e);
+                        }
+                        encontrados.put(clave, ext);
+                        if (contestan == preguntados || !faltaAlgo(ext)) {   // si alguno no ha contestado, se vuelve a mirar la próxima vez
+                            psYa.setString(1, clave); psYa.setLong(2, System.currentTimeMillis()); psYa.executeUpdate();
+                        }
+                        if (contestan > 0) sinRespuesta = 0;
+                        else if (preguntados > 0) sinRespuesta++;   // sin internet: a la tercera se deja para la próxima vez
+                        Thread.sleep(250);
                     }
-                    if (completo[0].equals(nom) && completo[1].equals(qth) && completo[2].equals(grid)) { cuenta[1]++; continue; }
-                    psUpd.setString(1, completo[0].toUpperCase());
-                    psUpd.setString(2, completo[1].toUpperCase());
-                    psUpd.setString(3, completo[2].toUpperCase());
-                    psUpd.setString(4, yo);
-                    psUpd.setInt(5, id);
-                    psUpd.executeUpdate();
-                    cuenta[0]++;
+                    completo = mezclarDatos(completo, encontrados.get(clave));
                 }
-            } catch (Exception ex) {
-                SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(dlg, "Error al actualizar: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE));
-            } finally {
-                SwingUtilities.invokeLater(() -> {
-                    dlg.dispose();
-                    String msg = "Contactos revisados: " + cuenta[3] + " de " + pendientes.size() + ".\n"
-                            + "Completados: " + cuenta[0] + ".\n"
-                            + "Sin datos en ningún sitio: " + cuenta[1] + ".";
-                    if (cuenta[2] > 0) msg += "\n\n" + cuenta[2] + " son de otros operadores y tu papel no tiene permiso para cambiarlos.";
-                    if (parar[0]) msg += "\n\n(Has parado la búsqueda antes de terminar.)";
-                    if (radioclub.syncActivo() && cuenta[0] > 0) msg += "\n\nLos contactos del radioclub completados llegarán solos a los demás en un par de minutos.";
-                    JOptionPane.showMessageDialog(LibroGuardiaUI.this, msg, TITULO_COMPLETAR, JOptionPane.INFORMATION_MESSAGE);
-                    cargarQSOsDesdeBaseDatos();
-                    subirContactosSinSubir(numeral, vistaRC, null);   // y después, los que falten por subir a los servicios online
-                });
+                if (completo[0].equals(nom) && completo[1].equals(qth) && completo[2].equals(grid)) continue;
+                for (int i = 0; i < 3; i++) psUpd.setString(i + 1, completo[i].toUpperCase());
+                psUpd.setString(4, yo);
+                psUpd.setInt(5, id);
+                psUpd.setString(6, call);
+                completados += psUpd.executeUpdate();
             }
-        }, "ActualizarContactos");
-        hilo.setDaemon(true);
-        hilo.start();
-        dlg.setVisible(true);
+        }
+        System.out.println("[Rellenar datos] con algún hueco: " + pendientes.size() + " · consultados fuera: " + buscados + " · completados: " + completados
+                + (sinRespuesta > 0 ? " · los servicios no contestan" : ""));
+        if (completados == 0) return;
+        mostrarSubida(completados + (completados == 1 ? " contacto completado" : " contactos completados") + " con los datos que faltaban", cat.VERDE_ENCENDIDO,
+                "Nombre, QTH o locator que estaban vacíos. Lo que ya estaba escrito no se ha cambiado.");
+        radioclub.refrescarCuandoNoMoleste();
+        radioclub.sincronizarMisOrdenadoresPronto();
+        radioclub.sincronizarPronto();
     }
 
     private static boolean faltaAlgo(String[] d) {
@@ -9718,7 +9711,6 @@ public class LibroGuardiaUI extends JFrame {
         vistaCBVisible = esCB;
         refrescarBotonPropuestasCB();
         if (btnImportarCB != null) btnImportarCB.setVisible(esCB);
-        if (btnActualizarContactos != null) btnActualizarContactos.setVisible(!esCB);
         // Título de la tabla y sitio del buscador
         if (scrollTabla != null) {
             scrollTabla.setBorder(BorderFactory.createTitledBorder(esCB ? "Directorio de Indicativos"
