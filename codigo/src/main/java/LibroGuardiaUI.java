@@ -525,7 +525,7 @@ public class LibroGuardiaUI extends JFrame {
         javax.swing.plaf.ColorUIResource texto = new javax.swing.plaf.ColorUIResource(TEMA_TEXTO);
         javax.swing.plaf.ColorUIResource oscuro = new javax.swing.plaf.ColorUIResource(new Color(20, 28, 40));
         javax.swing.plaf.ColorUIResource linea = new javax.swing.plaf.ColorUIResource(TEMA_LINEA);
-        // Barras de progreso (Actualizar contactos, copias...): se rellenan en ámbar sobre fondo oscuro
+        // Barras de progreso (Rellenar y subir, copias...): se rellenan en ámbar sobre fondo oscuro
         UIManager.put("ProgressBar.foreground", ambar);
         UIManager.put("ProgressBar.background", campo);
         UIManager.put("ProgressBar.selectionBackground", ambar);   // texto sobre la parte vacía
@@ -1096,7 +1096,7 @@ public class LibroGuardiaUI extends JFrame {
                             cargarQSOsDesdeBaseDatos();   // se deja como estaba
                             JOptionPane.showMessageDialog(this,
                                     "<html><b>Esto no se cambia aquí.</b><br><br>La banda, el modo y la frecuencia de una actividad<br>"
-                                            + "se cambian en <b>Actividades → Ver actividades</b>:<br>elige la actividad y cámbialo allí.</html>",
+                                            + "se cambian en <b>Actividades → Gestionar Actividades</b>:<br>elige la actividad y cámbialo allí.</html>",
                                     "Contacto de una actividad", JOptionPane.WARNING_MESSAGE);
                         });
                         return;
@@ -1184,18 +1184,18 @@ public class LibroGuardiaUI extends JFrame {
         filaBuscar.add(lblBuscarCB);
         filaBuscar.add(casillaBuscar);
         // A la derecha del buscador: rellenar los datos que faltan (solo al pulsarlo)
-        btnActualizarContactos = new JButton("Actualizar contactos");
-        btnActualizarContactos.setToolTipText("Busca y rellena el nombre, QTH o locator que falten en los contactos de este log o actividad (solo lo vacío)");
+        btnActualizarContactos = new JButton(TITULO_COMPLETAR);
+        btnActualizarContactos.setToolTipText("Rellena el nombre, QTH o locator que falten en los contactos de este log o actividad (solo lo vacío) y después ofrece subir a tus servicios online los que falten");
         btnActualizarContactos.setMargin(new Insets(2, 10, 2, 10));
         btnActualizarContactos.addActionListener(e -> actualizarContactosQueFaltan());
         filaBuscar.add(Box.createHorizontalStrut(14));   // separación con la casilla de buscar
         filaBuscar.add(btnActualizarContactos);
-        // Solo en el LOG del radioclub y en sus actividades (y solo para socios con la sincronización puesta)
-        btnSyncRC = new JButton("⟳ Sincronizar con el radioclub");
-        btnSyncRC.setToolTipText("Envía tus contactos nuevos al radioclub y recoge los de los demás socios (también se hace solo cada 2 minutos)");
+        // 2.43: el único botón de sincronizar de la pantalla: lo sincroniza todo. Se ve si hay algo configurado
+        btnSyncRC = new JButton("⟳ Sincronizar");
+        btnSyncRC.setToolTipText("Tus ordenadores, lo que haya traído el móvil y el radioclub: envía lo nuevo y recoge lo de los demás");
         btnSyncRC.setMargin(new Insets(2, 10, 2, 10));
         btnSyncRC.setVisible(false);
-        btnSyncRC.addActionListener(e -> radioclub.sincronizarRadioclubConVentana());   // sin cuenta también (7-dic-2026)
+        btnSyncRC.addActionListener(e -> sincronizarTodo());
         filaBuscar.add(btnSyncRC);
         // 12-dic-2026 (Javier): revisar los contactos de CB del LOG Radioclub con la lista BANDA CIUDADANA
         btnRevisarCB = new JButton("Revisar con la lista CB");
@@ -2819,7 +2819,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.42";
+    static final String VERSION_APP = "2.43";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -3844,29 +3844,11 @@ public class LibroGuardiaUI extends JFrame {
 
         // ---- Archivo
         JMenu menuArchivo = new JMenu("Archivo");
-        // 2.42: una sola entrada «Sincronizar» y se elige qué
-        JMenu menuSync = new JMenu("Sincronizar");
-        JMenuItem itemSyncMio = new JMenuItem("Solo lo mío");
-        itemSyncMio.setToolTipText("Mis ordenadores: contactos, actividades, QSL y diplomas recibidos (y lo que haya traído el móvil)");
-        itemSyncMio.addActionListener(e -> sincronizarContactosDesdeMenu());   // sin cuenta también (7-dic-2026)
-        JMenuItem itemSyncRadioclub = new JMenuItem("Solo el radioclub");
-        itemSyncRadioclub.setToolTipText("Datos del radioclub, socios, actividades, contactos y lista BANDA CIUDADANA");
-        itemSyncRadioclub.addActionListener(e -> {
-            if (!radioclub.syncActivo()) { sincronizarDesdeBoton(); return; }
-            radioclub.sincronizarRadioclubConVentana();
-        });
-        JMenuItem itemSyncTodo = new JMenuItem("Todo");
-        itemSyncTodo.setToolTipText("Lo mío y el radioclub, seguido");
-        itemSyncTodo.addActionListener(e -> {
-            // Lo que no esté configurado se salta; si solo hay una de las dos cosas, es como pedir esa
-            if (!radioclub.syncActivo()) sincronizarContactosDesdeMenu();
-            else if (operadorActual == null || operadorActual.isBlank() || !radioclub.syncOpActivo()) radioclub.sincronizarRadioclubConVentana();
-            else radioclub.sincronizarTodoConVentana();
-        });
-        menuSync.add(itemSyncMio);
-        menuSync.add(itemSyncRadioclub);
-        menuSync.add(itemSyncTodo);
-        menuArchivo.add(menuSync);
+        // 2.43 (Javier): una sola opción, que lo sincroniza todo: mis ordenadores (y lo del móvil) y el radioclub
+        JMenuItem itemSync = new JMenuItem("Sincronizar");
+        itemSync.setToolTipText("Tus ordenadores, lo que haya traído el móvil y el radioclub: envía lo nuevo y recoge lo de los demás");
+        itemSync.addActionListener(e -> sincronizarTodo());
+        menuArchivo.add(itemSync);
         menuArchivo.addSeparator();
         JMenuItem itemImportarAdi = new JMenuItem("Importar");
         itemImportarAdi.setToolTipText("Importar contactos de un archivo ADI");
@@ -3920,7 +3902,7 @@ public class LibroGuardiaUI extends JFrame {
         JMenuItem itemActividad = new JMenuItem("Nueva Actividad");
         itemActividad.addActionListener(e -> abrirDialogoGestionActividades());
         menuActividades.add(itemActividad);
-        JMenuItem itemGestionarActividades = new JMenuItem("Ver actividades");
+        JMenuItem itemGestionarActividades = new JMenuItem("Gestionar Actividades");
         itemGestionarActividades.addActionListener(e -> abrirDialogoGestionarActividades());
         menuActividades.add(itemGestionarActividades);
         JMenuItem itemDiplomasWeb = new JMenuItem("Subir Diplomas");
@@ -4697,7 +4679,7 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     /**
-     * Botón "Actualizar contactos" (segunda parte): sube a los servicios online los contactos de este log que aún no se han subido.
+     * Botón «Rellenar y subir lo que falta» (segunda parte): sube a los servicios online los contactos de este log que aún no se han subido.
      * Solo los que no son de CB y cuyo operador tiene en este ordenador algún servicio con "Subir automáticamente".
      * aviso: texto que va delante en la pregunta (o null). Si no hay nada que subir: con aviso se muestra, sin aviso no sale nada.
      */
@@ -4721,7 +4703,7 @@ public class LibroGuardiaUI extends JFrame {
         }
         if (sinSubir.isEmpty()) {
             if (aviso != null) JOptionPane.showMessageDialog(this, aviso + "\nY no queda ningún contacto por subir a tus servicios online.\nNo falta nada.",
-                    "Actualizar contactos", JOptionPane.INFORMATION_MESSAGE);
+                    TITULO_COMPLETAR, JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         Object[] botones = {"Subirlos ahora", "Ya están subidos", "Ahora no"};
@@ -4731,12 +4713,12 @@ public class LibroGuardiaUI extends JFrame {
                         + "• \"Subirlos ahora\": se suben uno a uno. Si alguno ya estaba en el servicio, no se duplica.\n"
                         + "• \"Ya están subidos\": si los subiste con otro programa; se apuntan como subidos sin enviarlos.\n"
                         + "• \"Ahora no\": no se hace nada.",
-                "Actualizar contactos", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, botones, botones[0]);
+                TITULO_COMPLETAR, JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, botones, botones[0]);
         if (r == 1) {
             try (Connection conn = DatabaseManager.conectar(); PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET subido = 1 WHERE id = ?")) {
                 for (String[] q : sinSubir) { ps.setInt(1, Integer.parseInt(q[1])); ps.executeUpdate(); }
             } catch (Exception ignored) { }
-            JOptionPane.showMessageDialog(this, sinSubir.size() + " contactos apuntados como ya subidos.", "Actualizar contactos", JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, sinSubir.size() + " contactos apuntados como ya subidos.", TITULO_COMPLETAR, JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         if (r != 0) return;
@@ -4862,7 +4844,7 @@ public class LibroGuardiaUI extends JFrame {
                 if (q == null) continue;
                 List<String> bien = new ArrayList<>(), mal = new ArrayList<>();
                 if (!"CB".equalsIgnoreCase(q[3])) subirA(operadorDe(q), "LOTW_SUBIR_AUTO", "LoTW", () -> subirLotw(q), bien, mal);
-                if (!mal.isEmpty()) continue;   // se queda sin subir: «Actualizar contactos» lo intentará otra vez
+                if (!mal.isEmpty()) continue;   // se queda sin subir: «Rellenar y subir lo que falta» lo intentará otra vez
                 try (Connection conn = DatabaseManager.conectar();
                      PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET subido = 1 WHERE uuid = ?")) {
                     ps.setString(1, uuid);
@@ -6580,19 +6562,18 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     // ===================== ACTUALIZAR CONTACTOS: rellenar los datos que faltan =====================
+    /** 2.43: antes «Actualizar contactos»: rellena los datos vacíos y después ofrece subir los que falten a los servicios online. */
+    private static final String TITULO_COMPLETAR = "Rellenar y subir lo que falta";
     private JButton btnActualizarContactos;
     private JButton btnSyncRC;
     private JButton btnRevisarCB;
 
-    /** El botón «Sincronizar con el radioclub» solo se ve en el LOG del radioclub y en las actividades del radioclub. */
+    /** «⟳ Sincronizar»: en todos los LOG y actividades si hay algo que sincronizar (2.43; antes solo en los del radioclub). */
     private void actualizarBotonSyncRC() {
         if (btnSyncRC == null) return;
         boolean ver = false;
         try {
-            if (radioclub.syncActivo() && !esVistaBandaCiudadanaSeleccionada()) {
-                int num = obtenerNumeralDeActividadDesdeSeleccion();
-                ver = num > 0 ? radioclub.esActividadDelRadioclub(num) : radioclub.esVistaRadioclubSeleccionada();
-            }
+            ver = (radioclub.syncActivo() || radioclub.syncOpActivo()) && !esVistaBandaCiudadanaSeleccionada();
         } catch (Exception ignored) { }
         if (btnSyncRC.isVisible() != ver) {
             btnSyncRC.setVisible(ver);
@@ -6718,14 +6699,14 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     /**
-     * Botón "Actualizar contactos": en el log o actividad que se está viendo, busca los datos que faltan
+     * Botón «Rellenar y subir lo que falta»: en el log o actividad que se está viendo, busca los datos que faltan
      * (nombre, QTH, locator) y rellena solo lo vacío. Orden: datos propios; en CB la lista BANDA CIUDADANA
      * (nunca QRZ.com); en las demás bandas QRZ.com y, si no está, HamQTH.
      */
     private void actualizarContactosQueFaltan() {
         if (mostrandoVistaCB) {
             JOptionPane.showMessageDialog(this, "Elige un log o una actividad: esta vista es la lista de indicativos de Banda Ciudadana.",
-                    "Actualizar contactos", JOptionPane.INFORMATION_MESSAGE);
+                    TITULO_COMPLETAR, JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         int numeral = obtenerNumeralDeActividadDesdeSeleccion();
@@ -6762,10 +6743,10 @@ public class LibroGuardiaUI extends JFrame {
                         + "Se buscarán en: " + fuentes + ".\n"
                         + "Solo se rellena lo que está vacío: lo que ya está escrito no se cambia.\n"
                         + (hayQrz || hayHamQth ? "" : "\n(No tienes cuenta de QRZ.com ni de HamQTH en Servicios Online: solo se usarán tus datos.)\n")
-                        + "\n¿Empezar?", "Actualizar contactos", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+                        + "\n¿Empezar?", TITULO_COMPLETAR, JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
         if (r != JOptionPane.YES_OPTION) return;
 
-        JDialog dlg = new JDialog(this, "Actualizar contactos", Dialog.ModalityType.APPLICATION_MODAL);
+        JDialog dlg = new JDialog(this, TITULO_COMPLETAR, Dialog.ModalityType.APPLICATION_MODAL);
         JProgressBar barra = new JProgressBar(0, pendientes.size());
         barra.setStringPainted(true);
         JLabel lbl = new JLabel("Empezando…");
@@ -6839,7 +6820,7 @@ public class LibroGuardiaUI extends JFrame {
                     if (cuenta[2] > 0) msg += "\n\n" + cuenta[2] + " son de otros operadores y tu papel no tiene permiso para cambiarlos.";
                     if (parar[0]) msg += "\n\n(Has parado la búsqueda antes de terminar.)";
                     if (radioclub.syncActivo() && cuenta[0] > 0) msg += "\n\nPulsa Sincronizar para que los contactos del radioclub completados lleguen a los demás.";
-                    JOptionPane.showMessageDialog(LibroGuardiaUI.this, msg, "Actualizar contactos", JOptionPane.INFORMATION_MESSAGE);
+                    JOptionPane.showMessageDialog(LibroGuardiaUI.this, msg, TITULO_COMPLETAR, JOptionPane.INFORMATION_MESSAGE);
                     cargarQSOsDesdeBaseDatos();
                     subirContactosSinSubir(numeral, vistaRC, null);   // y después, los que falten por subir a los servicios online
                 });
@@ -8341,7 +8322,7 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     private void abrirDialogoGestionarActividades() {
-        JDialog dialogo = new JDialog(this, "Actividades", true);
+        JDialog dialogo = new JDialog(this, "Gestionar Actividades", true);
         dialogo.setSize(760, 440);
         dialogo.setLocationRelativeTo(this);
         dialogo.setLayout(new BorderLayout(10, 10));
@@ -8437,7 +8418,7 @@ public class LibroGuardiaUI extends JFrame {
                 }
                 if (JOptionPane.showConfirmDialog(dialogo, "'" + nombreVisible + "' es una actividad del radioclub.\n\n"
                                 + "Si la borras, se borrará también en el ordenador del radioclub y en los de todos los socios.\n"
-                                + "Si solo quieres dejar de verla aquí, pulsa NO y desmárcala en «Elegir las del radioclub…».\n\n"
+                                + "Si solo quieres dejar de verla aquí, pulsa NO y desmárcala en «Actividades del Radioclub».\n\n"
                                 + "¿Borrarla para todos?", "Actividad del radioclub", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
             }
 
@@ -8608,11 +8589,14 @@ public class LibroGuardiaUI extends JFrame {
         botonesSegunFila.run();
         // 2.42: qué actividades del radioclub se ven aquí (antes salía al sincronizar el radioclub)
         JButton btnElegirRc = new JButton();
-        btnElegirRc.setToolTipText("Marca qué actividades del radioclub quieres ver en este ordenador (no se borra nada)");
+        btnElegirRc.setBackground(TEMA_AMBAR);   // 2.43 (Javier): ámbar con el texto negro
+        btnElegirRc.setForeground(Color.BLACK);
+        btnElegirRc.setFont(btnElegirRc.getFont().deriveFont(Font.BOLD));
         Runnable textoElegirRc = () -> {
             int[] n = radioclub.actividadesRcTotalYOcultas();
             btnElegirRc.setVisible(n[0] > 0);
-            btnElegirRc.setText("Elegir las del radioclub…" + (n[1] > 0 ? " (" + n[1] + (n[1] == 1 ? " oculta)" : " ocultas)") : ""));
+            btnElegirRc.setText("Actividades del Radioclub (" + n[0] + ")");
+            btnElegirRc.setToolTipText("Marca cuáles quieres ver en este ordenador (no se borra nada)" + (n[1] > 0 ? ". Ahora hay " + n[1] + " sin ver" : ""));
         };
         textoElegirRc.run();
         btnElegirRc.addActionListener(e -> {
@@ -9694,7 +9678,14 @@ public class LibroGuardiaUI extends JFrame {
             if (r == JOptionPane.YES_OPTION) radioclub.configurarSyncMisOrdenadores(this, op);
             return;
         }
-        radioclub.sincronizarOrdenadoresConVentana();
+        radioclub.sincronizarConVentana(true, false);
+    }
+
+    /** 2.43: Archivo → Sincronizar y el botón «⟳ Sincronizar»: todo lo que esté configurado en este ordenador. */
+    private void sincronizarTodo() {
+        boolean mio = operadorActual != null && !operadorActual.isBlank() && radioclub.syncOpActivo(), rc = radioclub.syncActivo();
+        if (!mio && !rc) { sincronizarContactosDesdeMenu(); return; }   // nada configurado: se ofrece configurar «mis ordenadores»
+        radioclub.sincronizarConVentana(mio, rc);
     }
 
     /** Botón "Sincronizar" del LOG Radioclub. */

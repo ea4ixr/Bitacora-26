@@ -1425,26 +1425,14 @@ class Radioclub {
         });
     }
 
-    /** Archivo → Sincronizar → Solo lo mío: contactos, actividades, QSL recibidas y diplomas recibidos, con ventana de progreso. */
-    void sincronizarOrdenadoresConVentana() {
+    /** 2.43: Archivo → Sincronizar: todo seguido, con ventana de progreso. Ya no abre después la de elegir actividades. */
+    void sincronizarConVentana(boolean mio, boolean rc) {
         java.util.List<java.util.function.Function<java.util.function.Consumer<String>, String>> pasos = new ArrayList<>();
-        pasosDeLoMio(pasos);
-        ventanaProgreso("Sincronizar lo mío · " + (app.operadorActual == null ? "" : app.operadorActual.trim()), PASOS_MIO, pasos, this::refrescarTrasSincronizar);
-    }
-
-    /** Archivo → Sincronizar → Solo el radioclub. 2.42: ya no abre después la ventana de elegir actividades (está en Ver actividades). */
-    void sincronizarRadioclubConVentana() {
-        java.util.List<java.util.function.Function<java.util.function.Consumer<String>, String>> pasos = new ArrayList<>();
-        pasoDelRadioclub(pasos);
-        ventanaProgreso("Sincronizar el radioclub", new String[]{"Todos los datos del radioclub"}, pasos, this::refrescarTrasSincronizar);
-    }
-
-    /** 2.42: Archivo → Sincronizar → Todo: lo mío y el radioclub, seguido. */
-    void sincronizarTodoConVentana() {
-        java.util.List<java.util.function.Function<java.util.function.Consumer<String>, String>> pasos = new ArrayList<>();
-        pasosDeLoMio(pasos);
-        pasoDelRadioclub(pasos);
-        ventanaProgreso("Sincronizar todo", new String[]{PASOS_MIO[0], PASOS_MIO[1], "Todos los datos del radioclub"}, pasos, this::refrescarTrasSincronizar);
+        java.util.List<String> nombres = new ArrayList<>();
+        if (mio) { pasosDeLoMio(pasos); nombres.addAll(java.util.List.of(PASOS_MIO)); }
+        if (rc) { pasoDelRadioclub(pasos); nombres.add("Todos los datos del radioclub"); }
+        if (pasos.isEmpty()) return;
+        ventanaProgreso("Sincronizar", nombres.toArray(new String[0]), pasos, this::refrescarTrasSincronizar);
     }
 
     /** 2.42: {actividades del radioclub que hay, cuántas no se ven en este ordenador}. */
@@ -1528,7 +1516,7 @@ class Radioclub {
         if (n == 0) return;
         JOptionPane.showMessageDialog(app, "Novedad: ahora eliges qué actividades del radioclub quieres ver en este ordenador.\n\n"
                         + "Las que desmarques desaparecen solo de aquí: en el ordenador del radioclub siguen\n"
-                        + "intactas y puedes volver a marcarlas cuando quieras (Actividades → Ver actividades).\n\n"
+                        + "intactas y puedes volver a marcarlas cuando quieras (Actividades → Gestionar Actividades → Actividades del Radioclub).\n\n"
                         + "No hace falta borrar ninguna actividad del radioclub: basta con desmarcarla.",
                 "Actividades del radioclub", JOptionPane.INFORMATION_MESSAGE);
         elegirActividadesRadioclub();

@@ -4883,11 +4883,11 @@ public class ControlEmisora {
         if (LibroGuardiaUI.PANTALLA_PEQUENA) gVfo.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
         for (JComponent c : LibroGuardiaUI.PANTALLA_PEQUENA
                 ? new JComponent[]{gBandas, (JComponent) Box.createVerticalStrut(8),
-                rotuloSeccion("VFO · SPLIT · RIT / XIT"), gVfo, (JComponent) Box.createVerticalStrut(8), gOffset,
+                grupoVfo = new GrupoVfo(rotuloSeccion("VFO · SPLIT · RIT / XIT"), gVfo, (JComponent) Box.createVerticalStrut(8), gOffset),
                 (JComponent) Box.createVerticalStrut(6)}
                 : new JComponent[]{rotuloSeccion("BANDA"), gBandas, (JComponent) Box.createVerticalStrut(5),
                 rotuloSeccion("MODO"), gModos, (JComponent) Box.createVerticalStrut(5),
-                rotuloSeccion("VFO · SPLIT · RIT / XIT"), gVfo, (JComponent) Box.createVerticalStrut(10), gOffset,
+                grupoVfo = new GrupoVfo(rotuloSeccion("VFO · SPLIT · RIT / XIT"), gVfo, (JComponent) Box.createVerticalStrut(10), gOffset),
                 (JComponent) Box.createVerticalStrut(6)}) {
             c.setAlignmentX(Component.LEFT_ALIGNMENT);
             radio.add(c);
@@ -4897,6 +4897,29 @@ public class ControlEmisora {
         new javax.swing.Timer(300, e -> refrescarFrontal()).start();
         refrescarFrontal();
         return radio;
+    }
+
+    /**
+     * 2.43: VFO, SPLIT, RIT y XIT solo se ven con la emisora conectada (sin CAT no hacen nada). Su sitio se queda reservado:
+     * si se quitara de verdad, la pantalla se descolocaría cada vez que se conecta y se desconecta.
+     */
+    private GrupoVfo grupoVfo;
+
+    private static final class GrupoVfo extends JPanel {
+        private boolean seVe = true;
+        GrupoVfo(JComponent... cs) {
+            setOpaque(false);
+            setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
+            for (JComponent c : cs) { c.setAlignmentX(Component.LEFT_ALIGNMENT); add(c); }
+        }
+        void ver(boolean si) {
+            if (seVe == si) return;
+            seVe = si;
+            if (getParent() != null) getParent().repaint();
+        }
+        @Override public void paint(Graphics g) { if (seVe) super.paint(g); }
+        @Override public boolean isOptimizedDrawingEnabled() { return seVe; }
+        @Override public boolean contains(int x, int y) { return seVe && super.contains(x, y); }   // escondido: ni clics ni ayudas
     }
 
     private JComboBox<String> cbBandaPeq, cbModoPeq;
@@ -4961,6 +4984,7 @@ public class ControlEmisora {
             String t = (banda.isEmpty() ? "—" : banda) + "  ·  " + (modo.isEmpty() ? "—" : modo);
             if (!t.equals(lblBandaModoLcd.getText())) lblBandaModoLcd.setText(t);
         }
+        if (grupoVfo != null) grupoVfo.ver(app.catConectado || reconectandoCat);   // 2.43
         if (ultimoCatVisto != app.catConectado) {
             ultimoCatVisto = app.catConectado;
             if (!reconectandoCat) rehacerPestanasEmisora();   // las pestañas de emisora solo con el CAT conectado
