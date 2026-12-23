@@ -352,6 +352,9 @@ final class EstiloB26 {
             if (l.getFont() instanceof javax.swing.plaf.UIResource) l.setFont(new Font("Arial", Font.PLAIN, 13));
             Color f = l.getForeground();
             if (f != null && GRISES.contains(f.getRGB() & 0xffffff)) l.setForeground(NOTA);
+            // Un texto de varias líneas no se puede estrechar: si no, al abrir se medía un instante en una columna mínima y la
+            // ventana salía con un hueco enorme (pasaba en «Bajar confirmaciones»)
+            if (l.getParent() != null && l.getParent().getLayout() instanceof GridBagLayout && l.getClientProperty("html") != null && !l.isMinimumSizeSet()) l.setMinimumSize(l.getPreferredSize());
         } else if ((c instanceof JCheckBox || c instanceof JRadioButton) && c.getFont() instanceof javax.swing.plaf.UIResource) c.setFont(new Font("Arial", Font.PLAIN, 13));
         else if (c instanceof JSlider s && s.getUI() instanceof javax.swing.plaf.metal.MetalSliderUI) { s.setUI(new ControlEmisora.DeslizadorEmisoraUI(s)); s.setOpaque(false); }
         else if (c instanceof JSplitPane s) {
