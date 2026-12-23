@@ -67,8 +67,17 @@ final class Utilidades {
         };
         d = new JDialog(app, nombre, false);
         d.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
-        c.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
-        d.setContentPane(c);
+        c.setBorder(BorderFactory.createEmptyBorder(10, 14, 4, 14));
+        final JDialog ventana = d;
+        JButton cerrar = new JButton("Cerrar");   // 2.45: como en todas las ventanas
+        cerrar.addActionListener(e -> ventana.dispose());
+        JPanel abajo = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 5));
+        abajo.setBorder(BorderFactory.createEmptyBorder(0, 9, 7, 9));
+        abajo.add(cerrar);
+        JPanel todo = new JPanel(new BorderLayout());
+        todo.add(c, BorderLayout.CENTER);
+        todo.add(abajo, BorderLayout.SOUTH);
+        d.setContentPane(todo);
         d.pack();
         Rectangle pant = app.getGraphicsConfiguration() != null ? app.getGraphicsConfiguration().getBounds() : new Rectangle(0, 0, 1366, 768);
         d.setSize(Math.min(d.getWidth(), pant.width - 40), Math.min(d.getHeight(), pant.height - 60));

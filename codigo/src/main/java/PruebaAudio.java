@@ -191,7 +191,7 @@ final class PruebaAudio {
         recibir.add(sc, BorderLayout.CENTER);
         JPanel pieRx = new JPanel(new BorderLayout());
         pieRx.add(lblVeredicto, BorderLayout.NORTH);
-        pieRx.add(new JLabel("<html><div style='width:560px;color:gray'>Para cambiar el nivel: " + dondeNivelRx(modelo) + "</div></html>"), BorderLayout.SOUTH);
+        pieRx.add(new JLabel("<html><div style='width:560px;color:#9fb0c9'>Para cambiar el nivel: " + dondeNivelRx(modelo) + "</div></html>"), BorderLayout.SOUTH);
         recibir.add(pieRx, BorderLayout.SOUTH);
 
         // ---- TRANSMITIR

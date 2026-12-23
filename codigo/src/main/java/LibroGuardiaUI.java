@@ -1777,6 +1777,7 @@ public class LibroGuardiaUI extends JFrame {
     String elegirGridEnMapa(Component padre, String gridActual, String qth) {
         Window ventana = SwingUtilities.getWindowAncestor(padre);
         JDialog d = new JDialog(ventana, "Elegir Grid en el mapa", Dialog.ModalityType.APPLICATION_MODAL);
+        ((JComponent) d.getContentPane()).setBorder(BorderFactory.createEmptyBorder(8, 12, 8, 12));
         MapaGrid mapa = new MapaGrid(gridActual);
         JLabel info = new JLabel("Busca tu ciudad o muévete por el mapa (rueda: acercar / alejar, arrastrar: mover) y pincha en tu QTH.");
         info.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
@@ -2674,6 +2675,7 @@ public class LibroGuardiaUI extends JFrame {
     /** Ventana "Información de la aplicación": quién la ha creado, a qué radioclub pertenece, enlaces y logotipos. */
     private void abrirVentanaAcercaDe() {
         JDialog dialogo = new JDialog(this, "Información de la aplicación", true);
+        dialogo.getRootPane().putClientProperty("b26.noVestir", true);   // tiene su propia cabecera
         // Sin botón "Cerrar": se cierra con la X de la ventana (o con la tecla Esc)
         dialogo.getRootPane().registerKeyboardAction(e -> dialogo.dispose(),
                 KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
@@ -2807,7 +2809,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.44";
+    static final String VERSION_APP = "2.45";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -8065,9 +8067,8 @@ public class LibroGuardiaUI extends JFrame {
         filaBotonesAct.setOpaque(false);
         filaBotonesAct.add(btnCrear);
         filaBotonesAct.add(btnCancelarAct);
-        gbc.gridy = y;
-        gbc.insets = new Insets(16, 4, 4, 4);
-        panel.add(filaBotonesAct, gbc);
+        filaBotonesAct.setBorder(BorderFactory.createEmptyBorder(8, 14, 12, 10));
+        dialogo.add(filaBotonesAct, BorderLayout.SOUTH);   // 2.45: abajo a la derecha, como en todas
 
         btnCrear.addActionListener(e -> {
             String nombreVisible = txtNombreActividad.getText().trim().toUpperCase();
@@ -12991,7 +12992,7 @@ public class LibroGuardiaUI extends JFrame {
                 panel.add(new JLabel("<html>\"<b>" + qth + "</b>\" existe en varios países.<br>¿Cuál es el QTH del corresponsal?</html>"),
                         BorderLayout.NORTH);
                 panel.add(new JScrollPane(listaVisual), BorderLayout.CENTER);
-                panel.add(new JLabel("<html><font color='gray'>Se recordará tu elección para la próxima vez.</font></html>"),
+                panel.add(new JLabel("<html><font color='#9fb0c9'>Se recordará tu elección para la próxima vez.</font></html>"),
                         BorderLayout.SOUTH);
                 int r = JOptionPane.showConfirmDialog(null, panel, "¿Dónde está " + qth + "?",
                         JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE);

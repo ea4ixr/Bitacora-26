@@ -1416,8 +1416,6 @@ class Radioclub {
                 anim.stop();
                 barra.repaint();
                 cerrar.setEnabled(true);
-                cerrar.setBackground(new Color(34, 139, 34));
-                cerrar.setForeground(Color.WHITE);
                 d.pack();
                 d.setSize(Math.max(480, d.getWidth()), d.getHeight());
                 if (alTerminar != null) alTerminar.run();
@@ -7261,6 +7259,7 @@ class Radioclub {
             l.setFont(l.getFont().deriveFont(Font.BOLD, 14f));
             l.setForeground(app.TEMA_AMBAR);
             l.setBorder(BorderFactory.createEmptyBorder(12, 0, 4, 0));
+            l.putClientProperty(EstiloB26.TITULO, true);
             return l;
         };
         // Franja ámbar con las esquinas redondeadas y texto negro: separa «lo mío» de «lo del radioclub».
@@ -7286,6 +7285,7 @@ class Radioclub {
             caja.setBorder(BorderFactory.createEmptyBorder(0, 0, 6, 0));   // el mismo hueco debajo de las dos
             caja.add(l, BorderLayout.CENTER);
             caja.setMaximumSize(new Dimension(Integer.MAX_VALUE, l.getPreferredSize().height + 6));
+            caja.putClientProperty(EstiloB26.SIN_FRANJA, true);   // esta ventana ya pone las suyas
             return caja;
         };
         java.util.function.Function<JComponent[], JPanel> fila = cs -> {
@@ -7335,6 +7335,7 @@ class Radioclub {
             poner.accept(fila.apply(new JComponent[]{rc}));
             poner.accept(nota.apply("Se guardan donde lo ha configurado el ordenador del radioclub: aquí no hay que poner ninguna carpeta."));
         }
+        EstiloB26.agrupar(p);
         JOptionPane.showMessageDialog(app, p, soloCopia ? "Copia de seguridad" : "Subir Diplomas", JOptionPane.PLAIN_MESSAGE);
     }
 
@@ -7463,7 +7464,7 @@ class Radioclub {
             g.gridx = 1; g.weightx = 1; p.add((Component) filas[i][1], g);
         }
         g.gridy = filas.length; g.gridx = 0; g.gridwidth = 2;
-        JLabel nota = new JLabel("<html><span style='color:gray'>Solo hace falta <b>una vez</b>: el enlace de la carpeta de actividades entera (" + nombreRaiz + "), no el de cada actividad.<br>"
+        JLabel nota = new JLabel("<html><span style='color:#9fb0c9'>Solo hace falta <b>una vez</b>: el enlace de la carpeta de actividades entera (" + nombreRaiz + "), no el de cada actividad.<br>"
                 + "<b style='color:#ffb733'>El enlace hay que copiarlo desde la web de Google Drive (drive.google.com)</b>, no desde la carpeta del ordenador.<br>"
                 + "En drive.google.com: botón derecho en " + nombreRaiz + " → Compartir → «Cualquiera con el enlace» → Copiar enlace.<br>"
                 + "Al elegir la actividad se usa su subcarpeta. Los diplomas se descargan de vuestro Drive: no se guardan en bitacora26.es.</span><br><br>"
@@ -7965,6 +7966,7 @@ class Radioclub {
                 l.setFont(l.getFont().deriveFont(Font.BOLD, 14f));
                 l.setForeground(app.TEMA_AMBAR);
                 l.setBorder(BorderFactory.createEmptyBorder(14, 0, 4, 0));
+                l.putClientProperty(EstiloB26.TITULO, true);
                 return l;
             };
             java.util.function.Consumer<JComponent> poner = comp -> {
@@ -8172,10 +8174,11 @@ class Radioclub {
             // Contraseña del radioclub
             JLabel tClave = tituloRC.apply("Contraseña del radioclub");
             poner.accept(tClave);
-            zonaClaveRC.setMaximumSize(new Dimension(Integer.MAX_VALUE, zonaClaveRC.getPreferredSize().height));
+            zonaClaveRC.setMaximumSize(new Dimension(Integer.MAX_VALUE, zonaClaveRC.getPreferredSize().height + 14));
             poner.accept(zonaClaveRC);
             seguir.accept(tClave, zonaClaveRC);
             pGestion.add(Box.createVerticalGlue());
+            EstiloB26.agrupar(pGestion);
         }
         final boolean poderRC = tienePoderRadioclub();   // el PC Radioclub o un Super Admin
         zonaClaveRC.setVisible(poderRC || chkEsRC.isSelected());

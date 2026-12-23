@@ -2579,6 +2579,7 @@ class VentanaDigitales extends JFrame {
     // ------------------------------------------------------------------ ajustes
     private void abrirAjustes() {
         JDialog d = new JDialog(this, "Ajustes de DIGITALES", true);
+        d.getRootPane().putClientProperty("b26.noVestir", true);   // panel de trabajo: se queda como está
         JPanel raiz = new JPanel(new GridBagLayout());
         GridBagConstraints rg = new GridBagConstraints();
         rg.fill = GridBagConstraints.BOTH;

@@ -66,7 +66,7 @@ final class ConfigAudio {
             y++;
         }
         g.gridx = 0; g.gridy = y; g.gridwidth = 3;
-        p.add(new JLabel("<html><span style='color:gray'>Entrada: lo que llega de la emisora. Salida: lo que se transmite.<br>"
+        p.add(new JLabel("<html><span style='color:#9fb0c9'>Entrada: lo que llega de la emisora. Salida: lo que se transmite.<br>"
                 + "Canal: Mono (los dos juntos), Izquierdo, Derecho o Automático (en la entrada, el que más suena; en la salida, por los dos).<br>"
                 + "Lo usa WSPR. DIGITALES (FT8, FT4, RTTY) tiene los suyos en su ventana de Ajustes.</span></html>"), g);
 

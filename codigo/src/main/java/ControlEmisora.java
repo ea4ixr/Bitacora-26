@@ -372,7 +372,7 @@ public class ControlEmisora {
         };
         pintarLista.run();
         // Cada emisora como una tarjeta (como en el boceto): antena, nombre, «OmniRig · Rig N», EN USO / ACTIVA y lápiz
-        final Color FONDO_PASO = new Color(36, 50, 74), FONDO_TARJ = new Color(27, 38, 56), BORDE = new Color(62, 80, 108), SUAVE = new Color(169, 186, 211);
+        final Color FONDO_PASO = LibroGuardiaUI.TEMA_FONDO, FONDO_TARJ = new Color(27, 38, 56), BORDE = new Color(62, 80, 108), SUAVE = new Color(169, 186, 211);
         jl.setBackground(FONDO_PASO);
         jl.setFixedCellHeight(58);
         jl.setCellRenderer((list, valor, idx, elegida, foco) -> {
@@ -582,8 +582,7 @@ public class ControlEmisora {
         lbB2.setForeground(new Color(190, 200, 215));
         JButton btnAnadirMia = new JButton("Añadir mi emisora");
         btnAnadirMia.setFont(new Font("Arial", Font.BOLD, 14));
-        btnAnadirMia.setBackground(app.TEMA_AMBAR);
-        btnAnadirMia.setForeground(new Color(27, 20, 4));
+        EstiloB26.principal(btnAnadirMia);
         btnAnadirMia.addActionListener(e -> {
             EmisoraConfig nueva = asistenteEmisora(dialogo, lista);
             if (nueva == null) return;
@@ -608,7 +607,7 @@ public class ControlEmisora {
         gb.gridy = 1; gb.insets = new Insets(2, 24, 4, 24); bienvenida.add(lbB2, gb);
         gb.gridy = 2; gb.insets = new Insets(14, 24, 14, 24); bienvenida.add(btnAnadirMia, gb);
         gb.gridy = 3; gb.insets = new Insets(14, 24, 4, 24); gb.anchor = GridBagConstraints.WEST; bienvenida.add(lbB3, gb);
-        gb.gridy = 4; gb.insets = new Insets(18, 24, 14, 24); gb.anchor = GridBagConstraints.CENTER; bienvenida.add(btnCerrarVacia, gb);
+        gb.gridy = 4; gb.insets = new Insets(18, 14, 12, 14); gb.anchor = GridBagConstraints.SOUTHEAST; gb.weightx = 1; gb.weighty = 1; bienvenida.add(btnCerrarVacia, gb);
         CardLayout cartasEm = new CardLayout();
         JPanel centroEm = new JPanel(cartasEm);
         centroEm.add(sp, "LISTA");
@@ -645,8 +644,8 @@ public class ControlEmisora {
             @Override protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(new Color(36, 50, 74));
-                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 16, 16);
+                g2.setColor(EstiloB26.LINEA);   // 2.45: recuadro fino, como en todas las ventanas
+                g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 14, 14);
                 g2.dispose();
             }
         };
@@ -2306,7 +2305,7 @@ public class ControlEmisora {
     }
 
     /** Dibujo de los deslizadores como en la propuesta: pista oscura, relleno ámbar y botón claro. */
-    private static class DeslizadorEmisoraUI extends javax.swing.plaf.basic.BasicSliderUI {
+    static class DeslizadorEmisoraUI extends javax.swing.plaf.basic.BasicSliderUI {
         DeslizadorEmisoraUI(JSlider s) { super(s); }
         @Override protected Dimension getThumbSize() { return new Dimension(12, 16); }
         @Override public void paintFocus(Graphics g) { }

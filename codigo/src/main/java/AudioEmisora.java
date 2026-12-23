@@ -246,7 +246,7 @@ final class AudioEmisora {
             g.gridy = y++; g.fill = GridBagConstraints.NONE; p.add(btnProbar, g);
             if (!esLaDeUso) { g.gridy = y++; p.add(notaProbar, g); }
             g.gridy = y++; g.fill = GridBagConstraints.HORIZONTAL;
-            p.add(new JLabel("<html><span style='color:gray'>Elige la tarjeta de sonido que va a ESTA emisora (la de la propia emisora,<br>"
+            p.add(new JLabel("<html><span style='color:#9fb0c9'>Elige la tarjeta de sonido que va a ESTA emisora (la de la propia emisora,<br>"
                     + "normalmente «USB Audio CODEC», o la del interfaz externo). Cada emisora guarda la suya:<br>"
                     + "al cambiar de emisora en uso, cambia sola. Lo usan DIGITALES (FT8, FT4, RTTY), CW, WSPR y la cascada de audio.<br>"
                     + "Canal: Mono, Izquierdo, Derecho o Automático (en la entrada, el que más suena; en la salida, por los dos).</span></html>"), g);

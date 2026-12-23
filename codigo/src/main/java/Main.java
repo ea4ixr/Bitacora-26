@@ -197,7 +197,7 @@ public class Main {
 
         // === LANZAR INTERFAZ GRAFICA ===
         // Todas las ventanas con la barra de título y el marco de Bitácora 26 (antes de crear ninguna)
-        try { VentanasB26.instalar(); } catch (Throwable t) { System.err.println("Barra propia no disponible: " + t.getMessage()); }
+        try { EstiloB26.instalar(); VentanasB26.instalar(); } catch (Throwable t) { System.err.println("Barra propia no disponible: " + t.getMessage()); }
         if (Boolean.getBoolean("b26.diagnostico")) vigilarLentitud();
         javax.swing.SwingUtilities.invokeLater(() -> {
             LibroGuardiaUI ventana = new LibroGuardiaUI();

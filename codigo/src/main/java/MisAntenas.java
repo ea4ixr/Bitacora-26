@@ -266,7 +266,7 @@ final class MisAntenas {
         spLista.setPreferredSize(new Dimension(210, 300));
         JButton bAnadir = new JButton("Añadir"), bQuitar = new JButton("Quitar");
         JPanel izq = new JPanel(new BorderLayout(0, 6));
-        JLabel tIzq = new JLabel("MIS ANTENAS");
+        JLabel tIzq = new JLabel("Lista");
         tIzq.setFont(new Font("Arial", Font.BOLD, 12));
         tIzq.setForeground(LibroGuardiaUI.TEMA_AMBAR);
         izq.add(tIzq, BorderLayout.NORTH);
