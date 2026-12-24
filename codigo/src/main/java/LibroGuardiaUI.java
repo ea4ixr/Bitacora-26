@@ -101,7 +101,7 @@ public class LibroGuardiaUI extends JFrame {
     private JButton btnCatToggle;
 
     /** 2.39: el botón «Conectar CAT» de los avisos de la cascada (sin CAT no hay cascada). */
-    void pulsarConectarCat() { if (btnCatToggle != null && !catConectado) btnCatToggle.doClick(); }
+    void pulsarConectarCat() { if (btnCatToggle != null && !catConectado && !conectandoCat) btnCatToggle.doClick(); }
     private JButton btnOperador;
 
     JTextField txtIndicativo;
@@ -1270,7 +1270,7 @@ public class LibroGuardiaUI extends JFrame {
         // Al arrancar: si hay una emisora en uso y activa (Configurar Emisoras), el CAT se conecta solo (un único intento)
         javax.swing.Timer catAlArrancar = new javax.swing.Timer(1500, e -> {
             ControlEmisora.EmisoraConfig enUso = cat.emisoraActiva();
-            if (catConectado || enUso == null || !enUso.activa) return;
+            if (catConectado || conectandoCat || enUso == null || !enUso.activa) return;
             if ("0".equals(ConfigApp.get("CAT_AUTO_ARRANQUE", "1"))) return;   // Mis emisoras: sin conectar al abrir
             conexionAutomatica = true;
             lblEstado.setText("Conectando el CAT con " + enUso.nombre + "…");
@@ -4020,6 +4020,14 @@ public class LibroGuardiaUI extends JFrame {
     void alternarConexionCat() {
         final boolean automatica = conexionAutomatica;
         conexionAutomatica = false;
+        if (conectandoCat && !catConectado) {   // 2.48: se estaba mirando si contesta y se ha vuelto a pulsar: se deja
+            cat.sesionCat++;
+            conectandoCat = false;
+            cat.registroCat("Conexión del CAT cancelada");
+            botonCat("Conectar CAT", false);
+            actualizarEstado();
+            return;
+        }
         if (!catConectado && !cat.avisoSinEmisoraHecho) {
             ControlEmisora.EmisoraConfig enUso = cat.emisoraActiva();
             if (enUso == null || !enUso.activa) {
@@ -4049,10 +4057,18 @@ public class LibroGuardiaUI extends JFrame {
             // Emisora con conexión directa: Bitácora 26 habla con ella por su puerto, sin OmniRig
             ControlEmisora.EmisoraConfig emDirecta = cat.emisoraActiva();
             if (emDirecta != null && emDirecta.directa()) {
-                hiloCat = new Thread(() -> conectarCatDirecto(emDirecta, automatica, miSesion), "CatDirecto");
+                conectandoCat = true;   // 2.48
+                botonCat("Conectando…", false);
+                Thread anterior = hiloCat;
+                hiloCat = new Thread(() -> {
+                    // que la conexión de antes haya soltado su puerto (al desconectar y volver a conectar enseguida)
+                    if (anterior != null && anterior.isAlive()) try { anterior.join(3000); } catch (InterruptedException e) { return; }
+                    conectarCatDirecto(emDirecta, automatica, miSesion);
+                }, "CatDirecto");
                 hiloCat.start();
                 return;
             }
+            cat.olvidarPreparada();
             hiloCat = new Thread(() -> {
                 ComThread.InitSTA();
                 ActiveXComponent[] omniSoltar = new ActiveXComponent[1];
@@ -4211,57 +4227,81 @@ public class LibroGuardiaUI extends JFrame {
         });
     }
 
-    /** CAT directo (sin OmniRig): abre el puerto de la emisora, espera a que conteste y la va leyendo. */
-    private void conectarCatDirecto(ControlEmisora.EmisoraConfig em, boolean automatica, int miSesion) {
+    /** 2.48: se está mirando si la emisora contesta (el CAT aún no está conectado). Si se pulsa el botón entonces, se deja. */
+    static volatile boolean conectandoCat = false;
+
+    private void botonCat(String texto, boolean conectado) {
+        btnCatToggle.setText(texto);
+        btnCatToggle.setBackground(conectado ? new Color(200, 0, 0) : new Color(0, 150, 0));
+    }
+
+    /** 2.48: no ha contestado ninguna: se dice cuáles se han probado y por qué no han podido ser. */
+    private void avisarQueNoContesta(ControlEmisora.EmisoraConfig pedida, java.util.List<String> fallos, boolean automatica) {
+        botonCat("Conectar CAT", false);
+        actualizarEstado();
+        boolean variasProbadas = fallos.size() > 1, noContesta = fallos.isEmpty() || fallos.get(0).endsWith(": no contesta");
+        String porque = fallos.isEmpty() ? "" : fallos.get(0).replaceFirst("^.*?\\): ", "");
+        if (automatica) {
+            avisarFalloCatAutomatico(variasProbadas ? "no contesta ninguna:\n  • " + String.join("\n  • ", fallos)
+                    : noContesta ? "la emisora no contesta por " + pedida.donde() : porque);
+            return;
+        }
+        String texto = variasProbadas ? "No contesta ninguna emisora:\n\n  • " + String.join("\n  • ", fallos)
+                        + "\n\nEnciende la que quieras usar, mira que tenga el cable puesto y vuelve a pulsar «Conectar CAT».\n\n"
+                        + "Si sigue sin funcionar, pulsa «Enviar informe del fallo» y lo revisamos."
+                : noContesta ? "La emisora no contesta por " + pedida.donde() + ".\n\n"
+                        + "Revisa que esté encendida y con el cable puesto, y que la velocidad sea la de su menú.\n"
+                        + "En Mi Estación → Mis emisoras → Editar, el botón «Buscar velocidad y probar» lo comprueba.\n\n"
+                        + "Si sigue sin funcionar, pulsa «Enviar informe del fallo» y lo revisamos."
+                : "No se pudo conectar con la emisora por " + (pedida.red() ? "la red (" + pedida.ipRed() + ")" : pedida.puerto) + ".\n\n" + porque
+                        + "\n\nSi no sabes por qué, pulsa «Enviar informe del fallo» y lo revisamos.";
+        Object[] op = {"Aceptar", "Enviar informe del fallo"};
+        int r = JOptionPane.showOptionDialog(this, texto, "CAT sin conectar", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, op, op[0]);
+        if (r == 1) cat.enviarInformeCat(this);
+    }
+
+    /**
+     * CAT directo (sin OmniRig): abre el puerto de la emisora, espera a que conteste y la va leyendo.
+     * 2.48: si la pedida no contesta (apagada…), se conecta a la primera de las demás que sí lo haga (ControlEmisora.conectarConLaQueConteste).
+     */
+    private void conectarCatDirecto(ControlEmisora.EmisoraConfig pedida, boolean automatica, int miSesion) {
         RigDirecto rig = null;
-        String donde = em.donde();   // 2.27: «COM3 a 19200 baudios» o «la red (192.168.1.50)»
+        ControlEmisora.EmisoraConfig em = pedida;
         try {
             long t0 = System.currentTimeMillis();
-            cat.registroCat("Conectando el CAT directo (sin OmniRig): " + em.modelo + " por " + donde + "…");
-            if (em.red()) {   // 2.27: por red (WiFi o cable de red)
-                SwingUtilities.invokeLater(() -> lblEstado.setText("Conectando con la emisora por la red (" + em.ipRed() + ")…"));
-                rig = RigDirecto.abrirRed(em.modelo, em.ipRed(), em.puertoRed(), ControlEmisora.usuarioRed(em), ControlEmisora.contrasenaRed(em),
-                        t -> SwingUtilities.invokeLater(() -> lblEstado.setText("Red: " + t)));
-            } else {
-                RigDirecto.AVISOS = !"NO".equalsIgnoreCase(ConfigApp.get("CAT_AVISOS", "SI"));   // 2.47
-                rig = RigDirecto.abrir(em.modelo, em.puerto, em.baudios);
-            }
-            catConectado = true;
-            boolean contesta = false;
-            for (int i = 0; i < (automatica ? 20 : 10) && miSesion == cat.sesionCat && catConectado; i++) {
-                if (rig.contesta()) { contesta = true; break; }
-                Thread.sleep(500);
-            }
-            if (miSesion != cat.sesionCat || !catConectado) return;   // el usuario pulsó el botón mientras tanto
-            if (!contesta) {
-                catConectado = false;
+            cat.registroCat("Conectando el CAT directo (sin OmniRig): " + pedida.modelo + " por " + pedida.donde() + "…");
+            if (pedida.red()) SwingUtilities.invokeLater(() -> lblEstado.setText("Conectando con la emisora por la red (" + pedida.ipRed() + ")…"));   // 2.27
+            RigDirecto.AVISOS = !"NO".equalsIgnoreCase(ConfigApp.get("CAT_AVISOS", "SI"));   // 2.47
+            ControlEmisora.Conexion con = cat.conectarConLaQueConteste(pedida, automatica, () -> miSesion == cat.sesionCat && !Thread.currentThread().isInterrupted(),
+                    t -> SwingUtilities.invokeLater(() -> { if (miSesion == cat.sesionCat) lblEstado.setText(t); }));
+            rig = con.rig();
+            em = con.em();
+            if (miSesion != cat.sesionCat || Thread.interrupted()) return;   // el usuario pulsó el botón mientras tanto
+            if (rig == null) {
+                conectandoCat = false;
                 cat.sesionCat++;
-                cat.registroCat("CAT directo: la emisora no contesta por " + donde);
-                String det = "la emisora no contesta por " + donde;
-                SwingUtilities.invokeLater(() -> {
-                    if (automatica) { avisarFalloCatAutomatico(det); return; }
-                    Object[] op = {"Aceptar", "Enviar informe del fallo"};
-                    int r = JOptionPane.showOptionDialog(this,
-                            "La emisora no contesta por " + donde + ".\n\n"
-                                    + "Revisa que esté encendida y con el cable puesto, y que la velocidad sea la de su menú.\n"
-                                    + "En Mi Estación → Mis emisoras → Editar, el botón «Buscar velocidad y probar» lo comprueba.\n\n"
-                                    + "Si sigue sin funcionar, pulsa «Enviar informe del fallo» y lo revisamos.",
-                            "CAT sin conectar", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, op, op[0]);
-                    if (r == 1) cat.enviarInformeCat(this);
-                    btnCatToggle.setText("Conectar CAT");
-                    btnCatToggle.setBackground(new Color(0, 150, 0));
-                    actualizarEstado();
-                });
+                cat.registroCat("CAT directo: no contesta ninguna emisora " + con.fallos());
+                SwingUtilities.invokeLater(() -> avisarQueNoContesta(pedida, con.fallos(), automatica));
                 return;
             }
+            final ControlEmisora.EmisoraConfig conectada = em;
+            boolean otra = conectada != pedida;
+            if (otra) SwingUtilities.invokeAndWait(() -> { if (miSesion == cat.sesionCat) cat.quedarseCon(conectada); });   // sus mandos, antes de empezar a leerla
+            if (miSesion != cat.sesionCat) return;
             RigDirecto.actual = rig;
-            cat.registroCat("CAT directo conectado (conexión " + miSesion + ") en " + (System.currentTimeMillis() - t0) + " ms · " + em.modelo + " por " + donde);
+            catConectado = true;
+            conectandoCat = false;
+            cat.registroCat("CAT directo conectado (conexión " + miSesion + ") en " + (System.currentTimeMillis() - t0) + " ms · " + em.modelo + " por " + em.donde()
+                    + (otra ? " · en lugar de la " + pedida.nombre + ", que no contesta" : ""));
             SwingUtilities.invokeLater(() -> { if (cat.esFt891EnUso()) cat.marcarVfo(false); });
             cat.iniciarLecturaEmisora(rigSeleccionado, miSesion);
             SwingUtilities.invokeLater(() -> {
-                btnCatToggle.setText("Desconectar CAT");
-                btnCatToggle.setBackground(new Color(200, 0, 0));
-                lblEstado.setText(em.red() ? "CAT conectado por la red (" + em.ipRed() + ")" : "CAT Conectado directo a la emisora (" + em.puerto + ")");
+                if (miSesion != cat.sesionCat) return;
+                botonCat("Desconectar CAT", true);
+                lblEstado.setText((otra ? "La " + pedida.nombre + " no contesta · " : "")
+                        + (conectada.red() ? "CAT conectado por la red (" + conectada.ipRed() + ")" : otra ? "CAT conectado a la " + conectada.nombre + " (" + conectada.puerto + ")"
+                        : "CAT Conectado directo a la emisora (" + conectada.puerto + ")"));
+                if (otra) cat.avisarOtraEmisora(pedida, conectada);
             });
             long sinRespuestaDesde = 0;
             while (catConectado && miSesion == cat.sesionCat) {
@@ -4286,21 +4326,15 @@ public class LibroGuardiaUI extends JFrame {
             }
         } catch (InterruptedException ignored) {
         } catch (Throwable e) {
-            cat.registroCat("CAT directo: no se pudo conectar por " + donde + ": " + e.getMessage());
-            catConectado = false;
-            String msg = e.getMessage();
-            SwingUtilities.invokeLater(() -> {
-                if (automatica) { avisarFalloCatAutomatico(msg); return; }
-                Object[] op = {"Aceptar", "Enviar informe del fallo"};
-                int r = JOptionPane.showOptionDialog(this,
-                        "No se pudo conectar con la emisora por " + (em.red() ? "la red (" + em.ipRed() + ")" : em.puerto) + ".\n\n" + msg
-                                + "\n\nSi no sabes por qué, pulsa «Enviar informe del fallo» y lo revisamos.",
-                        "Error CAT", JOptionPane.DEFAULT_OPTION, JOptionPane.ERROR_MESSAGE, null, op, op[0]);
-                if (r == 1) cat.enviarInformeCat(this);
-                btnCatToggle.setText("Conectar CAT");
-                btnCatToggle.setBackground(new Color(0, 150, 0));
-                actualizarEstado();
-            });
+            cat.registroCat("CAT directo: no se pudo conectar por " + em.donde() + ": " + e);
+            if (miSesion == cat.sesionCat) {
+                catConectado = false;
+                conectandoCat = false;
+                cat.sesionCat++;
+                ControlEmisora.EmisoraConfig cual = em;
+                String linea = cual.nombre + " (" + cual.puerto + "): " + (e.getMessage() == null ? e.toString() : e.getMessage());
+                SwingUtilities.invokeLater(() -> avisarQueNoContesta(cual, java.util.List.of(linea), automatica));
+            }
         } finally {
             if (rig != null) {
                 try { Thread.sleep(150); } catch (InterruptedException ignored) { }   // que salga la última orden (RX)
@@ -11269,7 +11303,7 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     /** Convierte fecha (dd/MM/yyyy) y hora (HH:mm) entre UTC y hora local. aLocal=true: UTC a local; false: local a UTC. */
-    private String[] convertirFechaHora(String fecha, String hora, boolean aLocal) {
+    String[] convertirFechaHora(String fecha, String hora, boolean aLocal) {
         try {
             java.time.LocalDateTime t = java.time.LocalDateTime.of(
                     LocalDate.parse(fecha.trim(), FMT_FECHA_UI), LocalTime.parse(hora.trim(), FMT_HORA_UI));

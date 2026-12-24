@@ -262,16 +262,19 @@ final class AudioEmisora {
             // lo que ya se haya cambiado en los desplegables no se pierde: se vuelve a poner después
             String[] elegidos = {elegido(combos[0]), ConfigAudio.codigoCanal(combos[1]), elegido(combos[2]), ConfigAudio.codigoCanal(combos[3])};
             boolean tocado = !elegidos[0].equals(entradaDe(e)) || !elegidos[2].equals(salidaDe(e));
-            ControlEmisora.actual.usarEmisora(e);
-            rellenar.run();
-            if (tocado) {
-                for (int[] par : new int[][]{{0, 0}, {2, 2}}) {
-                    JComboBox<String> c = combos[par[0]];
-                    String v = elegidos[par[1]];
-                    if (v.isEmpty()) c.setSelectedIndex(0); else c.setSelectedItem(v);
+            btnUsar.setEnabled(false);
+            btnUsar.setText("Buscando…");
+            ControlEmisora.actual.usarEmisora(p, e, si -> {   // 2.48: si no contesta, se sigue con la de ahora
+                rellenar.run();
+                if (tocado) {
+                    for (int[] par : new int[][]{{0, 0}, {2, 2}}) {
+                        JComboBox<String> c = combos[par[0]];
+                        String v = elegidos[par[1]];
+                        if (v.isEmpty()) c.setSelectedIndex(0); else c.setSelectedItem(v);
+                    }
                 }
-            }
-            aviso.setText("Ahora está en uso la " + e.nombre + ". Ya puedes probar su audio.");
+                if (si) aviso.setText("Ahora está en uso la " + e.nombre + ". Ya puedes probar su audio.");
+            });
         });
         rellenar.run();
         String titulo = recienAnadida ? "Audio de la emisora nueva" : "Configurar audio";

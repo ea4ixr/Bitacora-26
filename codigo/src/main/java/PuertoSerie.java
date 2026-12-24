@@ -165,6 +165,14 @@ class PuertoSerie implements AutoCloseable {   // 2.27: no final, para la conexi
 
     boolean vivo() { return !cerrado && proceso.isAlive(); }
 
+    /** 2.48: lo suelta en el acto, sin esperar a lo que quede por mandar (una emisora apagada tiene el cable parado y tardaba segundos). */
+    void cerrarYa() {
+        if (proceso == null) { close(); return; }   // por red: se despide como siempre
+        cerrado = true;
+        proceso.destroyForcibly();
+        try { proceso.waitFor(2, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+    }
+
     private void linea(String l) throws IOException {
         entrada.write(l);
         entrada.write('\n');

@@ -76,7 +76,7 @@ public class ControlEmisora {
     static volatile ControlEmisora actual;
     boolean catConectado() { return app.catConectado; }
     /** 2.29: «Conectar CAT» desde «Probar el audio» (lo mismo que el botón de la ventana principal). */
-    void conectarCat() { if (!app.catConectado) SwingUtilities.invokeLater(app::alternarConexionCat); }
+    void conectarCat() { if (!app.catConectado && !app.conectandoCat) SwingUtilities.invokeLater(app::alternarConexionCat); }
     boolean transmitiendoAhora() { return emisoraTransmitiendo; }
     boolean bandaCB() { return esBandaCB(); }
 
@@ -484,10 +484,22 @@ public class ControlEmisora {
         btnUsar.addActionListener(e -> {
             int i = jl.getSelectedIndex();
             if (i < 0) { JOptionPane.showMessageDialog(dialogo, "Elige primero una emisora de la lista."); return; }
-            activa[0] = i;
             if (!lista.get(i).activa) { lista.get(i).activa = true; guardarEmisoras(lista); }
-            aplicarEmisoraActiva(dialogo, i, lista.get(i));
-            pintarLista.run();
+            Runnable usar = () -> {
+                activa[0] = i;
+                aplicarEmisoraActiva(dialogo, i, lista.get(i));
+                pintarLista.run();
+            };
+            if (!sePuedeMirarAntes(i, lista.get(i))) { usar.run(); return; }
+            // 2.48: primero se mira si contesta; la de ahora no se suelta hasta entonces
+            String antes = btnUsar.getText();
+            btnUsar.setEnabled(false);
+            btnUsar.setText("Buscando…");
+            mirarSiContesta(dialogo, lista.get(i), si -> {
+                btnUsar.setEnabled(true);
+                btnUsar.setText(antes);
+                if (si) usar.run(); else pintarLista.run();
+            });
         });
         btnCerrar.addActionListener(e -> dialogo.dispose());
         jl.addMouseListener(new MouseAdapter() {
@@ -634,7 +646,9 @@ public class ControlEmisora {
         pie[0] = pieEmisoras;
         verVacia.run();
         dialogo.setLocationRelativeTo(app);
+        alCambiarEnUso = () -> { activa[0] = LibroGuardiaUI.ConfigApp.getInt("EMISORA_ACTIVA", -1); pintarLista.run(); };   // 2.48
         dialogo.setVisible(true);
+        alCambiarEnUso = null;
         rehacerPestanasEmisora();   // al cerrar: una pestaña por cada emisora activa
     }
 
@@ -1890,10 +1904,11 @@ public class ControlEmisora {
         modeloRig = null;
         Thread espera = new Thread(() -> {
             try { if (anterior != null) anterior.join(3000); Thread.sleep(400); } catch (InterruptedException ignored) { }
-            SwingUtilities.invokeLater(() -> { if (!app.catConectado) app.alternarConexionCat(); });   // conectar
+            SwingUtilities.invokeLater(() -> { if (!app.catConectado && !app.conectandoCat) app.alternarConexionCat(); });   // conectar
             try { Thread.sleep(3000); } catch (InterruptedException ignored) { }
             soltarOmni.countDown();   // la conexión nueva ya tiene OmniRig abierto
             try { Thread.sleep(3000); } catch (InterruptedException ignored) { }
+            for (int k = 0; k < 100 && app.conectandoCat; k++) try { Thread.sleep(200); } catch (InterruptedException ignored) { }   // 2.48: si aún está buscando una que conteste
             SwingUtilities.invokeLater(() -> {
                 reconectandoCat = false;
                 if (!app.catConectado) rehacerPestanasEmisora();   // no se pudo conectar: fuera pestañas
@@ -1953,6 +1968,7 @@ public class ControlEmisora {
                 estiloPestana(t);
                 t.setToolTipText(em.modelo + (em.directa() ? " · directa por " + em.puerto : " · Rig " + em.rig + " de OmniRig"));
                 final int indice = i;
+                t.putClientProperty("indice", i);   // 2.48
                 t.addActionListener(e -> seleccionarPestanaEmisora(indice));
                 togglesEmisora.add(t);
                 if (i == enUso) elegido = t;
@@ -1976,22 +1992,44 @@ public class ControlEmisora {
         pestanasEmisoras.repaint();
     }
 
-    /** 2.28: «Usar» en Configurar audio: pasa a usar esta emisora (como al pulsar su pestaña, sin cambiar lo que se ve). */
-    void usarEmisora(EmisoraConfig e) {
+    /** 2.28: «Usar» en Configurar audio: pasa a usar esta emisora (como al pulsar su pestaña, sin cambiar lo que se ve). alAcabar: true si ha podido ser. */
+    void usarEmisora(Component padre, EmisoraConfig e, java.util.function.Consumer<Boolean> alAcabar) {
         java.util.List<EmisoraConfig> lista = cargarEmisoras();
         for (int i = 0; i < lista.size(); i++) {
-            if (lista.get(i).nombre.equals(e.nombre)) {
-                aplicarEmisoraActiva(app, i, lista.get(i));
-                rehacerPestanasEmisora();
-                return;
-            }
+            if (!lista.get(i).nombre.equals(e.nombre)) continue;
+            int n = i;
+            if (!sePuedeMirarAntes(n, lista.get(n))) { usarla(n); alAcabar.accept(true); return; }
+            mirarSiContesta(padre, lista.get(n), si -> { if (si) usarla(n); alAcabar.accept(si); });   // 2.48
+            return;
         }
+        alAcabar.accept(false);
+    }
+    private void usarla(int indice) {
+        aplicarEmisoraActiva(app, indice, cargarEmisoras().get(indice));
+        rehacerPestanasEmisora();
     }
 
     /** Al pulsar la pestaña de una emisora: se pasa a comunicar con ella y se ven sus mandos. */
     private void seleccionarPestanaEmisora(int indice) {
         java.util.List<EmisoraConfig> lista = cargarEmisoras();
         if (indice < 0 || indice >= lista.size()) return;
+        intentoCambio++;   // 2.48: si se estaba buscando otra, ya no
+        EmisoraConfig pulsada = lista.get(indice);
+        if (!sePuedeMirarAntes(indice, pulsada)) { cambiarDeEmisora(indice, lista); return; }
+        // 2.48: primero se mira si contesta; la de ahora no se suelta hasta entonces
+        boolean seVeiaEmisora = panelEmisoraActual != null && panelEmisoraActual.isVisible();
+        lblBuscando.setText("<html><div style='text-align:center'>Buscando la <b>" + pulsada.nombre + "</b><br>por " + pulsada.donde() + "…</div></html>");
+        cartasDerecha.show(contenidoDerecha, "BUSCANDO");
+        mirarSiContesta(app, pulsada, si -> {
+            boolean seSigueMirando = lblBuscando.isVisible();   // false si mientras tanto se ha ido al MAPA
+            if (!si) { if (seSigueMirando) verPestanaEnUso(seVeiaEmisora); return; }
+            cambiarDeEmisora(indice, cargarEmisoras());
+            if (!seSigueMirando) { tabMapa.setSelected(true); cartasDerecha.show(contenidoDerecha, "MAPA"); }
+        });
+    }
+
+    /** Pasa a la emisora de esa pestaña y enseña sus mandos. */
+    private void cambiarDeEmisora(int indice, java.util.List<EmisoraConfig> lista) {
         if (indice != LibroGuardiaUI.ConfigApp.getInt("EMISORA_ACTIVA", -1) || lista.get(indice).rig != app.rigSeleccionado) {
             aplicarEmisoraActiva(app, indice, lista.get(indice));
             // 2.29: con la cascada abierta, la primera vez con esta emisora sale Configurar cascada
@@ -2001,6 +2039,254 @@ public class ControlEmisora {
         }
         cartasDerecha.show(contenidoDerecha, "EMISORA");
     }
+
+    // ============= 2.48: SE CONECTA A LA EMISORA QUE ESTÁ ENCENDIDA Y CONTESTA =============
+    // Javier, 24-dic-2026: al pinchar en la pestaña de la TS-870, que estaba apagada, se perdía la FT-891, que funcionaba, y se quedaba
+    // elegida la apagada. Ahora la que funciona no se suelta hasta que la otra contesta; y al conectar, si la elegida no contesta, se
+    // prueban las demás emisoras activas (con conexión directa) y se queda la que conteste.
+
+    /** Cómo ha acabado la conexión: la que contesta y de qué emisora es. Si rig es null, por qué no ha podido ser (una línea por emisora probada). */
+    record Conexion(EmisoraConfig em, RigDirecto rig, java.util.List<String> fallos) { }
+
+    private volatile int intentoCambio = 0;
+    private volatile String ultimaBuena = "";          // la última que ha funcionado: es la primera que se prueba si falla la elegida
+    private RigDirecto preparada;                      // conexión ya abierta y contestando, lista para usarla
+    private String preparadaDe = "";
+    private JLabel lblBuscando;
+
+    private static RigDirecto abrirConexion(EmisoraConfig e, java.util.function.Consumer<String> avance) throws Exception {
+        RigDirecto.AVISOS = !"NO".equalsIgnoreCase(LibroGuardiaUI.ConfigApp.get("CAT_AVISOS", "SI"));   // 2.47
+        return e.red() ? RigDirecto.abrirRed(e.modelo, e.ipRed(), e.puertoRed(), usuarioRed(e), contrasenaRed(e), t -> avance.accept("Red: " + t))
+                : RigDirecto.abrir(e.modelo, e.puerto, e.baudios);
+    }
+
+    /** ¿Contesta? Espera como mucho «ms» (una emisora encendida contesta en menos de medio segundo). */
+    private static boolean esperar(RigDirecto r, long ms, java.util.function.BooleanSupplier seguir) {
+        long fin = System.currentTimeMillis() + ms;
+        while (seguir.getAsBoolean()) {
+            if (r.contesta()) return true;
+            if (System.currentTimeMillis() > fin) return false;
+            try { Thread.sleep(40); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
+        }
+        return false;
+    }
+
+    /** Abre la conexión con esta emisora y espera a que conteste. Devuelve la conexión, ya contestando; o null (y suelta el puerto). */
+    private static RigDirecto siContesta(EmisoraConfig e, long ms, java.util.function.BooleanSupplier seguir, String[] porque) {
+        RigDirecto r = null;
+        try {
+            r = abrirConexion(e, t -> { });
+            if (esperar(r, ms, seguir)) return r;
+            porque[0] = "no contesta";
+        } catch (Throwable ex) {
+            porque[0] = ex.getMessage() == null ? ex.toString() : ex.getMessage();
+        }
+        if (seguir.getAsBoolean()) registroCat("CAT directo: la " + e.nombre + " (" + e.modelo + ") por " + e.donde() + ": " + porque[0]);
+        if (r != null) r.soltar();
+        return null;
+    }
+
+    private static java.util.List<String> copia(java.util.List<String> l) { synchronized (l) { return new ArrayList<>(l); } }
+
+    private static String lineaDeFallo(EmisoraConfig e, String porque) { return e.nombre + " (" + (e.red() ? "red" : e.puerto) + "): " + porque; }
+
+    /** Las demás emisoras activas con conexión directa; primero, la última que funcionó. */
+    private java.util.List<EmisoraConfig> otrasParaProbar(EmisoraConfig pedida) {
+        java.util.List<EmisoraConfig> r = new ArrayList<>();
+        for (EmisoraConfig e : cargarEmisoras()) if (e.activa && e.directa() && !firmaConexion(e).equals(firmaConexion(pedida))) r.add(e);
+        r.sort(java.util.Comparator.comparing(e -> !e.nombre.equals(ultimaBuena)));
+        return r;
+    }
+
+    /**
+     * Conecta con la emisora pedida y, si no contesta (apagada, sin cable…), con la primera de las demás que lo haga. Lo llama el hilo del CAT.
+     * Con una sola emisora, todo es como siempre: se la espera 5 segundos (10 al abrir el programa).
+     */
+    Conexion conectarConLaQueConteste(EmisoraConfig pedida, boolean automatica, java.util.function.BooleanSupplier seguir, java.util.function.Consumer<String> avance) {
+        RigDirecto lista = tomarPreparada(pedida);
+        if (lista != null) { ultimaBuena = pedida.nombre; return new Conexion(pedida, lista, java.util.List.of()); }
+        java.util.List<EmisoraConfig> otras = otrasParaProbar(pedida);
+        java.util.List<String> fallos = java.util.Collections.synchronizedList(new ArrayList<>());
+        RigDirecto suya = null;
+        String porque = "no contesta";
+        try {
+            suya = abrirConexion(pedida, avance);
+        } catch (Throwable ex) {
+            porque = ex.getMessage() == null ? ex.toString() : ex.getMessage();
+            registroCat("CAT directo: no se pudo conectar con la " + pedida.nombre + " por " + pedida.donde() + ": " + porque);
+        }
+        long fin = System.currentTimeMillis() + (automatica ? 10_000 : 5_000);
+        if (suya != null && esperar(suya, otras.isEmpty() ? fin - System.currentTimeMillis() : 1200, seguir)) {
+            ultimaBuena = pedida.nombre;
+            return new Conexion(pedida, suya, copia(fallos));
+        }
+        fallos.add(lineaDeFallo(pedida, porque));
+        if (otras.isEmpty() || !seguir.getAsBoolean()) {
+            if (suya != null) suya.soltar();
+            return new Conexion(pedida, null, copia(fallos));
+        }
+        // Las demás, todas a la vez (cada puerto por su lado), sin dejar de escuchar a la pedida por si solo iba despacio
+        registroCat("CAT directo: la " + pedida.nombre + " no contesta; se prueban las demás: " + otras.stream().map(e -> e.nombre).toList());
+        avance.accept("La " + pedida.nombre + " no contesta. Buscando otra emisora encendida…");
+        Map<String, java.util.List<EmisoraConfig>> porPuerto = new java.util.LinkedHashMap<>(), luego = new java.util.LinkedHashMap<>();
+        for (EmisoraConfig e : otras) (suya != null && e.puerto.equalsIgnoreCase(pedida.puerto) ? luego : porPuerto).computeIfAbsent(e.puerto.toUpperCase(), k -> new ArrayList<>()).add(e);
+        Conexion otra = probarALaVez(new ArrayList<>(porPuerto.values()), suya, fin, seguir, fallos);
+        if (otra == null && suya != null && suya.contesta()) otra = new Conexion(pedida, suya, copia(fallos));
+        if (suya != null && (otra == null || otra.rig() != suya)) suya.soltar();
+        if (otra == null && !luego.isEmpty() && seguir.getAsBoolean()) {   // las que van en el mismo cable que la pedida, cuando ya está libre
+            try { Thread.sleep(300); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            otra = probarALaVez(new ArrayList<>(luego.values()), null, 0, seguir, fallos);
+        }
+        if (otra != null) ultimaBuena = otra.em().nombre;
+        return otra != null ? otra : new Conexion(pedida, null, copia(fallos));
+    }
+
+    /** Prueba varias a la vez (un hilo por puerto). Devuelve la que contesta (si son varias, la que va antes en la lista), «suya» si contesta ella, o null. */
+    private static Conexion probarALaVez(java.util.List<java.util.List<EmisoraConfig>> puertos, RigDirecto suya, long finSuya, java.util.function.BooleanSupplier seguir,
+                                         java.util.List<String> fallos) {
+        java.util.concurrent.atomic.AtomicBoolean basta = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicReferenceArray<Conexion> bien = new java.util.concurrent.atomic.AtomicReferenceArray<>(puertos.size());
+        java.util.concurrent.atomic.AtomicIntegerArray hecho = new java.util.concurrent.atomic.AtomicIntegerArray(puertos.size());
+        java.util.function.BooleanSupplier sigue = () -> !basta.get() && seguir.getAsBoolean();
+        for (int k = 0; k < puertos.size(); k++) {
+            int n = k;
+            Thread t = new Thread(() -> {
+                try {
+                    for (EmisoraConfig e : puertos.get(n)) {
+                        if (!sigue.getAsBoolean()) return;
+                        String[] pq = {""};
+                        RigDirecto r = siContesta(e, 2500, sigue, pq);
+                        if (r == null) { fallos.add(lineaDeFallo(e, pq[0])); continue; }
+                        synchronized (basta) {
+                            if (!basta.get()) { bien.set(n, new Conexion(e, r, copia(fallos))); return; }
+                        }
+                        r.cerrar();   // ya no hacía falta
+                        return;
+                    }
+                } finally { hecho.set(n, 1); }
+            }, "ProbarEmisora-" + puertos.get(n).get(0).puerto);
+            t.setDaemon(true);
+            t.start();
+        }
+        Conexion elegida = null;
+        long primera = 0, tope = System.currentTimeMillis() + 12_000;   // por si alguna se queda sin decir ni que sí ni que no (por red)
+        boolean mia = false;
+        while (seguir.getAsBoolean() && elegida == null && !mia) {
+            if (suya != null && suya.contesta()) { mia = true; break; }
+            boolean todas = true;
+            for (int k = 0; k < puertos.size() && elegida == null; k++) {
+                Conexion c = bien.get(k);
+                if (c != null) { if (primera == 0) primera = System.currentTimeMillis(); elegida = c; }
+                else if (hecho.get(k) == 0) {
+                    todas = false;
+                    if (primera == 0 || System.currentTimeMillis() - primera < 700) break;   // una que va antes todavía puede contestar
+                }
+            }
+            if (elegida == null) for (int k = 0; k < puertos.size(); k++) if (bien.get(k) != null && primera == 0) primera = System.currentTimeMillis();
+            if (elegida != null || System.currentTimeMillis() > tope || todas && (suya == null || System.currentTimeMillis() > finSuya)) break;
+            try { Thread.sleep(40); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+        }
+        synchronized (basta) { basta.set(true); }
+        for (int k = 0; k < puertos.size(); k++) {   // las que también contestaban, se cierran
+            Conexion c = bien.get(k);
+            if (c != null && c != elegida) cerrarAparte(c.rig());
+        }
+        return elegida;
+    }
+
+    private static void cerrarAparte(RigDirecto r) {
+        Thread t = new Thread(r::cerrar, "CerrarEmisora");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Se va a conectar por OmniRig: la que se había dejado preparada ya no hace falta. */
+    synchronized void olvidarPreparada() {
+        if (preparada != null) cerrarAparte(preparada);
+        preparada = null;
+    }
+    private synchronized RigDirecto tomarPreparada(EmisoraConfig e) {
+        RigDirecto r = preparada;
+        preparada = null;
+        if (r == null) return null;
+        if (preparadaDe.equals(firmaConexion(e)) && r.contesta()) return r;
+        cerrarAparte(r);
+        return null;
+    }
+    private synchronized void dejarPreparada(EmisoraConfig e, RigDirecto r) {
+        if (preparada != null) cerrarAparte(preparada);
+        preparada = r;
+        preparadaDe = firmaConexion(e);
+    }
+
+    /** ¿Se puede mirar si la otra contesta sin soltar la de ahora? Con el CAT conectado y cada una en su cable. */
+    private boolean sePuedeMirarAntes(int indice, EmisoraConfig nueva) {
+        EmisoraConfig enUso = emisoraActiva();
+        return app.catConectado && indice != LibroGuardiaUI.ConfigApp.getInt("EMISORA_ACTIVA", -1) && enUso != null && enUso.directa() && nueva.directa()
+                && !nueva.puerto.equalsIgnoreCase(enUso.puerto);
+    }
+
+    /**
+     * Mira si la otra emisora contesta, sin soltar la que se usa. Si contesta, su conexión queda preparada (la coge conectarConLaQueConteste).
+     * Si no, se dice, y se sigue con la de ahora. Si mientras tanto se pulsa otra pestaña o se desconecta el CAT, no se dice nada.
+     */
+    private void mirarSiContesta(Component padre, EmisoraConfig nueva, java.util.function.Consumer<Boolean> luego) {
+        int intento = ++intentoCambio, sesion = sesionCat;
+        EmisoraConfig deAhora = emisoraActiva();
+        java.util.function.BooleanSupplier seguir = () -> intento == intentoCambio && sesion == sesionCat && app.catConectado;
+        Thread t = new Thread(() -> {
+            String[] porque = {""};
+            RigDirecto r = siContesta(nueva, 2500, seguir, porque);
+            SwingUtilities.invokeLater(() -> {
+                if (!seguir.getAsBoolean()) {
+                    if (r != null) cerrarAparte(r);
+                    if (intento == intentoCambio) luego.accept(false);
+                    return;
+                }
+                if (r != null) { dejarPreparada(nueva, r); luego.accept(true); return; }
+                luego.accept(false);
+                Object[] op = {"Aceptar", "Enviar informe del fallo"};
+                int q = JOptionPane.showOptionDialog(padre, (porque[0].equals("no contesta") ? "La " + nueva.nombre + " no contesta.\n¿Está encendida y con el cable puesto?"
+                                : "La " + nueva.nombre + " no contesta:\n" + porque[0] + ".") + "\n\nSigues conectado a la " + (deAhora == null ? "de antes" : deAhora.nombre) + ".",
+                        nueva.nombre, JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, op, op[0]);
+                if (q == 1) enviarInformeCat(padre);
+            });
+        }, "ComprobarEmisora");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Vuelve a la pestaña de la emisora que se usa (o al mapa, si es lo que se veía). */
+    private void verPestanaEnUso(boolean emisora) {
+        int enUso = LibroGuardiaUI.ConfigApp.getInt("EMISORA_ACTIVA", -1);
+        for (JToggleButton t : togglesEmisora) if (emisora && Integer.valueOf(enUso).equals(t.getClientProperty("indice"))) {
+            t.setSelected(true);
+            cartasDerecha.show(contenidoDerecha, "EMISORA");
+            return;
+        }
+        tabMapa.setSelected(true);
+        cartasDerecha.show(contenidoDerecha, "MAPA");
+    }
+
+    /** Pasa a ser esta la emisora que se usa (la conexión ya está hecha): se guarda y se montan sus mandos y su pestaña. */
+    void quedarseCon(EmisoraConfig e) {
+        java.util.List<EmisoraConfig> lista = cargarEmisoras();
+        for (int i = 0; i < lista.size(); i++) {
+            if (!lista.get(i).nombre.equals(e.nombre) || !firmaConexion(lista.get(i)).equals(firmaConexion(e))) continue;
+            app.rigSeleccionado = e.rig;
+            LibroGuardiaUI.ConfigApp.putInt("RIG_SELECCIONADO", e.rig);
+            guardarEmisoraActiva(i);
+            reconstruirPanelEmisora();
+            rehacerPestanasEmisora();
+            if (lblModeloEmisora != null) lblModeloEmisora.setText("");
+            if (alCambiarEnUso != null) alCambiarEnUso.run();
+            return;
+        }
+    }
+    private Runnable alCambiarEnUso;   // la ventana «Mis emisoras», mientras está abierta
+
+    /** Se ha conectado a otra porque la elegida no contestaba: que se vea también arriba, junto a BANDA. */
+    void avisarOtraEmisora(EmisoraConfig pedida, EmisoraConfig conectada) { avisoCtrl("La " + pedida.nombre + " no contesta: conectada la " + conectada.nombre); }
 
     // ======================= CONTROL DE LA EMISORA (OmniRig) =======================
     // Valores de OmniRig (los mismos en la v1 y en la v2)
@@ -4963,6 +5249,13 @@ public class ControlEmisora {
         JPanel canales = crearPanelCanales();
         canales.setPreferredSize(new Dimension(tamMapa.width, 10));
         contenido.add(canales, "CANALES");
+        lblBuscando = new JLabel("", SwingConstants.CENTER);   // 2.48: mientras se mira si la emisora de esa pestaña contesta
+        lblBuscando.setOpaque(true);
+        lblBuscando.setBackground(new Color(15, 24, 38));
+        lblBuscando.setForeground(app.TEMA_TEXTO);
+        lblBuscando.setFont(new Font("Arial", Font.PLAIN, 14));
+        lblBuscando.setBorder(BorderFactory.createLineBorder(app.TEMA_LINEA));
+        contenido.add(lblBuscando, "BUSCANDO");
         cartasDerecha = cartas;
         contenidoDerecha = contenido;
 

@@ -243,21 +243,28 @@ public class GeneradorDiplomaUI extends JFrame {
         JButton btnBuscarDestino = new JButton("Examinar…");
         btnBuscarAdi.addActionListener(ignored -> seleccionarArchivoLog(txtAdi));
         btnBuscarDestino.addActionListener(ignored -> seleccionarCarpeta(txtDestino));
-        JPanel arriba = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6));
-        arriba.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, new Color(62, 80, 108)));
-        arriba.add(new JLabel("Generador de diplomas ·"));
-        arriba.add(txtActivacion);
-        arriba.add(new JLabel("  LOG:"));
-        arriba.add(txtAdi);
-        arriba.add(btnBuscarAdi);
-        arriba.add(new JLabel("  Guardar en:"));
-        arriba.add(txtDestino);
-        arriba.add(btnBuscarDestino);
+        // 2.48: la fila se reparte el ancho que haya (antes, en las pantallas pequeñas, el final se cortaba)
+        JPanel arriba = new JPanel(new GridBagLayout());
+        arriba.setBorder(BorderFactory.createEmptyBorder(10, 14, 2, 14));
+        GridBagConstraints ga = new GridBagConstraints();
+        ga.gridy = 0;
+        ga.fill = GridBagConstraints.HORIZONTAL;
+        Object[][] filaArriba = {{new JLabel("Actividad:"), 0}, {txtActivacion, 6}, {new JLabel("LOG:"), 16}, {txtAdi, 6}, {btnBuscarAdi, 6},
+                {new JLabel("Guardar en:"), 16}, {txtDestino, 6}, {btnBuscarDestino, 6}};
+        for (Object[] x : filaArriba) {
+            ga.insets = new Insets(0, (Integer) x[1], 0, 0);
+            ga.weightx = x[0] instanceof JTextField ? 1 : 0;
+            if (x[0] instanceof JTextField t) t.setColumns(8);   // lo mínimo: crecen con la ventana
+            arriba.add((Component) x[0], ga);
+        }
+        txtActivacion.setToolTipText("Nombre de la actividad: sale en el nombre de los archivos");
+        txtActivacion.setCaretPosition(0);   // si no cabe entero, que se vea el principio
         add(arriba, BorderLayout.NORTH);
 
         panelDiseno = new PanelDiseno();
         panelDiseno.setLayout(null);
-        panelDiseno.setBorder(BorderFactory.createEtchedBorder());
+        panelDiseno.setBorder(EstiloB26.esquinas());
+        EstiloB26.noTocar(panelDiseno);   // las letras y los colores del diploma son los del diseño
 
         // Los campos de siempre (sus casillas ya no se ven: se ocultan con el ojo de la lista)
         JPanel panelVisibilidad = new JPanel(new GridBagLayout());
@@ -299,8 +306,10 @@ public class GeneradorDiplomaUI extends JFrame {
         spinPosY = new JSpinner(new SpinnerNumberModel(0, -5000, 10000, 1));
         spinAnchoCaja = new JSpinner(new SpinnerNumberModel(200, 10, 10000, 1));
         spinAltoCaja = new JSpinner(new SpinnerNumberModel(40, 10, 10000, 1));
-        for (JSpinner sp : new JSpinner[]{spinTamano, spinTransparencia, spinRadio, spinPosX, spinPosY, spinAnchoCaja, spinAltoCaja, spinOpacidad})
+        for (JSpinner sp : new JSpinner[]{spinTamano, spinTransparencia, spinRadio, spinPosX, spinPosY, spinAnchoCaja, spinAltoCaja, spinOpacidad}) {
             ((JSpinner.DefaultEditor) sp.getEditor()).getTextField().setColumns(4);
+            EstiloB26.numero(sp);
+        }
         chkSombra.setOpaque(false);
         txtTextoEl.getDocument().addDocumentListener(new DocumentListener() {
             private void cambio() { aplicarTextoElegido(); }
@@ -317,7 +326,7 @@ public class GeneradorDiplomaUI extends JFrame {
         filaLetra.add(filaPaso(cbFuente, spinTamano));
         filaLetra.add(filaPaso(new JLabel("Color del texto:"), btnColorTexto));
         filaLetra.setAlignmentX(Component.LEFT_ALIGNMENT);
-        filaLetra.setMaximumSize(new Dimension(310, filaLetra.getPreferredSize().height));
+        filaLetra.setMaximumSize(new Dimension(ANCHO_PASOS, filaLetra.getPreferredSize().height));
         filaEstilo = filaPaso(cbEstilo, chkSombra);
         filaFondoEl = filaPaso(btnColorFondo, new JLabel("Transparencia %:"), spinTransparencia);
         filaSombraImg = filaPaso(chkSombraImg);
@@ -325,10 +334,9 @@ public class GeneradorDiplomaUI extends JFrame {
         JPanel filaBotonesEl = filaPaso(btnFrente, btnAlFondo, btnBorrarEl);
         for (JButton b : new JButton[]{btnFrente, btnAlFondo, btnBorrarEl, btnColorTexto, btnColorFondo}) b.setMargin(new Insets(2, 8, 2, 8));
         JPanel paso3 = paso("3 · El elemento elegido", lblCampoSeleccionado, filaTextoEl, filaLetra, filaEstilo, filaFondoEl, filaSombraImg,
-                filaPaso(new JLabel("Esquinas:"), spinRadio),
                 filaPaso(new JLabel("X:"), spinPosX, new JLabel("Y:"), spinPosY),
                 filaPaso(new JLabel("Ancho:"), spinAnchoCaja, new JLabel("Alto:"), spinAltoCaja),
-                filaPaso(new JLabel("Opacidad %:"), spinOpacidad),
+                filaPaso(new JLabel("Esquinas:"), spinRadio, new JLabel("Opacidad %:"), spinOpacidad),
                 filaBotonesEl);
 
         // ---- Paso 2: qué sale en el diploma
@@ -352,7 +360,7 @@ public class GeneradorDiplomaUI extends JFrame {
         btnConfigurarColores.setMargin(new Insets(2, 8, 2, 8));
         btnConfigurarColores.addActionListener(e -> mostrarDialogoColores());
         JPanel paso2 = paso("2 · Qué sale en el diploma", listaElementos,
-                filaPaso(bAddTexto, bAddImagen), filaPaso(bAddRecuadro), filaPaso(cbDato, bAddDato),
+                filaPaso(bAddTexto, bAddImagen, bAddRecuadro), filaPaso(cbDato, bAddDato),
                 filaPaso(chkColoresAutomaticos, btnConfigurarColores));
 
         // ---- Paso 1: fondo
@@ -368,28 +376,36 @@ public class GeneradorDiplomaUI extends JFrame {
 
         JPanel izquierda = new JPanel();
         izquierda.setLayout(new BoxLayout(izquierda, BoxLayout.Y_AXIS));
-        izquierda.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 4));
-        for (JPanel pp : new JPanel[]{paso1, paso2, paso3}) { pp.setAlignmentX(Component.LEFT_ALIGNMENT); izquierda.add(pp); izquierda.add(Box.createVerticalStrut(8)); }
+        izquierda.setBorder(BorderFactory.createEmptyBorder(8, 14, 2, 6));
+        for (JPanel pp : new JPanel[]{paso1, paso2, paso3}) { pp.setAlignmentX(Component.LEFT_ALIGNMENT); if (pp != paso1) izquierda.add(Box.createVerticalStrut(6)); izquierda.add(pp); }
         JPanel izqArriba = new JPanel(new BorderLayout());
         izqArriba.add(izquierda, BorderLayout.NORTH);
         JScrollPane spIzq = new JScrollPane(izqArriba, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         spIzq.setBorder(null);
         spIzq.getVerticalScrollBar().setUnitIncrement(16);
-        spIzq.setPreferredSize(new Dimension(330, 500));
+        spIzq.setPreferredSize(new Dimension(ANCHO_PASOS + 36, 500));
         add(spIzq, BorderLayout.WEST);
 
         // ---- Centro: el diploma, y debajo la ayuda y la hora
         JPanel centro = new JPanel(new BorderLayout());
-        centro.setBorder(BorderFactory.createEmptyBorder(8, 4, 4, 8));
+        centro.setBorder(BorderFactory.createEmptyBorder(8, 4, 4, 14));
         centro.add(panelDiseno, BorderLayout.CENTER);
-        JPanel pie = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
-        JLabel ayuda = new JLabel("Pincha para elegir · arrastra con el botón izquierdo para mover · nodos o rueda para el tamaño · doble clic en un texto para escribir ·");
+        JPanel pie = new JPanel(new BorderLayout(10, 0));
+        pie.setBorder(BorderFactory.createEmptyBorder(6, 2, 2, 0));
+        JLabel ayuda = new JLabel("Pincha para elegir · arrastra con el botón izquierdo para mover · nodos o rueda para el tamaño · doble clic en un texto para escribir");
         ayuda.setFont(ayuda.getFont().deriveFont(11f));
         ayuda.setForeground(new Color(169, 186, 211));
-        pie.add(ayuda);
-        pie.add(new JLabel("Hora:"));
+        ayuda.setToolTipText(ayuda.getText());   // en las pantallas pequeñas no cabe entero
+        ayuda.setMinimumSize(new Dimension(10, 16));
+        pie.add(ayuda, BorderLayout.CENTER);
+        historial = new Deshacer(getRootPane(), () -> Deshacer.aTexto(exportarConfiguracion()), this::ponerDiseno, () -> arrastrandoAhora || editorAbierto != null);   // 2.48
+        JPanel pieDer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        pieDer.add(historial.bDeshacer);
+        pieDer.add(historial.bRehacer);
+        pieDer.add(new JLabel("  Hora:"));
         cbHoraDiploma.setToolTipText("Hora que se imprime en el diploma: UTC o LOCAL");
-        pie.add(cbHoraDiploma);
+        pieDer.add(cbHoraDiploma);
+        pie.add(pieDer, BorderLayout.EAST);
         centro.add(pie, BorderLayout.SOUTH);
         add(centro, BorderLayout.CENTER);
 
@@ -408,11 +424,25 @@ public class GeneradorDiplomaUI extends JFrame {
         btnVistaReal.addActionListener(e -> cambiarVistaReal());
         txtLog = new JTextArea(2, 50);
         txtLog.setEditable(false);
-        JScrollPane scrollLog = new JScrollPane(txtLog);
-        scrollLog.setBorder(BorderFactory.createTitledBorder("Consola"));
+        txtLog.setLineWrap(true);
+        txtLog.setWrapStyleWord(true);
+        JScrollPane scrollLog = new JScrollPane(txtLog, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        EstiloB26.marco(scrollLog);
+        txtLog.setToolTipText("Consola: lo que va haciendo el programa");
+        JLabel lblConsola = new JLabel("Consola");
+        lblConsola.setForeground(new Color(159, 176, 201));
         JPanel abajo = new JPanel(new BorderLayout(8, 0));
-        abajo.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, new Color(62, 80, 108)), BorderFactory.createEmptyBorder(4, 8, 6, 8)));
-        abajo.add(scrollLog, BorderLayout.CENTER);
+        abajo.setBorder(BorderFactory.createEmptyBorder(4, 14, 8, 8));
+        abajo.add(lblConsola, BorderLayout.WEST);
+        // De alto, dos líneas justas (si no, se ve un trozo de la de arriba)
+        scrollLog.setPreferredSize(new Dimension(300, 2 * txtLog.getFontMetrics(txtLog.getFont()).getHeight() + 10));
+        scrollLog.setMinimumSize(scrollLog.getPreferredSize());
+        JPanel cajaLog = new JPanel(new GridBagLayout());
+        GridBagConstraints gl = new GridBagConstraints();
+        gl.weightx = 1;
+        gl.fill = GridBagConstraints.HORIZONTAL;
+        cajaLog.add(scrollLog, gl);
+        abajo.add(cajaLog, BorderLayout.CENTER);
         JPanel botonesAbajo = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 8));
         botonesAbajo.add(btnVistaReal); botonesAbajo.add(btnAceptarDip); botonesAbajo.add(btnGenerar);
         abajo.add(botonesAbajo, BorderLayout.EAST);
@@ -456,7 +486,37 @@ public class GeneradorDiplomaUI extends JFrame {
 
         rellenarLista();
         seleccionarCampo("CALL");
+        EstiloB26.ventana(this, "Generador de diplomas");   // 2.48: la franja, los campos y las listas, como en las demás ventanas
+        btnBorrarEl.setBackground(EstiloB26.ROJO);
+        btnBorrarEl.setForeground(new Color(255, 217, 212));
+        addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowOpened(java.awt.event.WindowEvent e) { SwingUtilities.invokeLater(historial::empezar); }   // con el diseño ya cargado
+            @Override public void windowClosed(java.awt.event.WindowEvent e) { historial.parar(); }
+        });
         ajustarTamanoVentana();
+    }
+
+    // ===================== 2.48: DESHACER Y REHACER (Ctrl+Z y Ctrl+Y) =====================
+    private Deshacer historial;
+    private boolean arrastrandoAhora = false;
+    private Runnable editorAbierto = null;   // cierra, sin cambiar nada, el campo donde se escribe dentro del diploma
+
+    /** Deja el diploma como estaba en ese paso, y elige lo que haya vuelto. */
+    private void ponerDiseno(String texto) {
+        java.util.Set<String> antes = new HashSet<>(camposMap.keySet());
+        aplicarConfiguracion(Deshacer.aBase64(texto), false);
+        String vuelve = null;
+        for (String id : orden) if (!antes.contains(id)) vuelve = id;
+        if (vuelve != null) seleccionarCampo(vuelve);
+        else if (idCampoSeleccionado == null || !camposMap.containsKey(idCampoSeleccionado)) ningunoElegido();
+        panelDiseno.repaint();
+    }
+
+    private void ningunoElegido() {
+        idCampoSeleccionado = null;
+        rellenarLista();
+        lblCampoSeleccionado.setText("Elige algo en la lista o pincha en el diploma");
+        panelDiseno.repaint();
     }
 
     /** La ventana se abre con el tamaño que necesita para que no se corte nada; si no cabe en la pantalla, maximizada. */
@@ -464,7 +524,7 @@ public class GeneradorDiplomaUI extends JFrame {
         Rectangle pantalla = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
         pack();
         Dimension pref = getSize();
-        int w = Math.max(1600, pref.width + 20), h = Math.max(1000, pref.height + 20);   // con esto se ve todo el panel de propiedades
+        int w = Math.max(1600, pref.width + 20), h = Math.max(1036, pref.height + 20);   // con esto se ve todo el panel de propiedades
         if (w <= pantalla.width && h <= pantalla.height) {
             setSize(w, h);
             setLocationRelativeTo(null);
@@ -760,20 +820,15 @@ public class GeneradorDiplomaUI extends JFrame {
     private final JButton btnFrente = new JButton("Al frente"), btnAlFondo = new JButton("Al fondo"), btnBorrarEl = new JButton("Borrar");
     private final JButton btnVistaReal = new JButton("Vista previa con un contacto real");
 
-    /** Un paso de la izquierda: caja oscura con su título en ámbar. */
+    /** Un paso de la izquierda: recuadro con su título en ámbar, como en las demás ventanas (2.48). */
+    private static final int ANCHO_PASOS = 330;
     private JPanel paso(String titulo, JComponent... cs) {
         JPanel p = new JPanel();
         p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
-        p.setBackground(new Color(36, 50, 74));
-        p.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
-        JLabel t = new JLabel(titulo);
-        t.setFont(t.getFont().deriveFont(Font.BOLD, 13f));
-        t.setForeground(LibroGuardiaUI.TEMA_AMBAR);
-        t.setAlignmentX(Component.LEFT_ALIGNMENT);
-        t.setBorder(BorderFactory.createEmptyBorder(0, 0, 6, 0));
-        p.add(t);
+        p.setOpaque(false);
+        p.setBorder(new EstiloB26.Recuadro(titulo));
         for (JComponent c : cs) { c.setAlignmentX(Component.LEFT_ALIGNMENT); p.add(c); }
-        p.setMaximumSize(new Dimension(310, Integer.MAX_VALUE));
+        p.setMaximumSize(new Dimension(ANCHO_PASOS, Integer.MAX_VALUE));
         return p;
     }
 
@@ -782,7 +837,7 @@ public class GeneradorDiplomaUI extends JFrame {
         f.setOpaque(false);
         for (JComponent c : cs) f.add(c);
         f.setAlignmentX(Component.LEFT_ALIGNMENT);
-        f.setMaximumSize(new Dimension(310, f.getPreferredSize().height));
+        f.setMaximumSize(new Dimension(ANCHO_PASOS, f.getPreferredSize().height));
         return f;
     }
 
@@ -798,7 +853,17 @@ public class GeneradorDiplomaUI extends JFrame {
         }
     }
 
-    /** Lista del paso 2: «Datos del contacto» y «Añadido por ti», con el ojo (ver / ocultar) y el lápiz. */
+    /** Un botoncito de una fila de la lista (ojo, lápiz o papelera). */
+    private static JLabel botoncito(EstiloB26.Dibujo d, Color c, String ayuda, Runnable que) {
+        JLabel l = new JLabel(new EstiloB26.Icono(d, c));
+        l.setToolTipText(ayuda);
+        l.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        l.setBorder(BorderFactory.createEmptyBorder(0, 3, 0, 3));
+        l.addMouseListener(new MouseAdapter() { @Override public void mousePressed(MouseEvent e) { if (SwingUtilities.isLeftMouseButton(e)) que.run(); } });
+        return l;
+    }
+
+    /** Lista del paso 2: «Datos del contacto» y «Añadido por ti», con el ojo (ver / ocultar), el lápiz y la papelera. */
     private void rellenarLista() {
         listaElementos.removeAll();
         for (int g = 0; g < 2; g++) {
@@ -816,52 +881,47 @@ public class GeneradorDiplomaUI extends JFrame {
             for (String id : ids) {
                 PropiedadesCampo p = camposMap.get(id);
                 boolean sel = id.equals(idCampoSeleccionado);
-                JPanel fila = new JPanel(new BorderLayout());
-                fila.setBackground(sel ? LibroGuardiaUI.TEMA_AMBAR : new Color(36, 50, 74));
-                fila.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
-                fila.setMaximumSize(new Dimension(290, 24));
+                JPanel fila = new JPanel(new BorderLayout()) {
+                    @Override protected void paintComponent(Graphics g0) {
+                        if (!sel) return;
+                        Graphics2D g = (Graphics2D) g0.create();
+                        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                        g.setColor(LibroGuardiaUI.TEMA_AMBAR);
+                        g.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
+                        g.dispose();
+                    }
+                };
+                fila.setOpaque(false);
+                fila.setBorder(BorderFactory.createEmptyBorder(1, 7, 1, 3));
+                fila.setMaximumSize(new Dimension(ANCHO_PASOS, 24));
                 fila.setAlignmentX(Component.LEFT_ALIGNMENT);
                 Color fg = sel ? new Color(27, 38, 56) : new Color(232, 238, 248);
                 JLabel nom = new JLabel(nombreElemento(id));
                 nom.setForeground(fg);
                 if (!p.visible) nom.setText("<html><s>" + nom.getText() + "</s></html>");
-                JLabel ojo = new JLabel(p.visible ? "👁" : "–"), lapiz = new JLabel(" ✎");
-                ojo.setForeground(fg); lapiz.setForeground(fg);
-                ojo.setToolTipText("Ver u ocultar en el diploma");
-                ojo.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-                ojo.addMouseListener(new MouseAdapter() {
-                    @Override public void mousePressed(MouseEvent e) {
-                        p.visible = !p.visible;
-                        if (p.chkVisible != null) p.chkVisible.setSelected(p.visible);
-                        p.label.setVisible(p.visible);
-                        seleccionarCampo(id);
-                        panelDiseno.repaint();
-                    }
-                });
-                lapiz.setToolTipText("TEXTO".equals(p.tipo) ? "Escribir el texto" : "Elegir");
-                lapiz.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-                lapiz.addMouseListener(new MouseAdapter() {
-                    @Override public void mousePressed(MouseEvent e) { seleccionarCampo(id); if ("TEXTO".equals(p.tipo)) editarEnLinea(id); }
-                });
-                JPanel der = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
+                boolean suyo = !"CAMPO".equals(p.tipo);
+                JPanel der = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
                 der.setOpaque(false);
-                der.add(ojo); der.add(lapiz);
-                if (!"CAMPO".equals(p.tipo)) {   // 2.33: papelera para quitar lo añadido (imagen, texto, recuadro, dato)
-                    JLabel papelera = new JLabel(" 🗑");
-                    papelera.setForeground(fg);
-                    papelera.setToolTipText("Borrar del diploma");
-                    papelera.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-                    papelera.addMouseListener(new MouseAdapter() {
-                        @Override public void mousePressed(MouseEvent e) {
-                            seleccionarCampo(id);
-                            int r = JOptionPane.showConfirmDialog(GeneradorDiplomaUI.this,
-                                    "¿Borrar «" + nombreElemento(id) + "» del diploma?\n\n(Para que quede así, pulsa Guardar. La imagen de tu ordenador no se borra.)",
-                                    "Borrar", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
-                            if (r == JOptionPane.YES_OPTION) borrarElegido();
-                        }
-                    });
-                    der.add(papelera);
-                }
+                der.add(botoncito(p.visible ? EstiloB26.Dibujo.OJO : EstiloB26.Dibujo.OCULTO, fg, "Ver u ocultar en el diploma", () -> {
+                    historial.ya();
+                    p.visible = !p.visible;
+                    if (p.chkVisible != null) p.chkVisible.setSelected(p.visible);
+                    p.label.setVisible(p.visible);
+                    seleccionarCampo(id);
+                    panelDiseno.repaint();
+                }));
+                der.add(botoncito(EstiloB26.Dibujo.LAPIZ, fg, "TEXTO".equals(p.tipo) ? "Escribir el texto" : "Elegir", () -> {
+                    seleccionarCampo(id);
+                    if ("TEXTO".equals(p.tipo)) editarEnLinea(id);
+                }));
+                // 2.33: papelera para quitar lo añadido (imagen, texto, recuadro, dato). 2.48: en todos, y sin preguntar: se recupera con Ctrl+Z.
+                // Los datos del contacto (indicativo, fecha…) no se borran: se quitan del diploma y vuelven con el ojo.
+                der.add(botoncito(EstiloB26.Dibujo.PAPELERA, fg, suyo ? "Borrar del diploma (Ctrl+Z lo recupera)" : "Quitar del diploma (vuelve con el ojo o con Ctrl+Z)", () -> {
+                    String nombre = nombreElemento(id);
+                    seleccionarCampo(id);
+                    borrarElegido();
+                    log((suyo ? "Borrado: " : "Quitado: ") + nombre + ". Si te arrepientes, Ctrl+Z o «Deshacer».");
+                }));
                 fila.add(nom, BorderLayout.CENTER);
                 fila.add(der, BorderLayout.EAST);
                 fila.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
@@ -877,6 +937,7 @@ public class GeneradorDiplomaUI extends JFrame {
 
     /** Crea un elemento nuevo (TEXTO, IMAGEN, RECUADRO o DATO) en el centro del diploma. */
     private void anadirElemento(String tipo, String valor) {
+        historial.ya();
         String id = "X" + (++contadorExtras);
         while (camposMap.containsKey(id)) id = "X" + (++contadorExtras);
         PropiedadesCampo p = crearElemento(id, tipo);
@@ -888,7 +949,7 @@ public class GeneradorDiplomaUI extends JFrame {
             case "DATO" -> { p.campoDato = valor; p.anchoCaja = w / 5; p.altoCaja = h / 18; p.tamanoFuente = Math.max(16, h / 40); }
             case "IMAGEN" -> {
                 p.imagen = valor;
-                p.img = ImagenesDiploma.leer(new File(valor));   // 2.21: también TIFF y SVG, con transparencia
+                p.img = leerImagen(new File(valor));   // 2.21: también TIFF y SVG, con transparencia
                 int lado = h / 6;
                 if (p.img != null) { p.anchoCaja = lado * p.img.getWidth() / Math.max(1, p.img.getHeight()); p.altoCaja = lado; }
                 else { p.anchoCaja = lado; p.altoCaja = lado; }
@@ -902,7 +963,7 @@ public class GeneradorDiplomaUI extends JFrame {
         rellenarLista();
         seleccionarCampo(id);
         final String idF = id;
-        if ("TEXTO".equals(tipo)) SwingUtilities.invokeLater(() -> editarEnLinea(idF));
+        if ("TEXTO".equals(tipo)) SwingUtilities.invokeLater(() -> editarEnLinea(idF)); else historial.ya();
     }
 
     /** Pone en marcha un elemento (su dibujo en la vista previa y el ratón). */
@@ -976,7 +1037,7 @@ public class GeneradorDiplomaUI extends JFrame {
     /** Doble clic (o lápiz) en un texto propio: se escribe directamente dentro del recuadro. */
     private void editarEnLinea(String id) {
         PropiedadesCampo p = camposMap.get(id);
-        if (p == null || !"TEXTO".equals(p.tipo)) return;
+        if (p == null || !"TEXTO".equals(p.tipo) || editorAbierto != null) return;
         JTextField ed = new JTextField(p.texto);
         ed.setFont(p.label.getFont());
         ed.setHorizontalAlignment(JTextField.CENTER);
@@ -991,6 +1052,7 @@ public class GeneradorDiplomaUI extends JFrame {
         Runnable terminar = () -> {
             if (hecho[0]) return;
             hecho[0] = true;
+            editorAbierto = null;
             p.texto = ed.getText();
             panelDiseno.remove(ed);
             actualizarTextoMuestra(id);
@@ -1000,7 +1062,15 @@ public class GeneradorDiplomaUI extends JFrame {
         };
         ed.addActionListener(e -> terminar.run());
         ed.addFocusListener(new FocusAdapter() { @Override public void focusLost(FocusEvent e) { terminar.run(); } });
-        ed.addKeyListener(new KeyAdapter() { @Override public void keyPressed(KeyEvent e) { if (e.getKeyCode() == KeyEvent.VK_ESCAPE) { ed.setText(p.texto); terminar.run(); } } });
+        editorAbierto = () -> { ed.setText(p.texto); terminar.run(); };
+        ed.addKeyListener(new KeyAdapter() {
+            @Override public void keyPressed(KeyEvent e) {
+                // Escape o Ctrl+Z mientras se escribe: se deja el texto como estaba
+                if (e.getKeyCode() != KeyEvent.VK_ESCAPE && !(e.getKeyCode() == KeyEvent.VK_Z && e.isControlDown())) return;
+                e.consume();
+                if (editorAbierto != null) editorAbierto.run();
+            }
+        });
     }
 
     private void aplicarTextoElegido() {
@@ -1015,6 +1085,7 @@ public class GeneradorDiplomaUI extends JFrame {
     /** Al frente / al fondo: cambia el orden de dibujo (en la vista previa y en el PDF). */
     private void moverCapa(boolean alFrente) {
         if (idCampoSeleccionado == null) return;
+        historial.ya();
         orden.remove(idCampoSeleccionado);
         if (alFrente) orden.add(idCampoSeleccionado); else orden.add(0, idCampoSeleccionado);
         aplicarOrden();
@@ -1036,6 +1107,7 @@ public class GeneradorDiplomaUI extends JFrame {
         String id = idCampoSeleccionado;
         PropiedadesCampo p = id == null ? null : camposMap.get(id);
         if (p == null) return;
+        historial.ya();   // 2.48
         if ("CAMPO".equals(p.tipo)) {
             p.visible = false;
             if (p.chkVisible != null) p.chkVisible.setSelected(false);
@@ -1046,14 +1118,14 @@ public class GeneradorDiplomaUI extends JFrame {
             orden.remove(id);
             idCampoSeleccionado = null;
         }
-        rellenarLista();
-        panelDiseno.repaint();
         if (idCampoSeleccionado != null) seleccionarCampo(idCampoSeleccionado);
-        else lblCampoSeleccionado.setText("Elige algo en la lista o pincha en el diploma");
+        else ningunoElegido();
+        historial.ya();
     }
 
     /** Fondo de un solo color (o blanco al quitar la imagen): se guarda como imagen para el PDF. */
     private void ponerFondoDeColor(Color c) {
+        historial.ya();
         try {
             int w = panelDiseno.imagenAncho() > 0 ? panelDiseno.imagenAncho() : 2480, h = panelDiseno.imagenAlto() > 0 ? panelDiseno.imagenAlto() : 1754;
             BufferedImage im = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
@@ -1124,8 +1196,27 @@ public class GeneradorDiplomaUI extends JFrame {
         }
     }
 
+    /** 2.48: las imágenes ya leídas, para que deshacer sea al momento (Java las suelta solo si le falta memoria). */
+    private final Map<String, java.lang.ref.SoftReference<BufferedImage>> imagenesLeidas = new HashMap<>();
+    private BufferedImage leerImagen(File f) {
+        String k = f.getAbsolutePath() + "|" + f.lastModified() + "|" + f.length();
+        java.lang.ref.SoftReference<BufferedImage> r = imagenesLeidas.get(k);
+        BufferedImage b = r == null ? null : r.get();
+        if (b == null) {
+            b = ImagenesDiploma.leer(f);
+            if (b != null) imagenesLeidas.put(k, new java.lang.ref.SoftReference<>(b));
+        }
+        return b;
+    }
+
     /** Deja la ventana como estaba configurada (lo contrario de exportarConfiguracion). */
     private void aplicarConfiguracion(String cfg) {
+        aplicarConfiguracion(cfg, true);
+        if (historial != null) historial.empezar();   // un diseño cargado es un punto de partida: no se «deshace»
+    }
+
+    /** alAbrir: un diseño guardado (la plantilla de Bitácora 26 se pone al día). Si no, es un paso de «Deshacer»: se deja tal cual estaba. */
+    private void aplicarConfiguracion(String cfg, boolean alAbrir) {
         java.util.Properties p = new java.util.Properties();
         try {
             p.load(new java.io.StringReader(new String(java.util.Base64.getDecoder().decode(cfg), StandardCharsets.UTF_8)));
@@ -1136,7 +1227,7 @@ public class GeneradorDiplomaUI extends JFrame {
         letrasPdfActual = new File(letrasPdf).isFile() ? letrasPdf : "";
         if (!letrasPdfActual.isEmpty()) LibroGuardiaUI.FuentesSistema.cargarLetrasPdf(new File(letrasPdfActual));
         String act = p.getProperty("act", "");
-        if (!act.isEmpty()) txtActivacion.setText(act);
+        if (!act.isEmpty() && !act.equals(txtActivacion.getText())) { txtActivacion.setText(act); txtActivacion.setCaretPosition(0); }
         String dest = p.getProperty("dest", "");
         if (!dest.isEmpty()) txtDestino.setText(dest);
         String hora = p.getProperty("hora", "");
@@ -1156,7 +1247,7 @@ public class GeneradorDiplomaUI extends JFrame {
             String tipo = p.getProperty("f." + id + ".tipo", "TEXTO");
             PropiedadesCampo c = crearElemento(id, tipo);
             c.imagen = p.getProperty("f." + id + ".img", "");
-            if ("IMAGEN".equals(tipo) && !c.imagen.isEmpty()) c.img = ImagenesDiploma.leer(new File(c.imagen));
+            if ("IMAGEN".equals(tipo) && !c.imagen.isEmpty()) c.img = leerImagen(new File(c.imagen));
             try { contadorExtras = Math.max(contadorExtras, Integer.parseInt(id.substring(1))); } catch (Exception ignored) { }
         }
         String ord = p.getProperty("orden", "");
@@ -1193,11 +1284,11 @@ public class GeneradorDiplomaUI extends JFrame {
         }
         String img = p.getProperty("img", "");
         // Si es la plantilla de Bitácora 26, se pone al día (la nueva trae FRECUENCIA) y se coloca la frecuencia en su hueco
-        boolean deBitacora = new File(img).getName().equals("plantilla_diploma_bitacora26.jpg");
+        boolean deBitacora = alAbrir && new File(img).getName().equals("plantilla_diploma_bitacora26.jpg");
         if (deBitacora) plantillaBitacoraAlDia();
         if (!img.isEmpty() && new File(img).isFile()) {
             try {
-                BufferedImage bi = ImagenesDiploma.leer(new File(img));
+                BufferedImage bi = leerImagen(new File(img));
                 if (bi != null) {
                     txtImagen.setText(img);   // así no se pone encima la plantilla de ejemplo
                     panelDiseno.setImagenFondo(bi);
@@ -2600,7 +2691,7 @@ public class GeneradorDiplomaUI extends JFrame {
         protected void paintComponent(Graphics g) {
             super.paintComponent(g);
             Graphics2D g2d = (Graphics2D) g;
-            g2d.setColor(new Color(240, 240, 240));
+            g2d.setColor(imagenFondo == null ? new Color(240, 240, 240) : new Color(20, 28, 42));   // 2.48: alrededor del diploma, oscuro como la ventana
             g2d.fillRect(0, 0, getWidth(), getHeight());
             if (imagenFondo != null) {
                 g2d.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
@@ -2691,6 +2782,8 @@ public class GeneradorDiplomaUI extends JFrame {
         public void mousePressed(MouseEvent e) {
             arrastrando = SwingUtilities.isLeftMouseButton(e);   // solo se mueve con el botón izquierdo
             if (!arrastrando) return;
+            historial.ya();
+            arrastrandoAhora = true;   // 2.48: todo el arrastre es un solo paso
             int[] n = nodoEn(e);
             bordeX = n[0];
             bordeY = n[1];
@@ -2704,6 +2797,13 @@ public class GeneradorDiplomaUI extends JFrame {
                 originalAncho = prop.anchoCaja;
                 originalAlto = prop.altoCaja;
             }
+        }
+
+        @Override
+        public void mouseReleased(MouseEvent e) {
+            if (!SwingUtilities.isLeftMouseButton(e)) return;
+            arrastrandoAhora = false;
+            historial.ya();
         }
 
         @Override

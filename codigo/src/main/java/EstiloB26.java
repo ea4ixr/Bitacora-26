@@ -9,6 +9,7 @@ import java.util.List;
 /**
  * Viste las ventanas justo antes de que se vean. Solo cambia el aspecto: no toca lo que hace cada botón ni cada campo.
  * No se aplica a la pantalla principal ni a los paneles de trabajo (DIGITALES, CW, RTTY, Cluster, Aprender CW).
+ * 2.48: también Diseñar mi QSL y, con ventana(), el generador de diplomas y el mapa de mis contactos (que no son JDialog).
  */
 final class EstiloB26 {
     private EstiloB26() { }
@@ -37,9 +38,31 @@ final class EstiloB26 {
 
     private static boolean seViste(Window w) {
         if (!(w instanceof JDialog)) return false;
-        String n = w.getClass().getName();
-        return !(w instanceof AprenderCw) && !n.contains("EditorQsl");
+        return !(w instanceof AprenderCw);
     }
+
+    /** 2.48: el alto que queda libre en la pantalla. En las pequeñas (portátiles) las ventanas grandes van sin franja. */
+    static int altoPantalla() { return GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds().height; }
+
+    /** 2.48: una ventana que no es un cuadro de diálogo (el generador de diplomas, el mapa): los mismos campos y listas, y su franja si cabe. */
+    static void ventana(JFrame f, String titulo) {
+        Container cp = f.getContentPane();
+        f.getRootPane().putClientProperty(VESTIDO, true);
+        aplicar(cp);
+        if (altoPantalla() < 860) return;
+        JPanel arriba = new JPanel(new BorderLayout());
+        arriba.setOpaque(false);
+        arriba.setBorder(BorderFactory.createEmptyBorder(12, 14, 0, 14));
+        arriba.add(franja(titulo.toUpperCase()), BorderLayout.CENTER);
+        JPanel todo = new JPanel(new BorderLayout());
+        todo.setBackground(FONDO);
+        f.setContentPane(todo);
+        todo.add(arriba, BorderLayout.NORTH);
+        todo.add(cp, BorderLayout.CENTER);
+    }
+
+    /** 2.48: lo que no se debe vestir (el lienzo de un diploma: sus letras y colores son del diseño). */
+    static void noTocar(JComponent c) { c.putClientProperty(VESTIDO, true); }
 
     private static void vestir(JRootPane rp) {
         Window w = SwingUtilities.getWindowAncestor(rp);
@@ -241,20 +264,140 @@ final class EstiloB26 {
 
     // ------------------------------------------------------------------ campos, listas y tablas
     private static final class BordeCampo extends AbstractBorder {
-        private static final Insets M = new Insets(4, 9, 4, 9);
-        @Override public Insets getBorderInsets(Component c) { return (Insets) M.clone(); }
-        @Override public Insets getBorderInsets(Component c, Insets i) { i.set(M.top, M.left, M.bottom, M.right); return i; }
+        private final Insets m;
+        private final int curva;
+        BordeCampo() { this(new Insets(4, 9, 4, 9), 10); }
+        BordeCampo(Insets m, int curva) { this.m = m; this.curva = curva; }
+        @Override public Insets getBorderInsets(Component c) { return (Insets) m.clone(); }
+        @Override public Insets getBorderInsets(Component c, Insets i) { i.set(m.top, m.left, m.bottom, m.right); return i; }
         @Override public void paintBorder(Component c, Graphics g0, int x, int y, int w, int h) {
             Graphics2D g = (Graphics2D) g0.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             java.awt.geom.Area fuera = new java.awt.geom.Area(new Rectangle(x, y, w, h));
-            fuera.subtract(new java.awt.geom.Area(new java.awt.geom.RoundRectangle2D.Double(x, y, w, h, 10, 10)));
+            fuera.subtract(new java.awt.geom.Area(new java.awt.geom.RoundRectangle2D.Double(x, y, w, h, curva, curva)));
             Container p = c.getParent();
             while (p != null && !p.isOpaque()) p = p.getParent();
             g.setColor(p == null ? FONDO : p.getBackground());
             g.fill(fuera);
-            g.setColor(c.hasFocus() ? new Color(120, 140, 175) : LINEA);
-            g.drawRoundRect(x, y, w - 1, h - 1, 10, 10);
+            boolean aqui = c.hasFocus() || c instanceof JSpinner s && s.getEditor() instanceof JSpinner.DefaultEditor ed && ed.getTextField().hasFocus();
+            g.setColor(aqui ? new Color(120, 140, 175) : LINEA);
+            g.drawRoundRect(x, y, w - 1, h - 1, curva, curva);
+            g.dispose();
+        }
+    }
+
+    /** 2.48: una casilla numérica, redondeada como los demás campos y con dos flechitas finas. */
+    static void numero(JSpinner s) {
+        s.putClientProperty(VESTIDO, true);
+        s.setUI(new javax.swing.plaf.basic.BasicSpinnerUI() {
+            private JButton flecha(boolean arriba) {
+                JButton b = new JButton() {
+                    @Override protected void paintComponent(Graphics g0) {
+                        Graphics2D g = (Graphics2D) g0.create();
+                        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                        g.setColor(!s.isEnabled() ? LINEA : getModel().isRollover() ? Color.WHITE : NOTA);
+                        g.setStroke(new BasicStroke(1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                        int cx = getWidth() / 2, cy = getHeight() / 2, d = arriba ? 1 : -1;
+                        g.drawPolyline(new int[]{cx - 3, cx, cx + 3}, new int[]{cy + d + (arriba ? 1 : 0), cy - 2 * d + (arriba ? 1 : 0), cy + d + (arriba ? 1 : 0)}, 3);
+                        g.dispose();
+                    }
+                };
+                b.setBorder(BorderFactory.createEmptyBorder());
+                b.setContentAreaFilled(false);
+                b.setFocusable(false);
+                b.setRolloverEnabled(true);
+                b.setPreferredSize(new Dimension(15, 9));
+                b.putClientProperty(VESTIDO, true);
+                return b;
+            }
+            @Override protected Component createNextButton() { JButton b = flecha(true); b.setName("Spinner.nextButton"); installNextButtonListeners(b); return b; }
+            @Override protected Component createPreviousButton() { JButton b = flecha(false); b.setName("Spinner.previousButton"); installPreviousButtonListeners(b); return b; }
+        });
+        s.setBorder(new BordeCampo(new Insets(3, 6, 3, 3), 10));
+        s.setOpaque(true);
+        s.setBackground(CAMPO);
+        if (s.getEditor() instanceof JSpinner.DefaultEditor ed) {
+            ed.setOpaque(false);
+            JTextField t = ed.getTextField();
+            t.setBorder(BorderFactory.createEmptyBorder(1, 0, 1, 3));
+            t.setBackground(CAMPO);
+            t.addFocusListener(new FocusListener() {
+                @Override public void focusGained(FocusEvent e) { s.repaint(); }
+                @Override public void focusLost(FocusEvent e) { s.repaint(); }
+            });
+        }
+    }
+
+    /** 2.48: marco redondeado para una lista, una tabla, un texto o una vista previa, con sus barras finas. */
+    static void marco(JScrollPane sp) { marco(sp, CAMPO); }
+
+    static void marco(JScrollPane sp, Color fondo) {
+        sp.putClientProperty(VESTIDO, true);
+        sp.setBorder(new BordeCampo(new Insets(5, 5, 5, 5), 16));
+        sp.setViewportBorder(null);
+        sp.setOpaque(true);
+        sp.setBackground(fondo);
+        sp.getViewport().setBackground(fondo);
+        barra(sp.getVerticalScrollBar());
+        barra(sp.getHorizontalScrollBar());
+        Component v = sp.getViewport().getView();
+        if (v == null) return;
+        aplicar(v);
+        v.setBackground(fondo);
+        if (v instanceof JTable t) {
+            JPanel esquina = new JPanel();   // encima de la barra, del color de la cabecera
+            esquina.setBackground(t.getTableHeader() == null ? CAMPO : t.getTableHeader().getBackground());
+            sp.setCorner(ScrollPaneConstants.UPPER_RIGHT_CORNER, esquina);
+            t.setIntercellSpacing(new Dimension(0, 1));
+            t.setShowVerticalLines(false);
+            if (sp.getColumnHeader() != null) sp.getColumnHeader().setBackground(CAMPO);
+        }
+    }
+
+    /** 2.48: marco redondeado encima de algo que pinta toda su superficie (el mapa, el lienzo de un diploma): solo redondea sus esquinas. */
+    static Border esquinas() { return new BordeCampo(new Insets(0, 0, 0, 0), 18); }
+
+    /** 2.48: dibujos de los botoncitos: ojo, oculto, lápiz, papelera, deshacer y rehacer. Dibujados (no son letras: en algunos Windows no salían). */
+    enum Dibujo { OJO, OCULTO, LAPIZ, PAPELERA, DESHACER, REHACER }
+
+    record Icono(Dibujo que, Color color) implements Icon {
+        @Override public int getIconWidth() { return 16; }
+        @Override public int getIconHeight() { return 16; }
+        @Override public void paintIcon(Component c, Graphics g0, int x, int y) {
+            Graphics2D g = (Graphics2D) g0.create();
+            g.translate(x, y);
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+            g.setColor(c != null && !c.isEnabled() ? new Color(color.getRed(), color.getGreen(), color.getBlue(), 90) : color);
+            g.setStroke(new BasicStroke(1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            java.awt.geom.Path2D.Double p = new java.awt.geom.Path2D.Double();
+            switch (que) {
+                case OJO, OCULTO -> {
+                    p.moveTo(1.4, 8); p.curveTo(4, 3.4, 12, 3.4, 14.6, 8); p.curveTo(12, 12.6, 4, 12.6, 1.4, 8);
+                    g.draw(p);
+                    g.fill(new java.awt.geom.Ellipse2D.Double(5.9, 5.9, 4.2, 4.2));
+                    if (que == Dibujo.OCULTO) g.draw(new java.awt.geom.Line2D.Double(3, 13.4, 13, 2.6));
+                }
+                case LAPIZ -> {
+                    p.moveTo(2.8, 13.2); p.lineTo(3.6, 9.9); p.lineTo(10.7, 2.8); p.lineTo(13.2, 5.3); p.lineTo(6.1, 12.4); p.closePath();
+                    p.moveTo(9.1, 4.4); p.lineTo(11.6, 6.9);
+                    g.draw(p);
+                }
+                case PAPELERA -> {
+                    p.moveTo(2.6, 4.4); p.lineTo(13.4, 4.4);
+                    p.moveTo(6, 4.2); p.lineTo(6, 2.5); p.lineTo(10, 2.5); p.lineTo(10, 4.2);
+                    p.moveTo(3.9, 4.6); p.lineTo(4.6, 13.6); p.lineTo(11.4, 13.6); p.lineTo(12.1, 4.6);
+                    p.moveTo(6.7, 7); p.lineTo(6.9, 11.2);
+                    p.moveTo(9.3, 7); p.lineTo(9.1, 11.2);
+                    g.draw(p);
+                }
+                default -> {
+                    if (que == Dibujo.REHACER) { g.translate(16, 0); g.scale(-1, 1); }
+                    p.moveTo(5.4, 2.4); p.lineTo(2.3, 5.5); p.lineTo(5.4, 8.6);
+                    p.moveTo(2.6, 5.5); p.lineTo(9.4, 5.5); p.curveTo(12.3, 5.5, 13.7, 7.4, 13.7, 9.4); p.curveTo(13.7, 11.6, 12, 13.2, 9.6, 13.2); p.lineTo(5.6, 13.2);
+                    g.draw(p);
+                }
+            }
             g.dispose();
         }
     }

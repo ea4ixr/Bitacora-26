@@ -334,7 +334,7 @@ final class RigDirecto implements RigCat {
     static RigDirecto abrir(String modelo, String com, int baudios) throws Exception {
         Perfil pf = perfil(modelo);
         if (pf == null) throw new Exception("la " + modelo + " todavía no se puede conectar sin OmniRig");
-        PuertoSerie ps = new PuertoSerie();
+        PuertoSerie ps = PuertoSerie.nuevo.call();
         try {
             ps.abrir(com, baudios, pf.bitsParada, pf.rts, pf.dtr);
         } catch (Exception e) {
@@ -636,6 +636,15 @@ final class RigDirecto implements RigCat {
     void alResponder(Consumer<String> c) { oyente = c == null ? r -> { } : c; }
 
     boolean contesta() { return System.currentTimeMillis() - ultimaRespuestaMs < 3000; }
+
+    /** 2.48: deja la que no ha contestado: su puerto queda libre enseguida (no hay nada de lo que despedirse). */
+    void soltar() {
+        parar = true;
+        if (actual == this) actual = null;
+        Thread t = new Thread(puerto::cerrarYa, "SoltarPuerto");
+        t.setDaemon(true);
+        t.start();
+    }
 
     /** Cierra el puerto (al desconectar el CAT). */
     void cerrar() {
