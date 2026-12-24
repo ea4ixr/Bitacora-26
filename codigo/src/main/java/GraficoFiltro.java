@@ -25,6 +25,11 @@ final class GraficoFiltro extends JComponent {
     private long puestoMs = 0, soltadoMs = 0;
     private double techo = -20;      // el sonido más fuerte de los últimos momentos (dB): llena el dibujo
     private float[] suave = null;
+    // Si se cambia de programa a medias, el ratón se suelta en otra ventana y aquí no llega el aviso
+    private Window ventana;
+    private final java.awt.event.WindowAdapter alIrse = new java.awt.event.WindowAdapter() {
+        @Override public void windowDeactivated(java.awt.event.WindowEvent e) { soltar(); }
+    };
 
     GraficoFiltro() { setOpaque(false); }
 
@@ -51,6 +56,8 @@ final class GraficoFiltro extends JComponent {
         setBounds(x, y, w, h);
         capa.add(this, JLayeredPane.POPUP_LAYER);
         capa.moveToFront(this);
+        ventana = SwingUtilities.getWindowAncestor(sl);
+        if (ventana != null) ventana.addWindowListener(alIrse);
         puestoMs = System.currentTimeMillis();
         soltadoMs = 0;
         reloj.start();
@@ -61,6 +68,8 @@ final class GraficoFiltro extends JComponent {
 
     private void quitar() {
         reloj.stop();
+        if (ventana != null) ventana.removeWindowListener(alIrse);
+        ventana = null;
         if (sonido != null) sonido.conDetalle = false;
         Container capa = getParent();
         if (capa == null) return;
