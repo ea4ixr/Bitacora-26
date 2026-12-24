@@ -682,7 +682,7 @@ final class RigDirecto implements RigCat {
                         if (pf.txPorTq && v % 2 == 0) escribir("TQ;");
                         // 2.25: con split, las dos frecuencias. 2.46: y sin split, de vez en cuando, para ver el otro VFO
                         if (split ? v % 2 == 1 : !tx && v % 6 == 3) escribir("FA;FB;");
-                        Thread.sleep(250);
+                        Thread.sleep(pausaSondeo());   // 2.47: antes, siempre 250
                     }
                 }
             } catch (InterruptedException e) {
@@ -777,12 +777,13 @@ final class RigDirecto implements RigCat {
             }
             if (r.startsWith("FB")) {
                 java.util.regex.Matcher mt = java.util.regex.Pattern.compile("^FB(\\d{8,11});$").matcher(r);
-                if (mt.find()) try { freqB = Long.parseLong(mt.group(1)); } catch (NumberFormatException ignored) { }
+                if (mt.find()) try { long f = Long.parseLong(mt.group(1)); if (avisando && f != freqB) pedirEstado(); freqB = f; } catch (NumberFormatException ignored) { }
             }
             if (r.startsWith("FA")) {   // 2.25: para el split y el VFO B
                 java.util.regex.Matcher mt = java.util.regex.Pattern.compile("^FA(\\d{8,11});$").matcher(r);
-                if (mt.find()) try { freqA = Long.parseLong(mt.group(1)); } catch (NumberFormatException ignored) { }
+                if (mt.find()) try { long f = Long.parseLong(mt.group(1)); if (avisando && f != freqA) pedirEstado(); freqA = f; } catch (NumberFormatException ignored) { }
             }
+            if (avisando && r.length() == 5 && r.startsWith("MD0") && modoYaesu(r.charAt(3)) != modo) pedirEstado();   // 2.47
             try { oyente.accept(r); } catch (Throwable ex) { System.err.println("[CAT directo] " + ex); }
         }
         mirarNovedad();
@@ -816,6 +817,16 @@ final class RigDirecto implements RigCat {
         }
     }
 
+    /** Al avisar, unas emisoras dicen el estado entero («IF…») y otras solo lo que ha cambiado («FA…», «MD0…»): entonces se le pide el estado enseguida. */
+    private volatile long estadoPedidoMs = 0;
+    private void pedirEstado() {
+        long t = System.currentTimeMillis();
+        movidoMs = t;
+        if (t - estadoPedidoMs < 40) return;
+        estadoPedidoMs = t;
+        try { puerto.escribir("IF;"); } catch (Exception ignored) { }
+    }
+
     /** Espera a que la emisora diga algo nuevo, como mucho «ms». Devuelve true si hay algo nuevo que enseñar. */
     boolean esperarNovedad(long ms) throws InterruptedException {
         synchronized (novedad) {
@@ -826,9 +837,10 @@ final class RigDirecto implements RigCat {
         }
     }
 
-    /** Cada cuánto se le pregunta: 4 veces por segundo. En las Yaesu, mientras se mueve el dial, más deprisa si el cable da para ello. */
+    /** Cada cuánto se le pregunta: 4 veces por segundo. Mientras se mueve el dial, más deprisa si el cable da para ello. */
     private long pausaSondeo() {
         if (System.currentTimeMillis() - movidoMs > 1500) return 250;
+        if (fam == Familia.KENWOOD) return velocidad >= 38400 ? 110 : 250;
         return velocidad >= 19200 ? 80 : velocidad >= 9600 ? 130 : 250;
     }
 

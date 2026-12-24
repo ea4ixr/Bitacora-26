@@ -430,6 +430,8 @@ final class EstiloB26 {
             for (int i = bs.length - 1; i >= 0; i--) abajo.add(bs[i]);   // el que manda, el último de la derecha
             JButton manda = rp.getDefaultButton();
             if (manda == null) for (Component c : bs) if (c instanceof JButton b) { manda = b; break; }
+            // «Transmitir CH 1 / Cancelar»: el verde va en Transmitir, aunque con Intro se cancele (por seguridad)
+            if (manda != null && SALE.matcher(txt(manda)).matches()) for (Component c : bs) if (c instanceof JButton b && txt(b).startsWith("Transmitir")) manda = b;
             if (manda != null && SwingUtilities.getWindowAncestor(rp) instanceof JDialog d && d.getTitle() != null && BORRA.matcher(d.getTitle().trim()).matches() && txt(manda).startsWith("S")) {
                 manda.setBackground(ROJO); manda.setForeground(new Color(255, 217, 212));   // «¿Borrar…?»: el Sí, en rojo
             } else if (manda != null && !BORRA.matcher(txt(manda)).matches()) principal(manda);
