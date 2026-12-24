@@ -259,6 +259,24 @@ final class EstiloB26 {
         }
     }
 
+    // ---- 2.46 (Javier): la pantalla principal lleva los mismos campos y listas redondeados que las ventanas
+    static Border bordeCampo() { return new BordeCampo(); }
+
+    static void campo(JTextField t) {
+        t.putClientProperty(VESTIDO, true);
+        t.setBorder(new BordeCampo());
+        t.setBackground(CAMPO);
+        t.addFocusListener(new FocusListener() {   // el borde se aclara donde se está escribiendo
+            @Override public void focusGained(FocusEvent e) { t.repaint(); }
+            @Override public void focusLost(FocusEvent e) { t.repaint(); }
+        });
+    }
+
+    static void desplegable(JComboBox<?> cb) {
+        cb.putClientProperty(VESTIDO, true);
+        lista(cb);
+    }
+
     private static void lista(JComboBox<?> cb) {
         cb.setUI(new javax.swing.plaf.basic.BasicComboBoxUI() {
             @Override protected JButton createArrowButton() {

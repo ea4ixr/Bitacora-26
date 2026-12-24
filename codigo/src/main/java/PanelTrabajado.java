@@ -21,7 +21,7 @@ class PanelTrabajado extends JComponent {
 
     // En pantallas pequeñas (portátiles) la cuadrícula es más baja, para que la tabla de contactos suba
     private static final boolean PEQ = LibroGuardiaUI.PANTALLA_PEQUENA;
-    private static final int ANCHO_ETIQ = PEQ ? 30 : 34, CELDA_H = PEQ ? 10 : 15, HUECO = PEQ ? 2 : 3,
+    private static final int ANCHO_ETIQ = PEQ ? 30 : 29, CELDA_H = PEQ ? 10 : 14, HUECO = PEQ ? 2 : 3,
             ALTO_CABECERA = PEQ ? 12 : 16, MARGEN = 1;
     private static final Color VERDE = new Color(20, 200, 20);
     // Fonía: un color por tipo (si hay varios, la casilla se reparte en franjas)
@@ -133,10 +133,11 @@ class PanelTrabajado extends JComponent {
     }
 
     private Rectangle celda(int col, int fila) {
-        int libre = getWidth() - MARGEN * 2 - ANCHO_ETIQ + HUECO, n = BANDAS.length;
+        Insets m = getInsets();   // 2.46: el margen de los lados
+        int libre = getWidth() - m.left - m.right - MARGEN * 2 - ANCHO_ETIQ + HUECO, n = BANDAS.length;
         int x = libre * col / n, sig = libre * (col + 1) / n;
         int y = MARGEN + ALTO_CABECERA + fila * (CELDA_H + HUECO);
-        return new Rectangle(MARGEN + ANCHO_ETIQ + x, y, sig - x - HUECO, CELDA_H);
+        return new Rectangle(m.left + MARGEN + ANCHO_ETIQ + x, y, sig - x - HUECO, CELDA_H);
     }
 
     @Override protected void paintComponent(Graphics g0) {
@@ -160,7 +161,7 @@ class PanelTrabajado extends JComponent {
         for (int f = 0; f < MODOS.length; f++) {
             Rectangle r0 = celda(0, f);
             g.setColor(texto);
-            g.drawString(MODOS[f], MARGEN + 1, r0.y + (CELDA_H + fm.getAscent()) / 2 - 1);
+            g.drawString(MODOS[f], getInsets().left + MARGEN + 1, r0.y + (CELDA_H + fm.getAscent()) / 2 - 1);
             for (int c = 0; c < BANDAS.length; c++) {
                 Rectangle r = celda(c, f);
                 boolean hecho = trabajados.containsKey(BANDAS[c] + "|" + MODOS[f]);

@@ -159,11 +159,45 @@ public final class MotorDigitales {
     /** 2.25: la entrada elegida no se encontró y se está usando la de Windows por defecto. */
     public static volatile boolean ENTRADA_NO_ENCONTRADA = false;
 
+    // ------------------------------------------------------------------ 2.46: la pantalla principal también escucha
+    /**
+     * La cascada pequeña y el ecualizador de la pantalla principal escuchan la emisora todo el tiempo, y la misma entrada de sonido no se
+     * puede abrir dos veces. Por eso, cuando otra ventana pide una entrada (DIGITALES, CW, RTTY, WSPR, la prueba de audio…), la pantalla
+     * principal suelta la suya y, si es la misma, se queda con una copia de lo que oye esa ventana.
+     */
+    public static volatile Runnable SOLTAR_PANTALLA;
+    public static volatile java.util.function.ObjIntConsumer<float[]> COPIA_PANTALLA;
+    /** La entrada que quiere oír la pantalla principal (null = ninguna). */
+    public static volatile String ENTRADA_PANTALLA;
+    private static final java.util.concurrent.atomic.AtomicInteger PEDIDAS = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** Otra ventana va a abrir una entrada de sonido: la pantalla principal la deja libre. Al terminar, devolverEntrada(). */
+    public static void pedirEntrada() {
+        PEDIDAS.incrementAndGet();
+        Runnable r = SOLTAR_PANTALLA;
+        if (r != null) r.run();
+    }
+    public static void devolverEntrada() { PEDIDAS.decrementAndGet(); }
+    /** ¿Hay otra ventana escuchando? */
+    public static boolean entradaPedida() { return PEDIDAS.get() > 0; }
+
+    /** Para la pantalla principal. Si la entrada elegida no está conectada y porDefecto = false, no abre otra: falla. */
+    public static Fuente tarjetaPantalla(String nombre, boolean porDefecto) throws Exception {
+        if (!porDefecto && nombre != null && !nombre.isBlank() && !entradas().contains(nombre)) throw new java.io.FileNotFoundException(nombre);
+        return abrirTarjeta(nombre, null, false);
+    }
+
     /** Fuente que lee de una entrada de la tarjeta de sonido (por nombre; vacío = la de por defecto). */
     public static Fuente tarjeta(String nombre) throws Exception { return tarjeta(nombre, null); }
 
     /** Igual, con un canal concreto (null = el de «Configurar audio»). */
     public static Fuente tarjeta(String nombre, String canal) throws Exception {
+        pedirEntrada();
+        try { return abrirTarjeta(nombre, canal, true); }
+        catch (Exception e) { devolverEntrada(); throw e; }
+    }
+
+    private static Fuente abrirTarjeta(String nombre, String canal, boolean deOtraVentana) throws Exception {
         Mixer mixer = null;
         if (nombre != null && !nombre.isBlank())
             for (Mixer.Info mi : AudioSystem.getMixerInfo()) if (mi.getName().equals(nombre)) mixer = AudioSystem.getMixer(mi);
@@ -182,6 +216,8 @@ public final class MotorDigitales {
                     linea.start();
                     FuenteTarjeta ft = new FuenteTarjeta(linea, tasa, canales);
                     ft.canal = canal;
+                    ft.deOtraVentana = deOtraVentana;
+                    ft.nombre = nombre == null ? "" : nombre;
                     System.out.println("[Digitales] Entrada abierta: " + (mixer != null ? nombre : "la de Windows por defecto")
                             + " · " + tasa + " Hz · " + (canales == 2 ? "estéreo" : "mono") + " · canal " + (canal == null ? CANAL : canal));
                     return ft;
@@ -201,6 +237,8 @@ public final class MotorDigitales {
         private int posHist = 0;
         private final double[] energia = new double[2];
         String canal;   // null = el de «Configurar audio»
+        String nombre = "";
+        volatile boolean deOtraVentana;   // 2.46: abierta por DIGITALES, CW, RTTY, WSPR… (no por la pantalla principal)
         private double fase = 0;   // posición fraccionaria de la siguiente muestra de salida
         private final double paso;
 
@@ -253,12 +291,15 @@ public final class MotorDigitales {
                 }
                 fase -= 1.0;
             }
+            java.util.function.ObjIntConsumer<float[]> copia = COPIA_PANTALLA;
+            if (deOtraVentana && k > 0 && copia != null && nombre.equals(ENTRADA_PANTALLA)) try { copia.accept(buf, k); } catch (Throwable ignored) { }
             return k;
         }
 
-        @Override public void close() {
+        @Override public synchronized void close() {
             try { linea.stop(); } catch (Exception ignored) { }
             try { linea.close(); } catch (Exception ignored) { }
+            if (deOtraVentana) { deOtraVentana = false; devolverEntrada(); }   // ya está libre: la pantalla principal puede volver a ella
         }
     }
 

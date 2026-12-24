@@ -8,7 +8,7 @@ import java.awt.image.BufferedImage;
 
 /**
  * 2.46 (Javier, 24-dic-2026): S-meter de aguja y, al lado, todos los medidores a la vez (S, potencia, ROE, ALC y compresión).
- * Hay uno encima de cada VFO: el del VFO en uso se ve encendido (ámbar) y el del otro, apagado (gris).
+ * Hay uno encima de cada VFO: el del VFO en uso se ve encendido (ámbar, con una luz azul por debajo y la aguja roja) y el del otro, apagado (gris).
  * La emisora da un dato unas pocas veces por segundo; entre dato y dato la aguja y las barras se mueven solas, poco a poco,
  * hasta el valor nuevo: por eso se ve fluido. Solo dibuja: quien pregunta a la emisora es ControlEmisora.
  */
@@ -22,13 +22,9 @@ class MedidoresEmisora extends JComponent {
     private record Paleta(Color marca, Color fuerte, Color rotulo, Color valor, Color segOn, Color segOff, Color aguja) { }
     private static final Color AMB = LibroGuardiaUI.TEMA_AMBAR;
     private static Color alfa(Color c, int a) { return new Color(c.getRed(), c.getGreen(), c.getBlue(), a); }
-    /** Propuesta 1: todo en ámbar, como las cifras de la frecuencia. */
-    private static final Paleta AMBAR = new Paleta(new Color(226, 172, 66), AMB, new Color(196, 150, 60), AMB, AMB, alfa(AMB, 34), AMB);
-    /** Propuesta 2: escalas en claro y lo que se mueve, en ámbar. */
-    private static final Paleta CLARO = new Paleta(new Color(188, 204, 230), AMB, new Color(143, 166, 200), AMB, AMB, new Color(38, 50, 72), AMB);
-    // PROVISIONAL (24-dic-2026, versión de prueba): un clic en el medidor cambia entre las dos propuestas. QUITAR al elegir Javier.
-    static boolean propuesta2 = false;
-    private Paleta paleta() { return !encendido ? APAGADO : propuesta2 ? CLARO : AMBAR; }
+    /** Encendido: todo en ámbar, como las cifras de la frecuencia, y la aguja roja. */
+    private static final Paleta AMBAR = new Paleta(new Color(226, 172, 66), AMB, new Color(196, 150, 60), AMB, AMB, alfa(AMB, 34), new Color(255, 52, 40));
+    private Paleta paleta() { return encendido ? AMBAR : APAGADO; }
     private static final Paleta APAGADO = new Paleta(new Color(118, 126, 140), new Color(118, 126, 140), new Color(96, 106, 122), new Color(118, 126, 140),
             new Color(150, 156, 166), new Color(30, 37, 49), new Color(112, 119, 132));
 
@@ -219,7 +215,7 @@ class MedidoresEmisora extends JComponent {
         if (w < 60 || h < 20) return;
         Graphics2D g = (Graphics2D) g0.create();
         double esc = Math.max(1, g.getTransform().getScaleX());
-        String firma = w + "x" + h + "@" + esc + encendido + enTantoPorCiento + propuesta2;
+        String firma = w + "x" + h + "@" + esc + encendido + enTantoPorCiento;
         if (fijo == null || !firma.equals(firmaFijo)) { fijo = dibujarFijo(w, h, esc); firmaFijo = firma; }
         AffineTransform antes = g.getTransform();
         g.scale(1 / esc, 1 / esc);
@@ -242,7 +238,10 @@ class MedidoresEmisora extends JComponent {
         int wa = anchoAguja();
         double px = a[0], py = h + (PEQ ? 18 : 24);   // el eje queda por debajo del cristal
         g.clipRect(0, 0, wa, h);
-        if (encendido && pico > aguja + .004) linea(g, px, py, punto(a, a[2] + 2, pico), alfa(p.aguja(), 90), 1.1f, h);
+        if (encendido) {
+            if (pico > aguja + .004) linea(g, px, py, punto(a, a[2] + 2, pico), alfa(p.aguja(), 120), 1.1f, h);
+            linea(g, px, py, punto(a, a[2] + 2, aguja), alfa(p.aguja(), 60), 5f, h);   // su resplandor
+        }
         linea(g, px, py, punto(a, a[2] + 2, aguja), p.aguja(), 2.2f, h);
         if (encendido) {   // el valor, en grande: se lee de un vistazo
             String t = texto[tx ? 1 : 0];
@@ -263,7 +262,7 @@ class MedidoresEmisora extends JComponent {
 
     /** La aguja nace de la nada: arriba se ve entera y hacia abajo se desvanece (así no la corta ningún borde). */
     private static void linea(Graphics2D g, double x, double y, Point2D fin, Color c, float gordo, int h) {
-        g.setPaint(new GradientPaint(0, h * .68f, c, 0, h, alfa(c, 0)));
+        g.setPaint(new GradientPaint(0, h * .72f, c, 0, h + 1, alfa(c, 0)));
         g.setStroke(new BasicStroke(gordo, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
         g.draw(new Line2D.Double(x, y, fin.getX(), fin.getY()));
     }
@@ -275,6 +274,19 @@ class MedidoresEmisora extends JComponent {
         for (int k = 0; k < on; k++) g.fillRect(b.x + k * 3, b.y, 2, b.height);
     }
 
+    private static final Color LUZ = new Color(20, 34, 245);
+
+    /** Como si una bombilla azul lo alumbrase desde abajo. */
+    private static void luz(Graphics2D g, double cx, int h, double rx, double ry) {
+        Graphics2D b = (Graphics2D) g.create();
+        b.translate(cx, h);
+        b.scale(rx / 100, ry / 100);
+        b.setPaint(new RadialGradientPaint(0, 0, 100, new float[]{0f, .22f, .55f, .8f, 1f},
+                new Color[]{new Color(96, 134, 255, 255), new Color(38, 60, 255, 245), alfa(LUZ, 175), alfa(LUZ, 62), alfa(LUZ, 0)}));
+        b.fill(new java.awt.geom.Rectangle2D.Double(-100, -100, 200, 100));
+        b.dispose();
+    }
+
     private BufferedImage dibujarFijo(int w, int h, double esc) {
         BufferedImage im = new BufferedImage((int) Math.ceil(w * esc), (int) Math.ceil(h * esc), BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = im.createGraphics();
@@ -284,6 +296,7 @@ class MedidoresEmisora extends JComponent {
         int wa = anchoAguja();
         double[] a = arco();
         double r = a[2], r2 = r - 6;
+        if (encendido) luz(g, a[0], h, Math.min(a[0], wa - a[0]) + 6, h);
         g.setStroke(new BasicStroke(1.5f));
         g.setColor(p.marca());
         g.draw(new Arc2D.Double(a[0] - r, a[1] - r, 2 * r, 2 * r, 90 - a[3], 2 * a[3], Arc2D.OPEN));

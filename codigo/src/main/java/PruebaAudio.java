@@ -242,6 +242,7 @@ final class PruebaAudio {
         todo.add(botones, BorderLayout.SOUTH);
         d.setContentPane(todo);
 
+        MotorDigitales.pedirEntrada();   // 2.46: la cascada y el ecualizador de la pantalla principal sueltan la suya mientras se prueba
         for (Medidor md : medidores) md.arrancar();
         javax.swing.Timer refresco = new javax.swing.Timer(100, e -> {
             Medidor elegido = null;
@@ -278,6 +279,7 @@ final class PruebaAudio {
         d.setLocationRelativeTo(padre);
         d.setVisible(true);   // espera aquí hasta que se cierra
         pararTodo.run();
+        MotorDigitales.devolverEntrada();
         return resultado[0];
     }
 

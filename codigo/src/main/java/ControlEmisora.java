@@ -4192,10 +4192,11 @@ public class ControlEmisora {
 
     /**
      * Aspecto de los botones de la emisora (bandas, modos, VFO y funciones): color del fondo de la aplicación
-     * con relieve, texto blanco y, lo que está encendido o seleccionado, en naranja.
+     * con relieve y texto blanco; lo que está encendido o elegido, con el fondo ámbar y el texto negro (2.46, Javier).
      */
     static class BotonEmisoraUI extends javax.swing.plaf.basic.BasicButtonUI {
         static final Color TEXTO = Color.WHITE, APAGADO = new Color(105, 120, 145);
+        private static boolean elegido(AbstractButton b) { return b.isEnabled() && (b.getModel().isSelected() || VERDE_ENCENDIDO.equals(b.getForeground())); }
         @Override public void installDefaults(AbstractButton b) {
             super.installDefaults(b);
             b.setOpaque(false);
@@ -4209,9 +4210,10 @@ public class ControlEmisora {
             Graphics2D g = (Graphics2D) g0.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             int w = c.getWidth(), h = c.getHeight();
-            boolean hundido = (m.isArmed() && m.isPressed()) || m.isSelected();
-            Color arriba = hundido ? new Color(20, 28, 42) : m.isRollover() && b.isEnabled() ? new Color(62, 80, 108) : new Color(50, 66, 92);
-            Color abajo = hundido ? new Color(34, 46, 66) : new Color(26, 36, 52);
+            boolean hundido = (m.isArmed() && m.isPressed()) || m.isSelected(), ambar = elegido(b);
+            if (ambar) hundido = m.isArmed() && m.isPressed();
+            Color arriba = ambar ? hundido ? new Color(222, 158, 38) : m.isRollover() ? new Color(255, 214, 120) : new Color(255, 202, 90) : hundido ? new Color(20, 28, 42) : m.isRollover() && b.isEnabled() ? new Color(62, 80, 108) : new Color(50, 66, 92);
+            Color abajo = ambar ? hundido ? new Color(240, 176, 52) : new Color(242, 172, 40) : hundido ? new Color(34, 46, 66) : new Color(26, 36, 52);
             g.setPaint(new GradientPaint(0, 0, arriba, 0, h, abajo));
             g.fillRoundRect(0, 0, w - 1, h - 1, 7, 7);
             // relieve: brillo arriba y sombra abajo (al revés si está pulsado)
@@ -4221,18 +4223,11 @@ public class ControlEmisora {
             g.drawLine(3, h - 2, w - 4, h - 2);
             g.setColor(new Color(10, 15, 24));
             g.drawRoundRect(0, 0, w - 1, h - 1, 7, 7);
-            // Lo elegido o encendido: borde ámbar de 2 puntos (y la letra en ámbar, en paintText)
-            if (b.isEnabled() && (m.isSelected() || VERDE_ENCENDIDO.equals(b.getForeground()))) {
-                g.setColor(LibroGuardiaUI.TEMA_AMBAR);
-                g.setStroke(new BasicStroke(2f));
-                g.drawRoundRect(1, 1, w - 3, h - 3, 7, 7);
-            }
             g.dispose();
             super.paint(g0, c);
         }
         @Override protected void paintText(Graphics g, AbstractButton b, Rectangle r, String texto) {
-            boolean encendido = b.getModel().isSelected() || VERDE_ENCENDIDO.equals(b.getForeground());
-            g.setColor(!b.isEnabled() ? APAGADO : encendido ? LibroGuardiaUI.TEMA_AMBAR : TEXTO);
+            g.setColor(!b.isEnabled() ? APAGADO : elegido(b) ? Color.BLACK : TEXTO);
             g.setFont(b.getFont());
             FontMetrics fm = g.getFontMetrics();
             javax.swing.plaf.basic.BasicGraphicsUtils.drawStringUnderlineCharAt(b, (Graphics2D) g, texto, -1, r.x, r.y + fm.getAscent());
@@ -4933,14 +4928,12 @@ public class ControlEmisora {
         spOffset.setOpaque(false);
         spOffset.setBorder(BorderFactory.createEmptyBorder());
         JFormattedTextField campoOffset = ((JSpinner.DefaultEditor) spOffset.getEditor()).getTextField();
-        campoOffset.setColumns(6);
+        campoOffset.setColumns(LibroGuardiaUI.PANTALLA_PEQUENA ? 5 : 6);
         campoOffset.setHorizontalAlignment(JTextField.CENTER);
         campoOffset.setFont(new Font(Font.MONOSPACED, Font.BOLD, 15));
         campoOffset.setForeground(VERDE_ENCENDIDO);
         campoOffset.setCaretColor(VERDE_ENCENDIDO);
-        campoOffset.setBackground(new Color(10, 16, 26));
-        campoOffset.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(70, 90, 120)), BorderFactory.createEmptyBorder(2, 4, 2, 4)));
+        EstiloB26.campo(campoOffset);   // 2.46: redondeada, como los demás campos
         JButton rMenos = botonCtrl("−"), rMas = botonCtrl("+");
         rMenos.setToolTipText("Bajar el RIT/XIT 10 Hz");
         rMas.setToolTipText("Subir el RIT/XIT 10 Hz");
@@ -4974,6 +4967,7 @@ public class ControlEmisora {
                 }
             });
             for (JComboBox<String> cb : java.util.List.of(cbBandaPeq, cbModoPeq)) {
+                EstiloB26.desplegable(cb);
                 cb.setFont(new Font("Arial", Font.BOLD, 14));
                 cb.setPreferredSize(new Dimension(130, 30));
             }
@@ -5002,11 +4996,11 @@ public class ControlEmisora {
         for (JComponent c : LibroGuardiaUI.PANTALLA_PEQUENA
                 ? new JComponent[]{gBandas, (JComponent) Box.createVerticalStrut(8),
                 grupoVfo = new GrupoVfo(tituloConMensajes("VFO · SPLIT · RIT / XIT"), gVfo), (JComponent) Box.createVerticalStrut(8),
-                filaRitPeq = filaRitPequena(gOffset), (JComponent) Box.createVerticalStrut(8), huecoCuadriculaPeq = hueco()}
+                filaRit = filaRitConBotones(gOffset), (JComponent) Box.createVerticalStrut(8), huecoCuadriculaPeq = hueco()}
                 : new JComponent[]{tituloConMensajes("BANDA"), gBandas, (JComponent) Box.createVerticalStrut(5),
                 rotuloSeccion("MODO"), gModos, (JComponent) Box.createVerticalStrut(5),
-                grupoVfo = new GrupoVfo(rotuloSeccion("VFO · SPLIT · RIT / XIT"), gVfo, (JComponent) Box.createVerticalStrut(10), gOffset),
-                (JComponent) Box.createVerticalStrut(6)}) {
+                grupoVfo = new GrupoVfo(rotuloSeccion("VFO · SPLIT · RIT / XIT"), gVfo), (JComponent) Box.createVerticalStrut(10),
+                filaRit = filaRitConBotones(gOffset), (JComponent) Box.createVerticalStrut(6)}) {
             c.setAlignmentX(Component.LEFT_ALIGNMENT);
             radio.add(c);
         }
@@ -5023,9 +5017,9 @@ public class ControlEmisora {
      */
     private GrupoVfo grupoVfo;
 
-    // ---- 2.46, pantalla pequeña: en la fila de RIT / XIT, a la derecha, el botón de la actividad; y debajo, la cuadrícula PH / CW / DIG
+    // ---- 2.46: en la fila de RIT / XIT, a la derecha, el botón de la actividad; y en la pantalla pequeña, debajo, la cuadrícula PH / CW / DIG
     private GrupoVfo grupoRit;
-    private JPanel filaRitPeq, huecoCuadriculaPeq, huecoBotonPeq;
+    private JPanel filaRit, huecoCuadriculaPeq, huecoBotonActividad;
 
     private static JPanel hueco() {
         JPanel p = new JPanel(new BorderLayout());
@@ -5033,32 +5027,36 @@ public class ControlEmisora {
         return p;
     }
 
-    private JPanel filaRitPequena(JComponent rit) {
+    private JPanel filaRitConBotones(JComponent rit) {
         JPanel fila = hueco();
         fila.add(grupoRit = new GrupoVfo(rit), BorderLayout.WEST);
-        huecoBotonPeq = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
-        huecoBotonPeq.setOpaque(false);
-        fila.add(huecoBotonPeq, BorderLayout.CENTER);
+        huecoBotonActividad = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        huecoBotonActividad.setOpaque(false);
+        fila.add(huecoBotonActividad, BorderLayout.CENTER);
         fila.setPreferredSize(new Dimension(300, 27));
         fila.setMaximumSize(new Dimension(Integer.MAX_VALUE, 27));
         return fila;
     }
 
-    /** Pantalla pequeña: la cuadrícula de bandas trabajadas y los botones «Configurar Diploma» y «Revisar con la lista CB». */
-    void ponerEnBotonera(JComponent cuadricula, JComponent... botones) {
-        huecoCuadriculaPeq.add(cuadricula, BorderLayout.CENTER);
-        huecoCuadriculaPeq.setMaximumSize(new Dimension(Integer.MAX_VALUE, cuadricula.getPreferredSize().height));
+    /** «Configurar Diploma» y «Revisar con la lista CB» (solo se ve uno cada vez). */
+    void ponerBotonesActividad(JComponent... botones) {
         int ancho = 0;
         for (JComponent b : botones) {
             ancho = Math.max(ancho, b.getPreferredSize().width);
             b.setPreferredSize(new Dimension(b.getPreferredSize().width, 26));
-            huecoBotonPeq.add(b);
+            huecoBotonActividad.add(b);
         }
-        if (ancho > 0) filaRitPeq.setPreferredSize(new Dimension(grupoRit.getPreferredSize().width + 8 + ancho, 27));   // que quepan los dos
+        filaRit.setPreferredSize(new Dimension(grupoRit.getPreferredSize().width + 8 + ancho, 27));   // que quepan los dos
+    }
+
+    /** Pantalla pequeña: la cuadrícula de bandas y modos trabajados. */
+    void ponerCuadricula(JComponent cuadricula) {
+        huecoCuadriculaPeq.add(cuadricula, BorderLayout.CENTER);
+        huecoCuadriculaPeq.setMaximumSize(new Dimension(Integer.MAX_VALUE, cuadricula.getPreferredSize().height));
     }
 
     /** Una fila de botones: todos iguales si caben; si no, cada uno con lo que necesita y el resto repartido. */
-    private static final class FilaPareja implements LayoutManager {
+    static final class FilaPareja implements LayoutManager {
         private final int hueco;
         FilaPareja(int hueco) { this.hueco = hueco; }
         @Override public void addLayoutComponent(String n, Component c) { }
@@ -5374,22 +5372,11 @@ public class ControlEmisora {
         textoFiCascada = null;
     }
 
-    /**
-     * 2.39: la ventana DIGITALES escucha el audio de la emisora. La misma entrada de sonido no se puede abrir dos veces:
-     * mientras escucha, la cascada principal (si va por audio) la suelta y avisa; al parar, vuelve sola.
-     */
-    private volatile boolean digitalesConAudio = false;
-    void digitalesUsanAudio(boolean si) {
-        digitalesConAudio = si;
-        if (si && fuenteEnMarcha != null && fuenteEnMarcha.startsWith("AUDIO")) cascadaAudio.parar();   // la suelta ya
-    }
-
     private String firmaFuente(EmisoraConfig e) {
         if (!app.catConectado) return "NOCAT";   // 2.39: sin CAT no hay cascada (no se sabe la frecuencia)
         if (!cascadaConfigurada(e)) return "SINCONFIG";   // 2.39: hasta que no se configure, no se enseña nada
         String f = fuenteCascada(e);
         if ("EMISORA".equals(f)) return "EMISORA";   // 2.24: el espectro de la propia emisora (Icom)
-        if ("AUDIO".equals(f) && digitalesConAudio) return "ENDIGITALES";   // 2.39
         return "AUDIO".equals(f) ? "AUDIO|" + entradaUsada(e) : "SDR";
     }
 
@@ -5449,7 +5436,7 @@ public class ControlEmisora {
         double ancho = panelCascada.anchoHz();
         long dial = dialHz();
         if (dial <= 0) dial = (e.desde + e.hasta) / 2;
-        double vista = LibroGuardiaUI.PanelCascada.vistaHz;
+        double vista = panelCascada.vista();
         int[] v = e.valores;
         double hzPunto = (e.hasta - e.desde) / (double) v.length;
         int[] orden = v.clone();
@@ -5474,22 +5461,10 @@ public class ControlEmisora {
         String firma = firmaFuente(em);
         fuenteEnMarcha = firma;
         colaLineasCascada.clear();
-        if ("ENDIGITALES".equals(firma)) {   // 2.39: el audio lo está usando la ventana DIGITALES
-            lectorCascada.parar();
-            cascadaAudio.parar();
-            pararEspectroEmisora();
-            panelCascada.setModoAudio(false);
-            panelCascada.reiniciar();
-            panelCascada.setPie("");
-            panelCascada.setBotonAviso(null, null);
-            panelCascada.setAviso("El audio de la emisora lo está usando DIGITALES: su cascada está allí");
-            return;
-        }
+        if (!firma.startsWith("AUDIO")) panelCascada.setVentanaAudio(null);   // 2.46: el audio llena todo el ancho; las demás, con el suyo
         if ("NOCAT".equals(firma) || "SINCONFIG".equals(firma)) {   // 2.39: no se enseña nada; aviso y botón
             lectorCascada.parar();
-            cascadaAudio.parar();
             pararEspectroEmisora();
-            panelCascada.setModoAudio(false);
             panelCascada.reiniciar();
             panelCascada.setPie("");
             if ("NOCAT".equals(firma)) {
@@ -5512,8 +5487,6 @@ public class ControlEmisora {
         if (lectorCascada.activo() && !"SDR".equals(firma)) ultimaParadaRtlMs = System.currentTimeMillis();   // 2.29
         if ("EMISORA".equals(firma)) {
             lectorCascada.parar();
-            cascadaAudio.parar();
-            panelCascada.setModoAudio(false);
             panelCascada.reiniciar();
             spanMandado = 0;
             EspectroIcom.oyente = esp -> {
@@ -5531,13 +5504,11 @@ public class ControlEmisora {
             pedirEspectroEmisora();
         } else if (firma.startsWith("AUDIO")) {
             lectorCascada.parar();
-            panelCascada.setModoAudio(false);
             panelCascada.reiniciar();
-            panelCascada.setAviso("Abriendo la entrada de sonido…");
-            cascadaAudio.arrancar(entradaUsada(em));
+            panelCascada.setAviso(cascadaAudio.activo() ? "Esperando sonido de la emisora…" : "Abriendo la entrada de sonido…");
+            if (!cascadaAudio.activo()) audioAbierto = null;   // si estaba en pausa por un fallo, se vuelve a probar ya
+            vigilarAudio();
         } else {
-            cascadaAudio.parar();
-            panelCascada.setModoAudio(false);
             panelCascada.reiniciar();
             panelCascada.setAviso("Conectando con el RTL-SDR…");
             aplicarFiDeEmisora(em);   // 2.39: la FI de esta emisora
@@ -5557,7 +5528,6 @@ public class ControlEmisora {
         panelCascada = new LibroGuardiaUI.PanelCascada();
         panelCascada.setAncho(LibroGuardiaUI.ConfigApp.getInt("CASCADA_ANCHO", 20) * 1000.0);
         panelCascada.alPinchar = this::irAFrecuenciaDesdeCascada;
-        panelCascada.alPincharAudio = this::irASenalDeAudio;
         panelCascada.alDerecho = this::menuCalibrarCascada;
         // Rueda encima de la cascada: como el dial (cada clic, 10 pasos: 100 Hz en SSB y CW; en CB, un canal)
         panelCascada.alRueda = giro -> moverDial(giro * 10);
@@ -5603,15 +5573,29 @@ public class ControlEmisora {
                 });
             }
         });
-        cascadaAudio = new CascadaAudio(panelCascada::anchoUtil, new LibroGuardiaUI.LectorRtlTcp.Receptor() {
-            @Override public void linea(float[] db) {
+        cascadaAudio = new CascadaAudio(new CascadaAudio.Receptor() {
+            @Override public void linea(float[] db, float ruido) {
+                audioLineaMs = System.currentTimeMillis();
                 SwingUtilities.invokeLater(() -> {
-                    String fm = fuenteEnMarcha;
-                    if (fm != null && fm.startsWith("AUDIO")) panelCascada.nuevaLinea(lineaAudioEnBanda(db));
+                    audioFallos = 0;
+                    long dial = dialHz();
+                    String modo = app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString().toUpperCase();
+                    if (dial > 0) visorAudio.linea(db, ruido, modo, dial);
+                    if (!cascadaConAudio()) return;
+                    double[] v = ventanaAudio(modo, dial);
+                    panelCascada.setVentanaAudio(v);
+                    panelCascada.nuevaLinea(audioEnBanda(db, panelCascada.anchoUtil(), v, modo, dial), ruido);
                 });
             }
-            @Override public void estado(String texto) { SwingUtilities.invokeLater(() -> panelCascada.setAviso(texto)); }
+            @Override public void barras(float[] db) { SwingUtilities.invokeLater(() -> visorAudio.barras(db)); }
+            @Override public void estado(String texto) {
+                audioEstado = texto;
+                SwingUtilities.invokeLater(() -> { if (cascadaConAudio()) panelCascada.setAviso(texto); });
+            }
         });
+        digitales.MotorDigitales.SOLTAR_PANTALLA = cascadaAudio::soltar;
+        digitales.MotorDigitales.COPIA_PANTALLA = cascadaAudio::muestras;
+        new javax.swing.Timer(250, e -> vigilarAudio()).start();
         final int[] vaciosSeguidos = {0};
         javax.swing.Timer ritmo = new javax.swing.Timer(10, e -> {
             long ahora = System.nanoTime();
@@ -5639,16 +5623,7 @@ public class ControlEmisora {
             // ¿Ha cambiado la emisora en uso (o su fuente)? La cascada pasa sola al RTL-SDR o al audio
             EmisoraConfig emF = emisoraActiva();
             if (fuenteEnMarcha != null && !firmaFuente(emF).equals(fuenteEnMarcha)) arrancarFuenteCascada();
-            if ("NOCAT".equals(fuenteEnMarcha) || "SINCONFIG".equals(fuenteEnMarcha) || "ENDIGITALES".equals(fuenteEnMarcha)) return;   // 2.39: solo el aviso
-            if (panelCascada.modoAudio()) {
-                long hzA = dialHz();
-                panelCascada.setModo(app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString());
-                panelCascada.setCentro(hzA > 0 ? hzA : 0);   // para desplazar lo pintado al mover el dial
-                String ent = entradaUsada(emF);
-                panelCascada.setPie((emF != null ? emF.nombre + " · " : "") + "audio 0-3 kHz"
-                        + (ent.isBlank() ? "" : " (" + ent + ")") + " · lo que deja pasar el filtro de la emisora" + notaAuto(emF));
-                return;
-            }
+            if ("NOCAT".equals(fuenteEnMarcha) || "SINCONFIG".equals(fuenteEnMarcha)) return;   // 2.39: solo el aviso
             if ("EMISORA".equals(fuenteEnMarcha)) {
                 long hzE = dialHz();
                 panelCascada.setCentro(hzE > 0 ? hzE : 0);
@@ -5711,6 +5686,7 @@ public class ControlEmisora {
             panelCascada.setCentro(hz > 0 ? hz : 0);
             String modoCas = app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString();
             panelCascada.setModo(modoCas);
+            if (cascadaConAudio()) panelCascada.setVentanaAudio(ventanaAudio(modoCas.toUpperCase(), hz));   // 2.46
             LibroGuardiaUI.LectorRtlTcp.ajusteHz = ajusteCascada(modoCas);
             EmisoraConfig em = emisoraActiva();
             if (textoFiCascada == null)   // se lee una vez (leer la configuración del disco cada poco frena)
@@ -5719,8 +5695,7 @@ public class ControlEmisora {
             if (fuenteEnMarcha != null && fuenteEnMarcha.startsWith("AUDIO")) {
                 String ent = entradaUsada(em);
                 panelCascada.setPie((em != null ? em.nombre + " · " : "") + "audio de la emisora" + (ent.isBlank() ? "" : " (" + ent + ")")
-                        + " · ±" + (int) (panelCascada.anchoHz() / 2000) + " kHz · solo se ve lo que deja pasar su filtro"
-                        + (app.catConectado ? "" : " · sin CAT: la escala es la del contacto") + notaAuto(em));
+                        + " · lo que deja pasar su filtro" + notaAuto(em));
                 return;
             }
             panelCascada.setPie((em != null ? em.nombre + " · " : "") + "FI " + fi + " MHz · ±"
@@ -5809,7 +5784,6 @@ public class ControlEmisora {
         } else {
             fuenteEnMarcha = null;
             lectorCascada.parar();
-            cascadaAudio.parar();
             pararEspectroEmisora();
         }
         app.cluster.actualizarClusterIncrustado();
@@ -5817,49 +5791,87 @@ public class ControlEmisora {
         app.repaint();
     }
 
-    /**
-     * Pinchar en la cascada de AUDIO (en «hzAudio» Hz de sonido): la emisora se mueve para sintonizar esa señal.
-     * USB / datos: el borde de la voz queda en la portadora (dial + Hz). LSB: dial − Hz. CW: la señal queda en su tono.
-     */
-    private void irASenalDeAudio(long hzAudio) {
-        long dial = dialHz();
-        if (dial <= 0 || hzAudio <= 0) return;
-        String m = app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString().toUpperCase();
-        boolean lsb = m.equals("LSB") || (m.equals("SSB") && dial < 10_000_000);
-        long destino;
-        if (m.equals("CW")) destino = dial + (hzAudio - TONO_CW_CASCADA);
-        else if (m.equals("AM") || m.equals("FM")) destino = dial + (hzAudio - 1500);   // con el centro de la cascada
-        else destino = lsb ? dial - hzAudio : dial + hzAudio;
-        irAFrecuenciaDesdeCascada(Math.round(destino / 10.0) * 10);
-    }
+    // ---- 2.46: el sonido de la emisora: cascada pequeña y ecualizador (siempre) y la cascada grande, si va por audio
     private static final int TONO_CW_CASCADA = 650;
+    /** La cascada pequeña y el ecualizador (a la derecha del VFO B o debajo del mapa). */
+    final VisorAudio visorAudio = new VisorAudio();
+    private String audioAbierto = null;         // la entrada de sonido que se ha mandado abrir (null = ninguna)
+    private long audioIntentoMs = 0;
+    private int audioFallos = 0;
+    private volatile String audioEstado = "";   // lo último que ha dicho CascadaAudio
+    private volatile long audioLineaMs = 0;     // cuándo llegó la última línea de sonido
+
+    /** ¿La cascada grande está abierta y va con el audio de la emisora? */
+    private boolean cascadaConAudio() { return fuenteEnMarcha != null && fuenteEnMarcha.startsWith("AUDIO"); }
+
+    /** El sonido va por debajo del dial (LSB; y SSB, por debajo de 10 MHz). */
+    private static boolean audioHaciaAbajo(String modo, long dial) { return modo.equals("LSB") || modo.equals("SSB") && dial > 0 && dial < 10_000_000; }
+
+    /** Lo que enseña una cascada de audio, {desde, hasta} en Hz desde el dial: justo lo que deja pasar la emisora, para que llene todo el ancho. */
+    static double[] ventanaAudio(String modo, long dial) {
+        if (modo.equals("CW")) return new double[]{-750, 750};   // la señal sintonizada, en el centro
+        return audioHaciaAbajo(modo, dial) ? new double[]{-CascadaAudio.MAX_HZ, 100} : new double[]{-100, CascadaAudio.MAX_HZ};
+    }
 
     /**
-     * Cascada de audio: coloca el espectro del sonido (0-3.000 Hz) en su sitio de la banda, alrededor del dial,
-     * para que se vea como la del RTL-SDR (escala en MHz, zoom, pinchar para ir a la señal). LSB: el sonido va
-     * por debajo del dial; USB y datos: por encima; CW: la señal suena a su tono. Fuera de esos 3 kHz, oscuro.
+     * Coloca el sonido (una casilla cada CascadaAudio.HZ_CASILLA Hz) en su sitio de la banda, en «w» puntos de «v[0]» a «v[1]» Hz desde el dial:
+     * en LSB va por debajo del dial; en USB y datos, por encima; en CW, la señal suena a su tono. Donde no hay sonido, lo más oscuro.
      */
-    private float[] lineaAudioEnBanda(float[] bins) {
-        int w = panelCascada.anchoUtil();
-        double ancho = panelCascada.anchoHz(), hzBin = CascadaAudio.MAX_HZ / bins.length;
-        float[] orden = bins.clone();
-        java.util.Arrays.sort(orden);
-        float fondo = orden[(int) (orden.length * 0.3)] - 6f;   // fuera del filtro: por debajo del ruido
-        long dial = dialHz();
-        String m = app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString().toUpperCase();
-        boolean lsb = m.equals("LSB") || (m.equals("SSB") && dial > 0 && dial < 10_000_000);
-        double vista = LibroGuardiaUI.PanelCascada.vistaHz;
+    static float[] audioEnBanda(float[] db, int w, double[] v, String modo, long dial) {
+        boolean cw = modo.equals("CW"), abajo = audioHaciaAbajo(modo, dial);
+        double hz = CascadaAudio.HZ_CASILLA, punto = (v[1] - v[0]) / w;
         float[] linea = new float[w];
         for (int x = 0; x < w; x++) {
-            double off = vista + (x + 0.5 - w / 2.0) * ancho / w;   // Hz desde el dial
-            double fa = m.equals("CW") ? off + TONO_CW_CASCADA : lsb ? -off : off;   // Hz de sonido
-            if (fa < 0 || fa >= CascadaAudio.MAX_HZ) { linea[x] = fondo; continue; }
-            double k = fa / hzBin - 0.5;
-            int k0 = Math.max(0, Math.min(bins.length - 1, (int) Math.floor(k))), k1 = Math.min(bins.length - 1, k0 + 1);
-            double t = Math.max(0, Math.min(1, k - k0));
-            linea[x] = (float) (bins[k0] * (1 - t) + bins[k1] * t);
+            double off = v[0] + (x + 0.5) * punto, fa = cw ? off + TONO_CW_CASCADA : abajo ? -off : off;   // Hz de sonido
+            if (fa < 0 || fa >= CascadaAudio.MAX_HZ) { linea[x] = -200; continue; }
+            if (punto > hz * 1.2) {   // caben varias casillas en cada punto: la más fuerte
+                int k0 = Math.max(0, (int) Math.round((fa - punto / 2) / hz)), k1 = Math.min(db.length - 1, (int) Math.round((fa + punto / 2) / hz));
+                float m = db[Math.min(k0, db.length - 1)];
+                for (int k = k0 + 1; k <= k1; k++) m = Math.max(m, db[k]);
+                linea[x] = m;
+            } else {
+                double k = fa / hz;
+                int k0 = Math.min(db.length - 1, (int) k), k1 = Math.min(db.length - 1, k0 + 1);
+                linea[x] = (float) (db[k0] + (db[k1] - db[k0]) * (k - (int) k));
+            }
         }
         return linea;
+    }
+
+    /** ¿Se sabe por dónde llega el sonido de esta emisora? (se ha elegido en «Audio» o en «Configurar Cascada») Si no, no se escucha nada. */
+    private boolean entradaElegida(EmisoraConfig e) {
+        return "AUDIO".equals(fuenteElegida(e)) || AudioEmisora.tieneAudio(e) || !entradaUsada(e).isBlank();
+    }
+
+    /**
+     * Cada cuarto de segundo: escucha la emisora mientras el CAT esté conectado y se sepa cuál es su entrada de sonido. Si otra ventana usa
+     * la entrada, se la deja (y sigue con una copia de lo que ella oye); si falla, lo vuelve a probar, cada vez más despacio.
+     */
+    private void vigilarAudio() {
+        if (cascadaAudio == null) return;
+        EmisoraConfig em = emisoraActiva();
+        boolean hay = entradaElegida(em), otra = digitales.MotorDigitales.entradaPedida();
+        String quiero = app.catConectado && hay ? entradaUsada(em) : null;
+        digitales.MotorDigitales.ENTRADA_PANTALLA = quiero;
+        long ahora = System.currentTimeMillis();
+        if (quiero == null || otra) {
+            if (audioAbierto != null) cascadaAudio.parar();
+            audioAbierto = null;
+            audioFallos = 0;
+        } else if (!quiero.equals(audioAbierto) || !cascadaAudio.activo() && ahora - audioIntentoMs > 1000L << audioFallos) {
+            audioFallos = quiero.equals(audioAbierto) ? Math.min(4, audioFallos + 1) : 0;
+            audioAbierto = quiero;
+            audioIntentoMs = ahora;
+            cascadaAudio.arrancar(quiero, cascadaConAudio());
+        }
+        Runnable elegir = () -> ConfigAudio.abrir(app);
+        if (!app.catConectado) visorAudio.poner("Sin emisora", null);
+        else if (!hay) visorAudio.poner("Elige la entrada de sonido de la " + (em == null ? "emisora" : em.nombre), elegir);
+        else if (ahora - audioLineaMs < 3000) visorAudio.poner(null, null);
+        else if (otra) visorAudio.poner("Otra ventana está usando la entrada de sonido", null);
+        else if (audioEstado.startsWith("No encuentro")) visorAudio.poner("No encuentro la entrada de sonido. Pulsa para elegirla", elegir);
+        else if (audioEstado.startsWith("No se puede")) visorAudio.poner("No se puede abrir la entrada de sonido. Pulsa para elegirla", elegir);
+        else visorAudio.poner(ahora - audioIntentoMs < 2000 ? "" : "Esperando el sonido de la emisora", null);
     }
 
     /** Pinchar en la cascada: el contacto (y la emisora, con CAT) van a esa frecuencia. */
@@ -6205,6 +6217,8 @@ public class ControlEmisora {
         Runnable verFuente = () -> {
             if (hayPrueba.getAsBoolean()) fuentePrueba.put(claveEm, tEmi.isSelected() ? "EMISORA" : tAudio.isSelected() ? "AUDIO" : "RTL");   // se ve al momento abajo
             lblAudioNota.setVisible(tAudio.isSelected());
+            cbAncho.setEnabled(!tAudio.isSelected());   // 2.46: con el audio se ve siempre entero lo que deja pasar la emisora
+            cbAncho.setToolTipText(tAudio.isSelected() ? "Con el audio se ve siempre entero lo que deja pasar la emisora" : null);
             if (tSdr.isSelected() && hayPrueba.getAsBoolean()) {   // la FI que se está escribiendo se prueba al momento
                 String fiP = txtFi.getText().replaceAll("[^0-9]", "");
                 if (!fiP.isEmpty()) LibroGuardiaUI.ConfigApp.put("CASCADA_FI", fiP);
@@ -6588,6 +6602,8 @@ public class ControlEmisora {
 
     JButton crearBotonFino(String texto, int signo) {
         JButton b = botonCtrl(texto);   // mismo aspecto que los botones de la emisora
+        b.setFont(new Font("Arial", Font.BOLD, 12));
+        b.setMargin(new Insets(0, 0, 0, 0));
         b.setPreferredSize(new Dimension(58, 24));
         b.setToolTipText(signo > 0 ? "Subir la frecuencia 10 Hz (déjalo pulsado para seguir subiendo)"
                 : "Bajar la frecuencia 10 Hz (déjalo pulsado para seguir bajando)");
@@ -6667,8 +6683,9 @@ public class ControlEmisora {
 
         DialEmisora(java.util.function.IntConsumer alGirar) {
             this.alGirar = alGirar;
-            setPreferredSize(new Dimension(128, 128));
-            setMinimumSize(new Dimension(128, 128));
+            int lado = LibroGuardiaUI.PANTALLA_PEQUENA ? 84 : 118;
+            setPreferredSize(new Dimension(lado, lado));
+            setMinimumSize(new Dimension(lado, lado));
             setOpaque(false);
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             setToolTipText("Sintonía: pincha con el botón izquierdo y haz círculos (a la derecha sube). También con la rueda del ratón.");
@@ -6721,26 +6738,21 @@ public class ControlEmisora {
             if (pasos != 0 && alGirar != null) alGirar.accept(pasos * multiplicador);
         }
 
-        /** 2.46 (dibujo de Javier): mando de metal cepillado con un aro ámbar encendido alrededor. */
+        /** 2.46 (dibujo de Javier): mando de metal cepillado con una luz ámbar por detrás. */
         @Override protected void paintComponent(Graphics g0) {
             Graphics2D g = (Graphics2D) g0.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
             int lado = Math.min(getWidth(), getHeight());
-            double cx = getWidth() / 2.0, cy = getHeight() / 2.0, r = lado / 2.0;
-            // Aro ámbar con su resplandor (más vivo mientras se gira)
+            double cx = getWidth() / 2.0, cy = getHeight() / 2.0, r = lado / 2.0, rm = r * .815, esc = Math.max(1, g.getTransform().getScaleX());
+            // La luz: sale de detrás del mando y se pierde hacia fuera (más viva mientras se gira)
             Color a = LibroGuardiaUI.TEMA_AMBAR;
-            double aro = r - 5.5, brillo = 5;
-            for (double k = brillo; k > 0; k -= .5) {
-                g.setColor(new Color(a.getRed(), a.getGreen(), a.getBlue(), girando ? 26 : 14));
-                g.setStroke(new BasicStroke((float) (2 * k)));
-                g.draw(new java.awt.geom.Ellipse2D.Double(cx - aro, cy - aro, 2 * aro, 2 * aro));
-            }
-            g.setColor(a);
-            g.setStroke(new BasicStroke(girando ? 2f : 1.4f));
-            g.draw(new java.awt.geom.Ellipse2D.Double(cx - aro, cy - aro, 2 * aro, 2 * aro));
+            float canto = (float) (rm / r);
+            g.setPaint(new RadialGradientPaint((float) cx, (float) cy, (float) r, new float[]{canto - .03f, canto + .01f, canto + (1 - canto) * .45f, 1f},
+                    new Color[]{new Color(255, 236, 190), girando ? new Color(255, 214, 120) : a, new Color(a.getRed(), a.getGreen() - 20, a.getBlue() - 20, girando ? 150 : 90),
+                            new Color(a.getRed(), a.getGreen(), a.getBlue(), 0)}));
+            g.fill(new java.awt.geom.Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
             // Mando de metal
-            double rm = aro - 1.8, esc = Math.max(1, g.getTransform().getScaleX());
             String firma = lado + "@" + esc;
             if (metal == null || !firma.equals(firmaMetal)) { metal = caraMetal(rm, esc); firmaMetal = firma; }
             g.setPaint(new TexturePaint(metal, new java.awt.geom.Rectangle2D.Double(cx - rm, cy - rm, 2 * rm, 2 * rm)));

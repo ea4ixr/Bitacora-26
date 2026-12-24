@@ -278,7 +278,7 @@ class VentanaDigitales extends JFrame {
         reloj = new javax.swing.Timer(200, e -> cadaRato());
         reloj.start();
         addWindowListener(new WindowAdapter() {
-            @Override public void windowClosed(WindowEvent e) { if (rtty != null) rtty.desactivar(); if (cw != null) cw.desactivar(); emisor.cerrar(); reloj.stop(); motor.parar(); app.cat.digitalesUsanAudio(false); cerrarSerie(); }
+            @Override public void windowClosed(WindowEvent e) { if (rtty != null) rtty.desactivar(); if (cw != null) cw.desactivar(); emisor.cerrar(); reloj.stop(); motor.parar(); cerrarSerie(); }
         });
         setSize(1440, 930);
         setMinimumSize(new Dimension(1100, 700));
@@ -988,7 +988,6 @@ class VentanaDigitales extends JFrame {
     private void escuchar(boolean si) {
         if (!si) {
             motor.parar();
-            app.cat.digitalesUsanAudio(false);   // 2.39: la cascada principal puede volver a usar el audio
             emisor.ponerEsperarDescodificacion(false);
             lblEstado.setText("  Escucha parada.");
             medidor.ponerNivel(0);
@@ -996,7 +995,6 @@ class VentanaDigitales extends JFrame {
         }
         String entrada = AudioEmisora.entrada();
         audioEnUso = AudioEmisora.firma();
-        app.cat.digitalesUsanAudio(true);   // 2.39: la cascada principal (si va por audio) suelta la entrada de sonido
         if (MotorDigitales.entradas().isEmpty()) {
             btnEscuchar.setSelected(false);
             lblEstado.setText("  No se encuentra ninguna entrada de sonido en este ordenador: conecta el cable de audio de la emisora.");

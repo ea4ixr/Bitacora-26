@@ -2859,7 +2859,6 @@ class Radioclub {
     }
 
     void refrescarTrasSincronizar() {
-        cargarLogoRadioclub();
         if (app.cbSelectorActividad == null) return;
         recargarDesplegableIndicativoRC();
         actualizarControlesRadioclub();
@@ -5939,7 +5938,6 @@ class Radioclub {
                             if (k > 0) LibroGuardiaUI.ConfigApp.put(kv.substring(0, k), kv.substring(k + 1));
                         }
                         SwingUtilities.invokeLater(() -> {
-                            cargarLogoRadioclub();
                             if (app.cbSelectorActividad != null) { recargarDesplegableIndicativoRC(); actualizarControlesRadioclub(); }
                         });
                     }
@@ -6694,34 +6692,6 @@ class Radioclub {
         app.chkModoRadioclub.setSelected(app.modoRadioclub && miRadioclub);
         app.lblIndicativoRC.setVisible(app.modoRadioclub && miRadioclub);
         app.cbIndicativoRC.setVisible(app.modoRadioclub && miRadioclub);
-        if (app.lblNombreRC != null) {
-            app.lblNombreRC.setText(nombreRadioclub());
-            app.lblNombreRC.setVisible(miRadioclub);
-            String ind = indicativoRadioclubElegido();
-            Object vistaSel = app.cbSelectorActividad == null ? null : app.cbSelectorActividad.getSelectedItem();
-            // En el LOG Principal y en el LOG Radioclub se ven los indicativos del radioclub
-            boolean enLogRadioclub = vistaSel == null || app.NOMBRE_VISTA_RC.equals(vistaSel.toString())
-                    || "LOG Principal".equals(vistaSel.toString());
-            String hf = LibroGuardiaUI.ConfigApp.get("RADIOCLUB_IND_HF", "").trim().toUpperCase();
-            String cb = LibroGuardiaUI.ConfigApp.get("RADIOCLUB_IND_CB", "").trim().toUpperCase();
-            String linea1, linea2 = " ";
-            if (enLogRadioclub && configurado) {
-                // LOG Principal y LOG Radioclub: primero el indicativo de radioaficionado (si lo tiene) y debajo el de CB
-                if (!hf.isEmpty()) {
-                    linea1 = "Amateur: " + hf;
-                    if (!cb.isEmpty()) linea2 = "CB: " + cb;
-                } else {
-                    linea1 = cb.isEmpty() ? "" : "CB: " + cb;
-                }
-            } else {
-                linea1 = app.modoRadioclub && !ind.isEmpty() ? "Indicativo: " + ind : "";
-            }
-            app.lblIndicativoActivoRC.setText(linea1.isEmpty() ? " " : linea1);
-            app.lblIndicativoActivoRC.setVisible(true);   // siempre ocupa su sitio: así no se mueve nada
-            if (app.lblIndicativoActivoRC2 != null) app.lblIndicativoActivoRC2.setText(linea2);
-            app.lblIndicativoActivoRC.setToolTipText(app.modoRadioclub
-                    ? "Los contactos se apuntan con este indicativo y van también al " + app.NOMBRE_VISTA_RC : null);
-        }
         app.revalidate();
         app.repaint();
     }
@@ -8413,7 +8383,6 @@ class Radioclub {
         app.anadirOperadorCBAlDirectorio(new String[]{"", txtCB.getText(), txtNombreRC.getText(), txtQthRC.getText()});
 
         app.guardarLogoRadioclub(quitarLogo[0], logoElegido[0]);
-        cargarLogoRadioclub();
 
         // Al primer arranque la ventana aún no tiene sus controles: se crearán ya con estos datos
         if (app.cbSelectorActividad == null) return;
@@ -9784,25 +9753,6 @@ class Radioclub {
             return "• No se pudo leer la imagen (" + e.getMessage() + ").";
         }
         return null;
-    }
-
-    /** Muestra el logo del radioclub en la cabecera (si hay radioclub y logo). El hueco se mantiene siempre. */
-    void cargarLogoRadioclub() {
-        if (app.lblLogoRC == null) return;
-        app.lblLogoRC.setIcon(null);
-        File f = ficheroLogoRadioclub();
-        if (!radioclubConfigurado() || !f.isFile()) return;
-        try {
-            BufferedImage img = ImageIO.read(f);
-            if (img == null) return;
-            Dimension caja = PantallaVfo.CAJA_LOGO;   // 2.46: apaisada (los logotipos ovalados o anchos se ven más grandes)
-            double escala = Math.min(caja.getWidth() / img.getWidth(), caja.getHeight() / img.getHeight());
-            int an = Math.max(1, (int) Math.round(img.getWidth() * escala));
-            int al = Math.max(1, (int) Math.round(img.getHeight() * escala));
-            app.lblLogoRC.setIcon(new ImageIcon(img.getScaledInstance(an, al, Image.SCALE_SMOOTH)));
-        } catch (Exception e) {
-            System.err.println("No se pudo cargar el logo del radioclub: " + e.getMessage());
-        }
     }
 
     // =================== FIN RADIOCLUB ===================
