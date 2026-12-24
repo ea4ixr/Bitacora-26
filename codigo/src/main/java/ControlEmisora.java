@@ -3435,6 +3435,7 @@ public class ControlEmisora {
                         }
                         emisoraTransmitiendo = tx;
                         if (tipoMed > 0) medidores.transmite(tx);
+                        if (dosReceptores && pantallaVfo != null) pantallaVfo.lcdOtro.medidores.transmite(tx);   // 2.48: mientras se transmite, el otro tampoco escucha
                     }
                     // Conexión directa, al conectar: todos los mandos de una vez (en tandas de 4), así la pestaña
                     // EMISORA se rellena en un momento en vez de ir mando a mando

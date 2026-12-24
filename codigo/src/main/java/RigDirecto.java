@@ -675,7 +675,9 @@ final class RigDirecto implements RigCat {
                         if (pf.sondeoSplit && pf.tieneVs && v % 2 == 1) escribir("FA;FB;");
                         if (pf.dosReceptores && (v % 4 == 3 || repasar)) {   // 2.48: si escuchan los dos y el modo de cada uno
                             repasar = false;
-                            escribir(vfoB ? "VS;FR;MD0;MD1;CF100;CF101;" : "VS;FR;MD0;MD1;");
+                            String q = vfoB ? "VS;FR;MD0;MD1;CF100;CF101;" : "VS;FR;MD0;MD1;";
+                            if (apuntes++ < 40) ControlEmisora.registroCat("   Directa <- " + q);   // para el informe: así se ve si no entiende alguna
+                            escribir(q);
                         }
                         // 2.46: el otro VFO (frecuencia y modo), cada segundo y medio. «OI;» solo lee, no cambia nada
                         if (!pf.tieneVs && !tx && v % 6 == 3) escribir("OI;");
@@ -766,6 +768,7 @@ final class RigDirecto implements RigCat {
             if (recibido.length() > 2000) recibido.setLength(0);   // basura sin ";": se tira
         }
         for (String r : completas) {
+            if (r.startsWith("?") && pf.dosReceptores && apuntes++ < 200) ControlEmisora.registroCat("   Directa -> " + r + " (no entiende una orden)");   // 2.48
             if (r.length() < 3 || r.startsWith("?")) continue;
             ultimaRespuestaMs = System.currentTimeMillis();
             if (r.startsWith("DD4")) { EspectroIcom.tramaKenwood(r); continue; }   // 2.27: bandscope de la TS-890S (no va al registro: llegan muchas)
@@ -964,6 +967,7 @@ final class RigDirecto implements RigCat {
     private volatile int modoA = -1, modoB = -1;   // -1 = todavía no lo ha dicho; 0 = uno que el programa no conoce (C4FM…)
     private volatile boolean ritB = false, xitB = false;   // el clarificador de SUB (el de MAIN viene en IF)
     private volatile int ritOffsetB = 0;
+    private int apuntes = 0;
     boolean dosReceptores() { return pf.dosReceptores; }
     /** ¿Están escuchando los dos receptores a la vez? La FTX-1 no puede con dos bandas de HF: ahí solo se oye el que se usa. */
     boolean dobleEscucha() { return pf.dosReceptores && doble && !dosEnHf(); }
