@@ -87,6 +87,9 @@ class PuertoSerie implements AutoCloseable {   // 2.27: no final, para la conexi
             "}",
             "if ($p -ne $null) { try { $p.Close() } catch { } }");
 
+    /** 2.47: quién abre los puertos en «Buscar mi emisora» (en las pruebas se cambia por emisoras simuladas). */
+    static Callable<PuertoSerie> nuevo = PuertoSerie::new;
+
     /** 2.27: para IcomRed (conexión por red): sin PowerShell; escribe, cierra y dice si está vivo a su manera. */
     protected PuertoSerie(boolean sinPowerShell) {
         proceso = null;

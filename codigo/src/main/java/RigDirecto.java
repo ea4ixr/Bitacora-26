@@ -341,6 +341,7 @@ final class RigDirecto implements RigCat {
             throw e;
         }
         RigDirecto r = new RigDirecto(ps, modelo, pf);
+        r.velocidad = baudios;
         ControlEmisora.registroCat("CAT directo: " + modelo + " · familia " + pf.fam + " · " + com + " " + baudios + " baudios, "
                 + pf.bitsParada + " bit(s) de parada, RTS " + (pf.rts == 1 ? "RTS/CTS" : pf.rts == 2 ? "apagada" : "encendida")
                 + ", DTR " + (pf.dtr ? "encendida" : "apagada") + (pf.fam == Familia.ICOM ? String.format(", CI-V %02Xh", pf.civ) : ""));
@@ -352,6 +353,10 @@ final class RigDirecto implements RigCat {
             case YAESU -> {
                 r.escribir(";");
                 if (!modelo.contains("FT-891")) r.escribir("AI0;");   // la FT-891 (probada) sigue como siempre
+                if (AVISOS && avisaSola(modelo) && baudios >= 19200) {   // 2.47: que diga ella cada cambio, sin esperar a que se le pregunte
+                    r.avisando = true;
+                    r.escribir("AI1;");
+                }
             }
             case YAESU_817 -> {
                 if (pf.ft847) r.escribirBytes(new byte[]{0, 0, 0, 0, 0x00});   // FT-847: CAT ON (sin esto no contesta)
@@ -485,6 +490,88 @@ final class RigDirecto implements RigCat {
         }
     }
 
+    // ---------------- 2.47: ¿quién hay en este puerto? («Buscar mi emisora»)
+    /** Una emisora encontrada: puerto, velocidad, lo que contesta a «ID;», su modelo de la lista (null = no se conoce) y su frecuencia (0 = no leída). */
+    record Encontrada(String com, int baudios, String id, String modelo, long frecuencia) { }
+
+    /** Modelo de la lista según el número que da la emisora al preguntarle «ID;» (manuales CAT de Yaesu y Kenwood, y Hamlib). null = no se conoce. */
+    static String modeloPorId(String id) {
+        return switch (id) {
+            case "0650", "0135" -> "Yaesu FT-891";
+            case "0570", "0670" -> "Yaesu FT-991 / FT-991A";
+            case "0800" -> "Yaesu FT-710";
+            case "0840" -> "Yaesu FTX-1";
+            case "0761" -> "Yaesu FTDX10";
+            case "0681" -> "Yaesu FTDX101D";
+            case "0682" -> "Yaesu FTDX101MP";
+            case "0460", "0462" -> "Yaesu FT-DX3000";
+            case "0583" -> "Yaesu FT-DX1200";
+            case "0362" -> "Yaesu FT-DX5000";
+            case "0101", "0102", "0103" -> "Yaesu FT-DX9000";
+            case "0251", "0252" -> "Yaesu FT-2000";
+            case "0310" -> "Yaesu FT-950";
+            case "0241", "0244" -> "Yaesu FT-450 / FT-450D";
+            case "015" -> "Kenwood TS-870";
+            case "017", "018" -> "Kenwood TS-570";   // las Elecraft dicen también 017
+            case "019" -> "Kenwood TS-2000";
+            case "020" -> "Kenwood TS-480";
+            case "021" -> "Kenwood TS-590S";
+            case "023" -> "Kenwood TS-590SG";
+            case "024" -> "Kenwood TS-890S";
+            case "001" -> "Kenwood TS-940S";
+            case "006" -> "Kenwood TS-140S";
+            case "008", "012" -> "Kenwood TS-950S / TS-950SDX";
+            case "009" -> "Kenwood TS-850";
+            case "010" -> "Kenwood TS-450S";
+            case "011" -> "Kenwood TS-690S";
+            case "013" -> "Kenwood TS-50S";
+            default -> null;
+        };
+    }
+
+    /** ¿Este modelo dice quién es al preguntarle? (las Yaesu nuevas y las Kenwood; las Icom y las Yaesu antiguas, no). */
+    static boolean seReconoce(String modelo) { return modelo != null && (modelo.startsWith("Kenwood") || esYaesuTexto(modelo)); }
+
+    /**
+     * Pregunta «ID;» en un puerto a cada velocidad hasta que contesta alguien. Solo lee: no le cambia nada a la emisora.
+     * Devuelve null si no contesta nadie (o si se cancela); si el puerto no se puede abrir, lanza la excepción con el motivo.
+     */
+    static Encontrada quienHay(PuertoSerie ps, String com, boolean enhanced, java.util.function.BooleanSupplier seguir, Consumer<String> avance) throws Exception {
+        java.io.ByteArrayOutputStream llega = new java.io.ByteArrayOutputStream();
+        ps.alRecibir(b -> { synchronized (llega) { llega.write(b, 0, b.length); } });
+        // Primero las de fábrica: las Yaesu, 38400 o 4800; las Kenwood, 57600, 9600 o 115200
+        for (int baud : enhanced ? new int[]{38400, 4800, 9600, 19200, 115200, 57600} : new int[]{57600, 9600, 38400, 4800, 115200, 19200}) {
+            if (!seguir.getAsBoolean()) return null;
+            avance.accept(com + " a " + baud + " baudios…");
+            ps.abrir(com, baud, baud == 4800 && !enhanced ? 2 : 1, 0, false);
+            ps.escribir(";");   // si le quedó basura a medias de otra velocidad, la tira
+            Thread.sleep(120);
+            synchronized (llega) { llega.reset(); }
+            ps.escribir("ID;");
+            String id = esperarTexto(llega, "ID(\\d{3,4});", 500);
+            if (id == null) continue;
+            synchronized (llega) { llega.reset(); }
+            ps.escribir("FA;");
+            String f = esperarTexto(llega, "FA(\\d{8,11});", 500);
+            Encontrada e = new Encontrada(com, baud, id, modeloPorId(id), f == null ? 0 : Long.parseLong(f));
+            ControlEmisora.registroCat("Buscar mi emisora: " + e);
+            return e;
+        }
+        ControlEmisora.registroCat("Buscar mi emisora: en " + com + " no contesta nadie");
+        return null;
+    }
+
+    private static String esperarTexto(java.io.ByteArrayOutputStream llega, String patron, long ms) throws InterruptedException {
+        java.util.regex.Pattern p = java.util.regex.Pattern.compile(patron);
+        for (long fin = System.currentTimeMillis() + ms; System.currentTimeMillis() < fin; Thread.sleep(20)) {
+            String t;
+            synchronized (llega) { t = llega.toString(StandardCharsets.US_ASCII); }
+            java.util.regex.Matcher m = p.matcher(t);
+            if (m.find()) return m.group(1);
+        }
+        return null;
+    }
+
     private static void escribirDespacio(PuertoSerie ps, byte[] b, int retardo) throws Exception {
         if (retardo <= 0) { ps.escribir(b); return; }
         for (byte x : b) { ps.escribir(new byte[]{x}); Thread.sleep(retardo); }
@@ -553,6 +640,7 @@ final class RigDirecto implements RigCat {
     void cerrar() {
         parar = true;
         if (actual == this) actual = null;
+        if (avisando) try { avisando = false; puerto.escribir("AI0;"); Thread.sleep(80); } catch (Exception ignored) { }   // 2.47: la emisora se queda como estaba
         if (pf.ft847) try { escribirBytes(new byte[]{0, 0, 0, 0, (byte) 0x80}); Thread.sleep(80); } catch (Exception ignored) { }   // CAT OFF
         puerto.close();
     }
@@ -573,8 +661,8 @@ final class RigDirecto implements RigCat {
                         if (pf.leeTxIcom && v % 2 == 0) { Thread.sleep(40); escribirBytes(tramaCiv(pf.civ, 0x1C, 0x00)); }
                         Thread.sleep(200);
                     }
-                    case YAESU_817 -> { preguntar817(pf.txLectura > 0 && v % 2 == 0); Thread.sleep(200); }
-                    case YAESU_ESTADO -> { preguntarEstado(); Thread.sleep(250); }
+                    case YAESU_817 -> { preguntar817(pf.txLectura > 0 && v % 2 == 0); mirarNovedad(); Thread.sleep(200); }
+                    case YAESU_ESTADO -> { preguntarEstado(); mirarNovedad(); Thread.sleep(250); }
                     case YAESU -> {
                         escribir("IF;");
                         if (v % 2 == 0) escribir("TX;");
@@ -586,7 +674,8 @@ final class RigDirecto implements RigCat {
                         if (pf.sondeoSplit && pf.tieneVs && v % 2 == 1) escribir("FA;FB;");
                         // 2.46: el otro VFO (frecuencia y modo), cada segundo y medio. «OI;» solo lee, no cambia nada
                         if (!pf.tieneVs && !tx && v % 6 == 3) escribir("OI;");
-                        Thread.sleep(250);
+                        if (avisando && v % 40 == 7) escribir("AI;");   // 2.47: por si se ha apagado y encendido (al apagarla deja de avisar)
+                        Thread.sleep(pausaSondeo());
                     }
                     default -> {
                         escribir("IF;");
@@ -677,6 +766,7 @@ final class RigDirecto implements RigCat {
             if (r.startsWith("DD4")) { EspectroIcom.tramaKenwood(r); continue; }   // 2.27: bandscope de la TS-890S (no va al registro: llegan muchas)
             if (r.startsWith("IF")) { leerIf(r); continue; }
             if (yaesu && r.startsWith("OI")) { leerOi(r); continue; }   // 2.46
+            if (yaesu && r.startsWith("AI")) { if (avisando && r.equals("AI0;")) escribir("AI1;"); continue; }   // 2.47
             if (yaesu && r.length() == 4 && r.startsWith("TX")) tx = r.charAt(2) != '0';
             if (pf.txPorTq && r.length() == 4 && r.startsWith("TQ")) { tx = r.charAt(2) == '1'; continue; }
             if (yaesu && pf.sondeoSplit && r.length() == 4) {
@@ -695,6 +785,51 @@ final class RigDirecto implements RigCat {
             }
             try { oyente.accept(r); } catch (Throwable ex) { System.err.println("[CAT directo] " + ex); }
         }
+        mirarNovedad();
+    }
+
+    // ---------------- 2.47: el dial, al instante ----------------
+    /** false = no se le pide a la emisora que avise sola (config.properties: CAT_AVISOS=NO, por si alguna diera problemas). */
+    static volatile boolean AVISOS = true;
+
+    /** Yaesu modernas que avisan solas de lo que cambia (orden AI1 de sus manuales): se ve la frecuencia en cuanto se mueve el dial. */
+    static boolean avisaSola(String m) {
+        return m != null && (m.contains("FT-891") || m.contains("991") || m.contains("FT-710") || m.contains("FTDX10"));   // FTDX10 incluye FTDX101
+    }
+
+    private volatile boolean avisando = false;
+    private volatile int velocidad = 0;
+    private volatile long movidoMs = 0;          // cuándo cambió la frecuencia por última vez
+    private final Object novedad = new Object();
+    private boolean hayNovedad = false;
+    private long huella = 0, ultimaFreq = 0;
+
+    /** ¿Ha cambiado algo de lo que se ve (frecuencia, modo, VFO, SPLIT o RIT)? Si es así, despierta a quien lo enseña. */
+    private void mirarNovedad() {
+        synchronized (novedad) {
+            if (freq != ultimaFreq) { ultimaFreq = freq; movidoMs = System.currentTimeMillis(); }
+            long h = java.util.Objects.hash(freq, modo, vfoB, split, rit, xit, ritOffset, split ? freqA + freqB : 0L);
+            if (h == huella) return;
+            huella = h;
+            hayNovedad = true;
+            novedad.notifyAll();
+        }
+    }
+
+    /** Espera a que la emisora diga algo nuevo, como mucho «ms». Devuelve true si hay algo nuevo que enseñar. */
+    boolean esperarNovedad(long ms) throws InterruptedException {
+        synchronized (novedad) {
+            if (!hayNovedad) novedad.wait(ms);
+            boolean si = hayNovedad;
+            hayNovedad = false;
+            return si;
+        }
+    }
+
+    /** Cada cuánto se le pregunta: 4 veces por segundo. En las Yaesu, mientras se mueve el dial, más deprisa si el cable da para ello. */
+    private long pausaSondeo() {
+        if (System.currentTimeMillis() - movidoMs > 1500) return 250;
+        return velocidad >= 19200 ? 80 : velocidad >= 9600 ? 130 : 250;
     }
 
     private void recibirBytes(byte[] b) {
@@ -716,6 +851,7 @@ final class RigDirecto implements RigCat {
             if (usados[0] < todo.length && todo.length - usados[0] < 2000) bytes.write(todo, usados[0], todo.length - usados[0]);
         }
         for (byte[] t : tramas) leerCiv(t);
+        mirarNovedad();
     }
 
     /** Separa las tramas CI-V (FE FE a de orden … FD). En «usados» deja hasta dónde se ha leído. */

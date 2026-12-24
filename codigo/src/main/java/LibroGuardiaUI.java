@@ -2768,7 +2768,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.46";
+    static final String VERSION_APP = "2.47";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -4222,8 +4222,10 @@ public class LibroGuardiaUI extends JFrame {
                 SwingUtilities.invokeLater(() -> lblEstado.setText("Conectando con la emisora por la red (" + em.ipRed() + ")…"));
                 rig = RigDirecto.abrirRed(em.modelo, em.ipRed(), em.puertoRed(), ControlEmisora.usuarioRed(em), ControlEmisora.contrasenaRed(em),
                         t -> SwingUtilities.invokeLater(() -> lblEstado.setText("Red: " + t)));
-            } else
-            rig = RigDirecto.abrir(em.modelo, em.puerto, em.baudios);
+            } else {
+                RigDirecto.AVISOS = !"NO".equalsIgnoreCase(ConfigApp.get("CAT_AVISOS", "SI"));   // 2.47
+                rig = RigDirecto.abrir(em.modelo, em.puerto, em.baudios);
+            }
             catConectado = true;
             boolean contesta = false;
             for (int i = 0; i < (automatica ? 20 : 10) && miSesion == cat.sesionCat && catConectado; i++) {
@@ -4345,9 +4347,15 @@ public class LibroGuardiaUI extends JFrame {
         if (cat.panelControlEmisora != null && cat.panelControlEmisora.isShowing()) {
             cat.leerEstadoParaControl(rigVivo, freqHz, modeInt);
         }
-        // Espera de medio segundo, atendiendo las órdenes que lleguen mientras tanto
+        // Espera de medio segundo, atendiendo las órdenes que lleguen mientras tanto.
+        // 2.47: con conexión directa, en cuanto la emisora dice algo nuevo (se mueve el dial) se enseña, hasta unas 20 veces por segundo
+        RigDirecto directa = rigVivo instanceof RigDirecto rd ? rd : null;
         for (int paso = 0; paso < 5 && catConectado; paso++) {
-            Thread.sleep(100);
+            if (directa == null) Thread.sleep(100);
+            else {
+                Thread.sleep(40);
+                if (directa.esperarNovedad(60)) return;
+            }
             if (!cat.ordenesCat.isEmpty()) cat.procesarOrdenesCat(rigVivo);
         }
     }

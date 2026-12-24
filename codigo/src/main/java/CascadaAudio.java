@@ -127,8 +127,20 @@ final class CascadaAudio {
         }
     }
 
+    /** 2.47: para el dibujo del filtro, mientras se ve: el sonido de ahora, en dB, cada HZ_CASILLA Hz y hasta MAX_BARRAS_HZ (null = no llega). */
+    volatile boolean conDetalle = false;
+    private volatile float[] detalle = null;
+    private volatile long detalleMs = 0;
+    float[] detalle() { return System.currentTimeMillis() - detalleMs < 500 ? detalle : null; }
+
     /** Potencia de cada barra. 0 dB = un tono al máximo de la tarjeta (|X| = N/4 con esta ventana, que reparte cada tono en 1,5 casillas). */
     private float[] barras() {
+        if (conDetalle) {
+            float[] v = new float[CASILLAS_BARRAS];
+            for (int k = 0; k < v.length; k++) v[k] = (float) (10 * Math.log10(sumaBarras[k] / MEDIA_BARRAS / (N / 4.0 * N / 4.0) + 1e-12));
+            detalle = v;
+            detalleMs = System.currentTimeMillis();
+        }
         double[] p = new double[BARRAS];
         for (int k = 0; k < CASILLAS_BARRAS; k++) {
             p[Math.min(BARRAS - 1, (int) (k * HZ_CASILLA * BARRAS / MAX_BARRAS_HZ))] += sumaBarras[k] / MEDIA_BARRAS;

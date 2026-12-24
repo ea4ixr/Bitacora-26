@@ -202,7 +202,7 @@ public class ControlEmisora {
     /** Con qué se pregunta (y se reconoce la respuesta) de una orden: "AG" o, en la FT-891, "AG0". */
     private String claveLectura(String orden) {
         if (panelKenwoodNuevo && (orden.startsWith("AG0") || orden.startsWith("SQ0"))) return orden.substring(0, 3);
-        if (panelEs891 && orden.length() >= 4 && (orden.startsWith("CO0") || orden.startsWith("BP0"))) return orden.substring(0, 4);
+        if ((panelEs891 || panelYaesuGen) && orden.length() >= 4 && (orden.startsWith("CO0") || orden.startsWith("BP0"))) return orden.substring(0, 4);
         if ((panelEs891 || panelYaesuGen) && orden.length() >= 3 && Character.isDigit(orden.charAt(2))
                 && FT891_CON_P1.contains(orden.substring(0, 2))) return orden.substring(0, 3);
         return orden.substring(0, 2);
@@ -597,8 +597,8 @@ public class ControlEmisora {
             pintarLista.run();
             jl.setSelectedIndex(lista.size() - 1);
         });
-        JLabel lbB3 = new JLabel("<html><div style='width:520px'>Paso 1: marca y modelo (lista) · Paso 2: puerto (se busca solo) · "
-                + "Paso 3: «Probar» (lee la frecuencia). Lo de OmniRig y el Rig 1/2 se hace por debajo.</div></html>");
+        JLabel lbB3 = new JLabel("<html><div style='width:520px'>Si es Yaesu o Kenwood, el programa encuentra solo el puerto y el modelo. "
+                + "Las demás se eligen en tres pasos: modelo, puerto y «Probar».</div></html>");
         lbB3.setFont(new Font("Arial", Font.PLAIN, 12));
         lbB3.setForeground(new Color(150, 165, 185));
         JButton btnCerrarVacia = new JButton("Cerrar");
@@ -716,6 +716,7 @@ public class ControlEmisora {
     /** Puertos COM del ordenador (Windows), para el asistente de «Añadir mi emisora». */
     static java.util.List<String> puertosSerie() {
         java.util.List<String> l = new ArrayList<>();
+        if (puertosDePrueba != null) { l.addAll(puertosDePrueba.keySet()); return l; }
         try {
             Process pr = new ProcessBuilder("reg", "query", "HKLM\\HARDWARE\\DEVICEMAP\\SERIALCOMM").redirectErrorStream(true).start();
             try (BufferedReader br = new BufferedReader(new java.io.InputStreamReader(pr.getInputStream()))) {
@@ -733,6 +734,181 @@ public class ControlEmisora {
         return l;
     }
 
+    /** Solo para las pruebas: puertos inventados (COM → nombre) en vez de los de Windows. */
+    static java.util.Map<String, String> puertosDePrueba = null;
+
+    // ================================================================== 2.47: BUSCAR MI EMISORA (el puerto y el modelo, solos)
+    /** Puertos que nunca son el del CAT y no se abren: el «Standard» de las Yaesu y la TS-890S (es el del PTT y el CW) y los de Bluetooth. */
+    static boolean puertoQueNoEsCat(String nombre) {
+        String n = nombre == null ? "" : nombre.toLowerCase();
+        return n.contains("standard") || n.contains("bluetooth");
+    }
+    static boolean puertoEnhanced(String nombre) { return nombre != null && nombre.toLowerCase().contains("enhanced"); }
+
+    /**
+     * Pregunta en los puertos quién hay y devuelve la emisora encontrada (puerto, velocidad y modelo), o null si se cancela o no aparece.
+     * Empieza sola por el puerto «Enhanced», que es siempre el del CAT. En los demás solo busca si se le dice, porque podrían ser un cable de PTT.
+     * Con «soloModelo» busca esa emisora (para saber en qué puerto está ahora).
+     */
+    RigDirecto.Encontrada buscarMiEmisora(Window padre, String soloModelo, java.util.List<EmisoraConfig> otras) {
+        JDialog d = new JDialog(padre, "Buscar mi emisora", Dialog.ModalityType.APPLICATION_MODAL);
+        String ini = "<html><div style='width:380px'>", fin = "</div></html>";
+        JLabel txt = new JLabel(ini + "Enciende la emisora y conecta su cable al ordenador. Solo le pregunto quién es: no le cambio nada." + fin);
+        JPanel marcas = new JPanel();
+        marcas.setLayout(new BoxLayout(marcas, BoxLayout.Y_AXIS));
+        JLabel estado = new JLabel(" ");
+        estado.setFont(new Font("Dialog", Font.BOLD, 13));
+        JButton bBuscar = new JButton("Buscar"), bCancelar = new JButton("Cancelar");
+        EstiloB26.principal(bBuscar);
+        JPanel pie = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        pie.add(bCancelar);
+        pie.add(bBuscar);
+        JPanel cuerpo = new JPanel(new BorderLayout(0, 12));
+        cuerpo.setBorder(BorderFactory.createEmptyBorder(14, 18, 12, 18));
+        cuerpo.add(txt, BorderLayout.NORTH);
+        JPanel medio = new JPanel(new BorderLayout(0, 10));
+        medio.add(marcas, BorderLayout.NORTH);
+        medio.add(estado, BorderLayout.CENTER);
+        cuerpo.add(medio, BorderLayout.CENTER);
+        cuerpo.add(pie, BorderLayout.SOUTH);
+        d.setContentPane(cuerpo);
+
+        RigDirecto.Encontrada[] res = {null};
+        java.util.concurrent.atomic.AtomicBoolean seguir = new java.util.concurrent.atomic.AtomicBoolean(true);
+        java.util.Map<String, JCheckBox> casillas = new java.util.LinkedHashMap<>();
+        java.util.function.BiConsumer<String, Color> decir = (t, c) -> SwingUtilities.invokeLater(() -> {
+            estado.setForeground(c == null ? app.TEMA_TEXTO : c);
+            estado.setText(ini + t + fin);
+            d.pack();
+        });
+        Color rojo = new Color(255, 120, 110);
+        java.util.function.Function<String, String> deQuien = com -> {   // ¿ese puerto ya es de otra de mis emisoras?
+            for (EmisoraConfig e : otras) if (com.equalsIgnoreCase(e.puerto) && "D".equals(e.conexion)) return e.nombre;
+            return null;
+        };
+        // El trabajo, fuera de la ventana. Con lista vacía: la primera pasada (puertos «Enhanced»)
+        java.util.function.Consumer<java.util.List<String>> trabajo = elegidos -> {
+            SwingUtilities.invokeLater(() -> { bBuscar.setEnabled(false); for (JCheckBox c : casillas.values()) c.setEnabled(false); });
+            java.util.List<String> avisos = new ArrayList<>();
+            java.util.List<String> puertos = puertosSerie();
+            java.util.Map<String, String> nombres = leerNombresDePuertos();
+            String mio = app.catConectado && RigDirecto.actual != null && emisoraActiva() != null ? emisoraActiva().puerto : "";
+            java.util.List<String> ahora = new ArrayList<>(), despues = new ArrayList<>();
+            for (String c : puertos) {
+                String nom = nombres.getOrDefault(c, "");
+                if (puertoQueNoEsCat(nom)) continue;
+                if (c.equalsIgnoreCase(mio)) { avisos.add("El " + c + " lo está usando tu " + emisoraActiva().nombre + " (CAT conectado)."); continue; }
+                if (elegidos.isEmpty() ? puertoEnhanced(nom) && deQuien.apply(c) == null : elegidos.contains(c)) ahora.add(c);
+                else despues.add(c);
+            }
+            RigDirecto.Encontrada hallada = null;
+            if (!ahora.isEmpty()) {
+                PuertoSerie ps = null;
+                try {
+                    decir.accept("Buscando…", null);
+                    ps = PuertoSerie.nuevo.call();
+                    for (String c : ahora) {
+                        if (!seguir.get()) return;
+                        try {
+                            RigDirecto.Encontrada e = RigDirecto.quienHay(ps, c, puertoEnhanced(nombres.get(c)), seguir::get, t -> decir.accept("Buscando en " + t, null));
+                            if (e == null) continue;
+                            if (soloModelo != null && !soloModelo.equals(e.modelo())) {
+                                avisos.add("En el " + c + " hay una " + (e.modelo() == null ? "emisora que no conozco" : modeloCorto(e.modelo())) + ", no la " + modeloCorto(soloModelo) + ".");
+                                continue;
+                            }
+                            hallada = e;
+                            break;
+                        } catch (Exception ex) { avisos.add(ex.getMessage().replaceFirst("^no se puede abrir (COM\\d+): lo está usando otro programa.*$", "El $1 lo está usando otro programa: ciérralo y vuelve a buscar")
+                                .replaceFirst("^no se puede abrir", "No puedo abrir") + "."); }
+                    }
+                } catch (Exception ex) {
+                    avisos.add("No puedo abrir los puertos: " + ex.getMessage() + ".");
+                } finally { if (ps != null) ps.close(); }
+            }
+            if (!seguir.get()) return;
+            if (hallada != null) {
+                res[0] = hallada;
+                SwingUtilities.invokeLater(d::dispose);
+                return;
+            }
+            String que = String.join("<br>", avisos);
+            SwingUtilities.invokeLater(() -> {
+                casillas.clear();
+                marcas.removeAll();
+                java.util.List<String> ofrecer = new ArrayList<>(despues);
+                if (!elegidos.isEmpty()) for (String c : ahora) if (!ofrecer.contains(c)) ofrecer.add(c);
+                if (!ofrecer.isEmpty()) {
+                    JLabel l = new JLabel(ini + (puertos.stream().anyMatch(c -> puertoEnhanced(nombres.get(c))) ? "¿Busco también en estos puertos?" : "¿En qué puertos busco?")
+                            + " Quita la marca a los cables de <b>PTT</b> o de <b>CW</b>: la emisora podría transmitir un momento." + fin);
+                    l.setAlignmentX(Component.LEFT_ALIGNMENT);
+                    marcas.add(l);
+                    marcas.add(Box.createVerticalStrut(6));
+                    for (String c : ofrecer) {
+                        String de = deQuien.apply(c);
+                        JCheckBox cb = new JCheckBox(puertoConNombre(c) + (de == null ? "" : "  (ya es de tu " + de + ")"), elegidos.isEmpty() ? de == null : elegidos.contains(c));
+                        cb.setAlignmentX(Component.LEFT_ALIGNMENT);
+                        casillas.put(c, cb);
+                        marcas.add(cb);
+                    }
+                }
+                boolean ninguno = puertos.isEmpty();
+                bBuscar.setText(ninguno || ofrecer.isEmpty() ? "Buscar otra vez" : "Buscar en los marcados");
+                bBuscar.setEnabled(true);
+                String t = ninguno ? "No veo ningún puerto. Mira que el cable USB sea de datos y que esté puesto el driver de la emisora (en Yaesu, «Virtual COM Port Driver», de su web)."
+                        : ahora.isEmpty() || !que.isEmpty() ? que
+                        : "No contesta ninguna emisora. Mira que esté encendida."
+                        + (elegidos.isEmpty() ? "" : "<br>Las Icom y las Yaesu antiguas no dicen quiénes son: cancela y elige tú el modelo.");
+                decir.accept(t.isEmpty() ? "&nbsp;" : t, ninguno || !ahora.isEmpty() || !que.isEmpty() ? rojo : null);
+            });
+        };
+        java.util.function.Consumer<java.util.List<String>> lanzar = l -> {
+            Thread t = new Thread(() -> trabajo.accept(l), "BuscarMiEmisora");
+            t.setDaemon(true);
+            t.start();
+        };
+        bBuscar.addActionListener(e -> {
+            java.util.List<String> l = new ArrayList<>();
+            for (var x : casillas.entrySet()) if (x.getValue().isSelected()) l.add(x.getKey());
+            if (!casillas.isEmpty() && l.isEmpty()) { decir.accept("Marca al menos un puerto.", rojo); return; }
+            lanzar.accept(l);
+        });
+        bCancelar.addActionListener(e -> d.dispose());
+        d.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        d.addWindowListener(new java.awt.event.WindowAdapter() { @Override public void windowClosed(java.awt.event.WindowEvent e) { seguir.set(false); } });
+        bBuscar.setEnabled(false);
+        estado.setText(ini + "Buscando…" + fin);
+        d.pack();
+        d.setLocationRelativeTo(padre);
+        lanzar.accept(java.util.List.of());
+        d.setVisible(true);
+        seguir.set(false);
+        return res[0];
+    }
+
+    /** «Es una Yaesu FT-891, en el COM16 a 38400 baudios · leo 7.100.500 Hz». */
+    private static String textoEncontrada(RigDirecto.Encontrada e) {
+        return (e.modelo() == null ? "Contesta una emisora que no conozco (ID " + e.id() + ")" : "Es una " + e.modelo()) + ", en el " + e.com() + " a " + e.baudios() + " baudios"
+                + (e.frecuencia() > 0 ? " · leo " + String.format(java.util.Locale.GERMANY, "%,d", e.frecuencia()) + " Hz" : "")
+                + ("017".equals(e.id()) ? ". Si es una Elecraft, elige tú el modelo" : "");
+    }
+
+    /** 2.47: mientras no se elija otro, propone el puerto del CAT: en las Yaesu nuevas y la TS-890S, el «Enhanced»; en las demás, uno que no sea de ellas. */
+    private static void proponerPuerto(JComboBox<String> cb, String modelo) {
+        if (cb.getClientProperty("elegido") != null || modelo == null) return;
+        boolean quiereEnhanced = esYaesuNuevo(modelo) || modelo.contains("TS-890");
+        for (int i = 0; i < cb.getItemCount(); i++) {
+            String n = nombresDePuertos.getOrDefault(cb.getItemAt(i).toUpperCase(), "");
+            if (n.isEmpty() || puertoQueNoEsCat(n) || puertoEnhanced(n) != quiereEnhanced) continue;
+            cb.putClientProperty("proponiendo", true);
+            try { cb.setSelectedIndex(i); } finally { cb.putClientProperty("proponiendo", null); }
+            return;
+        }
+    }
+    /** Desde aquí, si se elige un puerto a mano, ya no se propone otro. */
+    private static void recordarElegido(JComboBox<String> cb) {
+        cb.addActionListener(e -> { if (cb.getClientProperty("proponiendo") == null && cb.isPopupVisible()) cb.putClientProperty("elegido", true); });
+    }
+
     // ================================================================== detectar el puerto (como CHIRP, 2.03)
 
     /** Nombres de los puertos COM tal como salen en el Administrador de dispositivos (COM5 → «Silicon Labs … Enhanced COM Port»). */
@@ -741,6 +917,7 @@ public class ControlEmisora {
     /** Lee de Windows el nombre de cada puerto COM (tarda 1 o 2 segundos: llamar fuera de la ventana). */
     static java.util.Map<String, String> leerNombresDePuertos() {
         java.util.Map<String, String> r = new java.util.HashMap<>();
+        if (puertosDePrueba != null) { r.putAll(puertosDePrueba); nombresDePuertos.putAll(r); return r; }
         try {
             Process pr = new ProcessBuilder("powershell", "-NoProfile", "-NonInteractive", "-Command",
                     "Get-CimInstance Win32_PnPEntity -Filter \"Name LIKE '%(COM%'\" | ForEach-Object { $_.Name }").redirectErrorStream(true).start();
@@ -762,20 +939,25 @@ public class ControlEmisora {
     static String puertoConNombre(String com) {
         String n = com == null ? null : nombresDePuertos.get(com.toUpperCase());
         if (n == null || n.isBlank()) return com;
-        String corto = n.replaceAll("(?i)^Silicon Labs (Dual )?CP210x USB to UART Bridge\\s*:?\\s*", "").replaceAll("(?i)^USB-SERIAL CH340", "CH340");
+        String corto = n.replaceAll("(?i)^Silicon Labs (Dual )?CP210\\w USB to UART Bridge\\s*:?\\s*", "").replaceAll("(?i)^USB-SERIAL CH340", "CH340");
         if (corto.length() > 38) corto = corto.substring(0, 38) + "…";
         return com + " · " + corto;
     }
 
     /** Desplegable de puertos que enseña el nombre de cada uno (el valor sigue siendo «COM5»). */
-    static void conNombresDePuertos(JComboBox<String> cb) {
+    static void conNombresDePuertos(JComboBox<String> cb) { conNombresDePuertos(cb, null); }
+    static void conNombresDePuertos(JComboBox<String> cb, java.util.function.Supplier<String> modelo) {
         cb.setRenderer(new DefaultListCellRenderer() {
             @Override public Component getListCellRendererComponent(JList<?> l, Object v, int i, boolean s, boolean f) {
                 return super.getListCellRendererComponent(l, v == null ? null : puertoConNombre(v.toString()), i, s, f);
             }
         });
         cb.setPrototypeDisplayValue("COM888 · Enhanced COM Port");
-        Thread t = new Thread(() -> { leerNombresDePuertos(); SwingUtilities.invokeLater(cb::repaint); }, "NombresPuertos");
+        if (modelo != null) recordarElegido(cb);
+        Thread t = new Thread(() -> {
+            leerNombresDePuertos();
+            SwingUtilities.invokeLater(() -> { if (modelo != null) proponerPuerto(cb, modelo.get()); cb.repaint(); });
+        }, "NombresPuertos");
         t.setDaemon(true);
         t.start();
     }
@@ -888,6 +1070,12 @@ public class ControlEmisora {
         return "el modelo de tu emisora";
     }
 
+    /** Una fila que mide siempre lo que ocupa. 2.47: el estilo de las ventanas (2.45) agranda los campos y la lista de modelos salía cortada. */
+    private static final class FilaJusta extends JPanel {
+        FilaJusta() { super(new FlowLayout(FlowLayout.LEFT, 8, 0)); }
+        @Override public Dimension getMaximumSize() { return getPreferredSize(); }
+    }
+
     /**
      * «Añadir mi emisora» paso a paso: 1) marca y modelo, 2) puerto (se buscan los COM del ordenador y se abre la
      * ventana de OmniRig ya diciendo qué poner), 3) «Probar» (se lee la frecuencia). El Rig de OmniRig se elige solo.
@@ -913,14 +1101,13 @@ public class ControlEmisora {
             col.setBorder(BorderFactory.createEmptyBorder(8, 18, 8, 18));
             for (JComponent x : comps) {
                 x.setAlignmentX(Component.LEFT_ALIGNMENT);
-                if (x instanceof JPanel fila && fila.getLayout() instanceof FlowLayout) fila.setMaximumSize(fila.getPreferredSize());
                 col.add(x);
                 col.add(Box.createVerticalStrut(10));
             }
             return col;
         };
         java.util.function.Function<JComponent[], JPanel> filaH = comps -> {
-            JPanel f = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+            JPanel f = new FilaJusta();
             for (JComponent x : comps) f.add(x);
             return f;
         };
@@ -950,8 +1137,14 @@ public class ControlEmisora {
         verEnPruebas.run();
         JLabel lMarca = new JLabel("Marca y modelo:"), lNom = new JLabel("Nombre:");
         lNom.setPreferredSize(lMarca.getPreferredSize());
+        JButton bBuscarEm = new JButton("Buscar mi emisora");   // 2.47: el puerto y el modelo, solos
+        bBuscarEm.setFont(bBuscarEm.getFont().deriveFont(Font.BOLD, 14f));
+        bBuscarEm.setBackground(app.TEMA_AMBAR);
+        bBuscarEm.setForeground(new Color(27, 20, 4));
         JPanel p1 = columna.apply(new JComponent[]{
-                texto.apply("Elige la marca y el modelo de tu emisora. El nombre es el que verás en su pestaña (puedes cambiarlo)."),
+                texto.apply("Enciende la emisora, conecta su cable y pulsa el botón: el programa encuentra el puerto y el modelo (Yaesu y Kenwood)."),
+                filaH.apply(new JComponent[]{bBuscarEm}),
+                texto.apply("O elígela tú. El nombre es el que verás en su pestaña (puedes cambiarlo)."),
                 filaH.apply(new JComponent[]{lMarca, cbModelo}), filaH.apply(new JComponent[]{lNom, txtNombre}), lblEnPruebas});
         pasos.add(p1, "1");
 
@@ -974,10 +1167,10 @@ public class ControlEmisora {
         // El desplegable se llena en el paso 2, cuando la ventana ya está hecha: sin esto se quedaría
         // del ancho que tenía vacío (una rendija) y no se verían los puertos
         cbPuertoA.setPrototypeDisplayValue("COM888");
-        conNombresDePuertos(cbPuertoA);   // 2.03: con el nombre de cada puerto (Enhanced / Standard…)
+        conNombresDePuertos(cbPuertoA, () -> String.valueOf(cbModelo.getSelectedItem()));   // 2.03: con el nombre de cada puerto (Enhanced / Standard…)
         final String[] parejaA = {null};   // el otro puerto que apareció al detectar (Yaesu: el «Standard»)
         JLabel lblDirecta = texto.apply("En «Probar» busco yo solo la velocidad: no hace falta abrir OmniRig ni saber los baudios.");
-        JPanel filaPuertoA = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        JPanel filaPuertoA = new FilaJusta();
         filaPuertoA.add(new JLabel("Puerto:"));
         filaPuertoA.add(cbPuertoA);
         JPanel[] filaOmniA = new JPanel[1];
@@ -1011,6 +1204,7 @@ public class ControlEmisora {
             cbPuertoA.removeAllItems();
             for (String c : l) cbPuertoA.addItem(c);
             if (antes != null && l.contains(antes.toString())) cbPuertoA.setSelectedItem(antes);
+            proponerPuerto(cbPuertoA, String.valueOf(cbModelo.getSelectedItem()));   // 2.47
             cbPuertoA.setEnabled(!l.isEmpty());
             filaPuertoA.revalidate();
             filaPuertoA.repaint();
@@ -1036,6 +1230,7 @@ public class ControlEmisora {
             buscarPuertos.run();
             if (((DefaultComboBoxModel<String>) cbPuertoA.getModel()).getIndexOf(r[0]) < 0) cbPuertoA.addItem(r[0]);
             cbPuertoA.setSelectedItem(r[0]);
+            cbPuertoA.putClientProperty("elegido", true);
             parejaA[0] = r[1];
             if (RigDirecto.admite(String.valueOf(cbModelo.getSelectedItem()))) { tgDirectaA.setSelected(true); verConexion.run(); }
             lblPuertos.setForeground(VERDE_ENCENDIDO);
@@ -1219,6 +1414,30 @@ public class ControlEmisora {
             if (paso[0] == 3) probadaBien[0] = false;
         };
         bAtras.addActionListener(e -> { paso[0]--; verPaso.run(); });
+        bBuscarEm.addActionListener(e -> {   // 2.47: si la encuentra, ya está todo: derecho al paso 3
+            RigDirecto.Encontrada enc = buscarMiEmisora(d, null, yaHay);
+            if (enc == null) return;
+            if (enc.modelo() != null) cbModelo.setSelectedItem(enc.modelo());
+            tgDirectaA.setSelected(true);
+            paso[0] = 2;
+            verPaso.run();   // llena la lista de puertos
+            if (((DefaultComboBoxModel<String>) cbPuertoA.getModel()).getIndexOf(enc.com()) < 0) cbPuertoA.addItem(enc.com());
+            cbPuertoA.setSelectedItem(enc.com());
+            cbPuertoA.putClientProperty("elegido", true);
+            baudiosEncontrados[0] = enc.baudios();
+            if (enc.modelo() == null) {   // no se sabe cuál es: se elige a mano, con el puerto ya puesto
+                paso[0] = 1;
+                verPaso.run();
+                JOptionPane.showMessageDialog(d, "<html><div style='width:360px'>" + textoEncontrada(enc) + ".<br><br>Elige tú la marca y el modelo; el puerto ya lo tengo.</div></html>",
+                        "Buscar mi emisora", JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+            paso[0] = 3;
+            verPaso.run();
+            probadaBien[0] = true;
+            lblPrueba.setForeground(VERDE_ENCENDIDO);
+            lblPrueba.setText("<html><div style='width:470px'>✓ " + textoEncontrada(enc) + "</div></html>");
+        });
         bSig.addActionListener(e -> {
             if (paso[0] == 1 && txtNombre.getText().trim().isEmpty()) { JOptionPane.showMessageDialog(d, "Escribe un nombre para la emisora."); return; }
             if (paso[0] < 3) { paso[0]++; verPaso.run(); return; }
@@ -1287,7 +1506,8 @@ public class ControlEmisora {
         JComboBox<String> cbPuerto = new JComboBox<>();
         cbPuerto.setPrototypeDisplayValue("COM888");
         for (String c : puertosSerie()) cbPuerto.addItem(c);
-        conNombresDePuertos(cbPuerto);
+        conNombresDePuertos(cbPuerto, () -> String.valueOf(cbModelo.getSelectedItem()));
+        if (actual != null && !actual.puerto.isBlank()) cbPuerto.putClientProperty("elegido", true);
         if (actual != null && !actual.puerto.isBlank() && ((DefaultComboBoxModel<String>) cbPuerto.getModel()).getIndexOf(actual.puerto) < 0) cbPuerto.addItem(actual.puerto);
         if (actual != null && !actual.puerto.isBlank()) cbPuerto.setSelectedItem(actual.puerto);
         JComboBox<Integer> cbBaud = new JComboBox<>();
@@ -1318,6 +1538,7 @@ public class ControlEmisora {
             if (r == null) return;
             if (((DefaultComboBoxModel<String>) cbPuerto.getModel()).getIndexOf(r[0]) < 0) cbPuerto.addItem(r[0]);
             cbPuerto.setSelectedItem(r[0]);
+            cbPuerto.putClientProperty("elegido", true);
         });
         cartaD.add(new JLabel(" "), gd); cartaD.add(bDetectarE, gd);
         gd.gridy = 1; gd.gridx = 0; gd.gridwidth = 4;
@@ -1409,15 +1630,15 @@ public class ControlEmisora {
         String[] etiquetas = {"Nombre:", "Modelo:", "Antena:", "Conexión:"};
         JComponent[] campos = {txtNombre, cbModelo, cbAntena, filaCon};
         for (int i = 0; i < 4; i++) {
-            g.gridy = i; g.gridx = 0; g.weightx = 0;
+            g.gridy = i + 1; g.gridx = 0; g.weightx = 0;   // la fila 0 es la de «Buscar mi emisora» (2.47)
             p.add(new JLabel(etiquetas[i]), g);
             g.gridx = 1; g.weightx = 1;
             p.add(campos[i], g);
         }
-        g.gridy = 4; g.gridx = 1;
+        g.gridy = 5; g.gridx = 1;
         p.add(huecoCon, g);
         JCheckBox chkActiva = new JCheckBox("Activa (con su propia pestaña junto al MAPA)", actual == null || actual.activa);
-        g.gridy = 5; g.gridx = 0; g.gridwidth = 2;
+        g.gridy = 6; g.gridx = 0; g.gridwidth = 2;
         p.add(chkActiva, g);
         g.gridwidth = 1;
         JLabel nota = new JLabel(" ");
@@ -1458,14 +1679,49 @@ public class ControlEmisora {
         (actual != null && "R".equals(actual.conexion) ? tgRed : empiezaDirecta ? tgDirecta : tgOmni).setSelected(true);
         cbModelo.addActionListener(e -> {
             if (actual == null || actual.baudios <= 0) cbBaud.setSelectedItem(RigDirecto.baudiosDeFabrica(String.valueOf(cbModelo.getSelectedItem())));
+            proponerPuerto(cbPuerto, String.valueOf(cbModelo.getSelectedItem()));   // 2.47
             ponerNota.run();
+        });
+        // 2.47: «Buscar mi emisora»: al añadir, encuentra el puerto y el modelo; al editar, en qué puerto está ahora
+        JButton bBuscarE = new JButton("Buscar mi emisora");
+        bBuscarE.setFont(bBuscarE.getFont().deriveFont(Font.BOLD));
+        JLabel lblBuscarE = new JLabel(actual == null ? "Encuentra el puerto y el modelo (Yaesu y Kenwood)" : "Mira en qué puerto está ahora");
+        lblBuscarE.setForeground(new Color(169, 186, 211));
+        JPanel filaBuscarE = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        filaBuscarE.add(bBuscarE);
+        filaBuscarE.add(Box.createHorizontalStrut(10));
+        filaBuscarE.add(lblBuscarE);
+        bBuscarE.addActionListener(e -> {
+            Color rojo = new Color(255, 120, 110);
+            if (actual != null && app.catConectado && RigDirecto.actual != null && emisoraActiva() != null && emisoraActiva().nombre.equals(actual.nombre)) {
+                lblProbar.setForeground(rojo);
+                lblProbar.setText("✗ Primero desconecta el CAT");
+                return;
+            }
+            java.util.List<EmisoraConfig> otras = cargarEmisoras();
+            if (actual != null) otras.removeIf(x -> x.nombre.equals(actual.nombre));
+            RigDirecto.Encontrada enc = buscarMiEmisora(SwingUtilities.getWindowAncestor(cbPuerto), actual == null ? null : String.valueOf(cbModelo.getSelectedItem()), otras);
+            if (enc == null) return;
+            if (enc.modelo() != null) {
+                cbModelo.setSelectedItem(enc.modelo());
+                if (txtNombre.getText().isBlank()) txtNombre.setText(enc.modelo().substring(enc.modelo().indexOf(' ') + 1).toUpperCase());
+            }
+            tgDirecta.setSelected(true);
+            if (((DefaultComboBoxModel<String>) cbPuerto.getModel()).getIndexOf(enc.com()) < 0) cbPuerto.addItem(enc.com());
+            cbPuerto.setSelectedItem(enc.com());
+            cbPuerto.putClientProperty("elegido", true);
+            cbBaud.setSelectedItem(enc.baudios());
+            ponerNota.run();
+            lblProbar.setForeground(enc.modelo() == null ? app.TEMA_AMBAR : VERDE_ENCENDIDO);
+            lblProbar.setText((enc.modelo() == null ? "" : "✓ ") + textoEncontrada(enc) + (enc.modelo() == null ? ". Elige tú el modelo." : ""));
         });
         tgDirecta.addActionListener(e -> ponerNota.run());
         tgOmni.addActionListener(e -> ponerNota.run());
         tgRed.addActionListener(e -> ponerNota.run());
         ponerNota.run();
-        g.gridy = 6; g.gridx = 0; g.gridwidth = 2;
+        g.gridy = 7; g.gridx = 0; g.gridwidth = 2;
         p.add(nota, g);
+        if (actual == null || RigDirecto.seReconoce(actual.modelo)) { g.gridy = 0; p.add(filaBuscarE, g); }
         while (true) {
             int r = JOptionPane.showConfirmDialog(padre, p, actual == null ? "Añadir emisora" : "Editar emisora",
                     JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
@@ -1954,7 +2210,7 @@ public class ControlEmisora {
         p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
         p.setBackground(new Color(15, 24, 38));
         p.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(app.TEMA_LINEA), BorderFactory.createEmptyBorder(6, 8, 6, 8)));
-        JPanel mandos = new JPanel(new GridLayout(5, 2, 14, 3));
+        JPanel mandos = new JPanel(new GridLayout(5, 2, HUECO_COL, 3));
         mandos.setOpaque(false);
         mandos.add(mandoIcom("AF", "Volumen", modelo, 0x01, 80, pct));
         mandos.add(mandoIcom("PWR", "Potencia de salida", modelo, 0x0A, 255, v -> Math.round(v * 100f / 255) + " %"));
@@ -1966,7 +2222,7 @@ public class ControlEmisora {
         mandos.add(mandoIcom("N.R.", "Nivel de la reducción de ruido", modelo, 0x06, 128, pct));
         mandos.add(mandoIcom("KEY", "Velocidad del manipulador (CW)", modelo, 0x0C, 80, v -> (6 + Math.round(v * 42f / 255)) + " wpm"));
         mandos.add(mandoIcom("PITCH", "Tono de CW", modelo, 0x09, 128, v -> (300 + Math.round(v * 600f / 255)) + " Hz"));
-        JPanel filtro = new JPanel(new GridLayout(1, 2, 14, 1));
+        JPanel filtro = new JPanel(new GridLayout(1, 2, HUECO_COL, 1));
         filtro.setOpaque(false);
         filtro.add(mandoIcom("PBT1", "Twin PBT interior (centro = 0)", modelo, 0x07, 128, v -> (v - 128) * 10 + " Hz"));
         filtro.add(mandoIcom("PBT2", "Twin PBT exterior (centro = 0)", modelo, 0x08, 128, v -> (v - 128) * 10 + " Hz"));
@@ -2106,7 +2362,7 @@ public class ControlEmisora {
         p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
         p.setBackground(new Color(15, 24, 38));
         p.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(app.TEMA_LINEA), BorderFactory.createEmptyBorder(6, 8, 6, 8)));
-        JPanel mandos = new JPanel(new GridLayout(4, 2, 14, 3));
+        JPanel mandos = new JPanel(new GridLayout(4, 2, HUECO_COL, 3));
         mandos.setOpaque(false);
         mandos.add(mandoEmisora("AF", "Volumen", 0, 255, pct, v -> String.format("AG0%03d;", v)));
         if (modelo.contains("FTX-1")) mandos.add(mandoPotenciaFtx1());
@@ -2143,9 +2399,9 @@ public class ControlEmisora {
         // 2.04: FTDX10 y FT-710: ancho del filtro (SH00xx) y desplazamiento (IS00±xxxx), como Hamlib
         JPanel filtroY = null;
         if (filtrosFtdx10(modelo)) {
-            filtroY = new JPanel(new GridLayout(1, 2, 14, 3));
+            filtroY = new JPanel(new GridLayout(1, 2, HUECO_COL, 3));
             filtroY.setOpaque(false);
-            JPanel pAncho = mandoEmisora("WIDTH", "Ancho del filtro (depende del modo: SSB o CW/datos)", 1, 23,
+            JPanel pAncho = mandoEmisora("WIDTH", "Ancho del filtro (depende del modo: SSB o CW/datos)", 0, 23,
                     this::textoAnchoYaesu, v -> String.format("SH00%02d;", v));
             slAnchoYaesu = sliderDe(pAncho);
             filtroY.add(pAncho);
@@ -2186,6 +2442,326 @@ public class ControlEmisora {
         p.add(Box.createVerticalGlue());
         for (JComponent c : controlesSoloCat) c.setEnabled(app.catConectado);
         return p;
+    }
+
+    // ============= 2.47: PESTAÑA COMPLETA DE LA FTDX10, LA FT-991/991A, LA FT-710 Y LA FTDX101 =============
+    /** Yaesu con la pestaña completa: los mandos y botones de la FT-891 más lo propio de cada una. FTDX10 incluye FTDX101. */
+    static boolean yaesuCompleta(String m) { return m != null && (m.contains("991") || m.contains("FT-710") || m.contains("FTDX10")); }
+
+    /**
+     * Órdenes de sus manuales CAT (FTDX10, FT-991A y FTDX101) contrastadas con Hamlib; las de la FT-710, según Hamlib. En lo que cambia de
+     * una a otra: AMP 2 (PA02), atenuador de 6, 12 y 18 dB (la 991, solo ON/OFF), retardos en milisegundos (991) o en clave de 00 a 33,
+     * filtro (SH0nn e IS0±nnnn en la 991; SH00nn e IS00±nnnn en las demás) y AMC (AO, todas menos la 991).
+     * El medidor que enseña su pantalla se elige en la emisora: aquí se ven todos a la vez encima del VFO.
+     */
+    private JPanel crearPanelYaesuCompleto(String modelo) {
+        final boolean es991 = modelo.contains("991"), es101 = modelo.contains("FTDX101");
+        final int pwrMax = modelo.contains("FTDX101MP") ? 200 : 100;
+        prUnoDos = prSeguro = false;
+        String corto = modeloCorto(modelo);
+        java.util.function.IntFunction<String> pct = v -> Math.round(v * 100f / 255) + "", tal = v -> v + "";
+        JPanel p = new JPanel();
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+        p.setBackground(new Color(15, 24, 38));
+        p.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(app.TEMA_LINEA), BorderFactory.createEmptyBorder(3, 8, 2, 8)));
+
+        JPanel mandos = new JPanel(new GridLayout(0, 2, HUECO_COL, 0));
+        mandos.setOpaque(false);
+        mandos.add(mandoEmisora("AF", "Volumen", 0, 255, pct, v -> String.format("AG0%03d;", v)));
+        JPanel fPwr = mandoEmisora("PWR", "Potencia de salida (la " + corto + " baja hasta 5 W)", 5, pwrMax, v -> v + " W", v -> String.format("PC%03d;", v));
+        if (es991 && fPwr.getLayout() instanceof BorderLayout bl && bl.getLayoutComponent(BorderLayout.WEST) instanceof JLabel nl) lblPwr991 = nl;   // 2.33: dice de qué modo es
+        mandos.add(fPwr);
+        mandos.add(mandoEmisora("RF", "Ganancia de RF", 0, 255, pct, v -> String.format("RG0%03d;", v)));
+        mandos.add(mandoEmisora("MIC", "Ganancia del micrófono", 0, 100, tal, v -> String.format("MG%03d;", v)));
+        mandos.add(mandoEmisora("SQL", "Squelch", 0, 100, tal, v -> String.format("SQ0%03d;", v)));
+        mandos.add(mandoEmisora("PROC", "Nivel del procesador de voz", 0, 100, tal, v -> String.format("PL%03d;", v)));
+        mandos.add(mandoEmisora("NB", "Nivel del supresor de ruido", 0, 10, tal, v -> String.format("NL0%03d;", v)));
+        mandos.add(mandoEmisora("N.R.", "Nivel de la reducción de ruido DSP", 1, 15, tal, v -> String.format("RL0%02d;", v), 2));
+        mandos.add(mandoEmisora("MON", "Volumen del monitor", 0, 100, tal, v -> String.format("ML1%03d;", v)));
+        mandos.add(mandoEmisora("VOX", "Sensibilidad del VOX", 0, 100, tal, v -> String.format("VG%03d;", v)));
+        mandos.add(mandoRetardo("V.DLY", "Retardo del VOX", "VD", es991));
+        mandos.add(mandoRetardo("BK.D", "Retardo de la semi break-in (CW)", "SD", es991));
+        mandos.add(mandoEmisora("KEY", "Velocidad del manipulador (CW)", 4, 60, v -> v + " wpm", v -> String.format("KS%03d;", v)));
+        mandos.add(mandoEmisora("PITCH", "Tono de CW", 0, 75, v -> (300 + v * 10) + " Hz", v -> String.format("KP%02d;", v), 2));
+
+        // Filtro
+        JPanel filtro = new JPanel(new GridLayout(0, COL_FILTRO, HUECO_COL, 0));
+        filtro.setOpaque(false);
+        JPanel pAncho = mandoLeido("WIDTH", "Ancho del filtro (depende del modo: SSB o CW/datos)", 0, 23, this::textoAnchoYaesu,
+                v -> !es991 ? String.format("SH00%02d;", v)
+                        : v == 0 ? "SH000;" : String.format("NA0%d;SH0%02d;", anchosYaesu()[Math.min(v, anchosYaesu().length - 1)] <= (modoEsSsb() ? 1800 : 500) ? 1 : 0, v),
+                carga -> { String d = carga.replaceAll("[^0-9]", ""); return d.length() < 2 ? null : Integer.valueOf(d.substring(d.length() - 2)); });
+        slAnchoYaesu = sliderDe(pAncho);
+        filtro.add(pAncho);
+        JPanel pShift = mandoLeido("SHIFT", "Desplazamiento del filtro (IF SHIFT), de −1200 a +1200 Hz", -60, 60, v -> textoShift(v * 20),
+                v -> String.format(es991 ? "IS0%+05d;" : "IS00%+05d;", v * 20),
+                carga -> {   // «IS00+0400» o «IS0+0400»: se lee con su signo
+                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("([+-])(\\d{1,4})").matcher(carga);
+                    return m.find() ? Integer.valueOf(Math.round(Integer.parseInt(m.group(2)) / 20f) * (m.group(1).equals("-") ? -1 : 1)) : null;
+                });
+        centrar(sliderDe(pShift), 0);
+        filtro.add(pShift);
+        filtro.add(mandoEmisora("CONT.", "Frecuencia del CONTOUR", 10, 3200, v -> hzTexto(v), v -> String.format("CO01%04d;", v), 4));
+        filtro.add(mandoEmisora("NOTCH", "Frecuencia del filtro NOTCH manual", 1, 320, v -> hzTexto(v * 10), v -> String.format("BP01%03d;", v)));
+        JPanel pApf = mandoEmisora("APF", "Filtro de pico de audio (CW): desplazamiento", 0, 50, v -> textoShift((v - 25) * 10), v -> String.format("CO03%04d;", v), 4);
+        centrar(sliderDe(pApf), 25);
+        filtro.add(pApf);
+        if (!es991) filtro.add(mandoEmisora("AMC", "AMC: control automático del nivel del micrófono", 1, 100, tal, v -> String.format("AO%03d;", v)));   // en el hueco libre
+
+        // Funciones
+        JPanel funciones = new JPanel(new GridLayout(0, columnasFunciones(), 3, 4));
+        funciones.setOpaque(false);
+        funciones.add(botonCiclo(new String[]{"AGC OFF", "AGC F", "AGC M", "AGC S", "AGC AUTO"},
+                new String[]{"GT00;", "GT01;", "GT02;", "GT03;", "GT04;"}, "AGC: OFF → rápido (F) → medio (M) → lento (S) → automático"));
+        if (es991) funciones.add(botonFuncion("ATT", "RA01;", "RA00;", "Atenuador ON/OFF"));
+        else funciones.add(botonCiclo(new String[]{"ATT", "ATT 6", "ATT 12", "ATT 18"}, new String[]{"RA00;", "RA01;", "RA02;", "RA03;"}, "Atenuador: OFF → 6 → 12 → 18 dB"));
+        funciones.add(botonCiclo(new String[]{"IPO", "AMP 1", "AMP 2"}, new String[]{"PA00;", "PA01;", "PA02;"},
+                "Preamplificador: IPO (sin preamplificador) → AMP 1 → AMP 2"));
+        funciones.add(botonFuncion("NB", "NB01;", "NB00;", "Supresor de ruido (Noise Blanker)"));
+        funciones.add(botonFuncion("N.R.", "NR01;", "NR00;", "Reducción de ruido DSP (el nivel se ajusta arriba)"));
+        funciones.add(botonFuncion("DNF", "BC01;", "BC00;", "DNF: filtro de muesca automático, quita pitidos y portadoras"));
+        funciones.add(botonFuncion("NAR", "NA01;", "NA00;", "NARROW: filtro estrecho"));
+        funciones.add(botonFuncion("NOTCH", "BP00001;", "BP00000;", "Filtro NOTCH manual (la frecuencia se ajusta arriba)"));
+        funciones.add(botonFuncion("CONT.", "CO000001;", "CO000000;", "CONTOUR: realza o atenúa una parte del audio (frecuencia arriba)"));
+        funciones.add(botonFuncion("APF", "CO020001;", "CO020000;", "APF: filtro de pico de audio para CW"));
+        funciones.add(botonProcesador("PROC", '0', "Procesador de voz"));
+        funciones.add(botonProcesador("MIC EQ", '1', "Ecualizador paramétrico del micrófono ON/OFF"));
+        funciones.add(botonFuncion("VOX", "VX1;", "VX0;", "VOX"));
+        funciones.add(botonFuncion("MON", "ML0001;", "ML0000;", "Monitor: escuchar por el altavoz lo que transmites"));
+        funciones.add(botonFuncion("BK-IN", "BI1;", "BI0;", "Break-in de CW"));
+        funciones.add(botonFuncion("KEYER", "KR1;", "KR0;", "Manipulador electrónico interno"));
+        funciones.add(botonFuncion("LOCK", es101 ? "LK7;" : "LK1;", es101 ? "LK4;" : "LK0;", "Bloqueo del dial"));
+        if (es991 || es101) funciones.add(botonFuncion("FAST", "FS1;", "FS0;", "Paso rápido del dial"));
+        funciones.add(botonFuncion("TUNER", "AC001;", "AC000;", "Acoplador de antena interno ON/OFF.\nPara sintonizar (que transmite) usa el botón ACOPLAR."));
+        for (Component c : funciones.getComponents()) if (c instanceof AbstractButton ab) { ab.setFont(new Font("Arial", Font.BOLD, 10)); ab.setMargin(margenFuncion()); }
+
+        if (es991) lectoresEmisora.put("FA", this::respuestaFaFt891);   // VFO A/B como en la FT-891 (no tiene VS)
+        // ACOPLAR y, a su lado, el aviso de que está en pruebas
+        JLabel nota = new JLabel("<html>EN PRUEBAS: si algo no responde, avísanos.</html>");
+        nota.setToolTipText("Los mandos de la " + corto + " están hechos según el manual de Yaesu, sin haberla probado: si alguno no responde, avísanos");
+        nota.setFont(new Font("Arial", Font.PLAIN, 10));
+        nota.setForeground(new Color(143, 166, 200));
+        JPanel ultima = new JPanel(new GridLayout(1, 2, 8, 0));
+        ultima.setOpaque(false);
+        if (acopladorInterno(modelo) != null) {
+            JButton ac = botonAcoplar(modelo, "ACOPLAR  (a " + POTENCIA_ACOPLAR + " W)");
+            ac.setMargin(new Insets(3, 0, 3, 0));
+            ac.setFont(new Font("Arial", Font.BOLD, 10));
+            ultima.add(ac);
+        }
+        ultima.add(nota);
+        for (JComponent c : new JComponent[]{mandos, (JComponent) Box.createVerticalStrut(3), filtro, (JComponent) Box.createVerticalStrut(4), funciones,
+                (JComponent) Box.createVerticalStrut(4), filaMensajes(), (JComponent) Box.createVerticalStrut(4), ultima}) {
+            c.setAlignmentX(Component.LEFT_ALIGNMENT);
+            c.setMaximumSize(new Dimension(Integer.MAX_VALUE, c.getPreferredSize().height));
+            p.add(c);
+        }
+        p.add(Box.createVerticalGlue());
+        refrescarAnchoYaesu();
+        for (JComponent c : controlesSoloCat) c.setEnabled(app.catConectado);
+        return conBarra(p);
+    }
+
+    /** Botones de funciones por fila: en pantallas pequeñas, menos, para que se lea el nombre entero. */
+    private static int columnasFunciones() { return LibroGuardiaUI.PANTALLA_PEQUENA ? 5 : 7; }
+    private static Insets margenFuncion() { return LibroGuardiaUI.PANTALLA_PEQUENA ? new Insets(3, -2, 3, -2) : new Insets(3, 0, 3, 0); }
+
+    /** Deja un mando en su punto de reposo hasta que la emisora diga el suyo, sin mandarle nada. */
+    private void centrar(JSlider sl, int v) {
+        if (sl == null) return;
+        boolean antes = actualizandoDesdeEmisora;
+        actualizandoDesdeEmisora = true;
+        try { sl.setValue(v); } finally { actualizandoDesdeEmisora = antes; }
+        for (Component c : sl.getParent().getComponents()) if (c instanceof JLabel l && c == ((BorderLayout) sl.getParent().getLayout()).getLayoutComponent(BorderLayout.EAST)) l.setText("—");
+        sl.putClientProperty("tocado", null);
+    }
+
+    /** Clave de los retardos de la FTDX10, la FT-710 y la FTDX101: 00 = 30 ms, 01 = 50, 02 = 100, 03 = 150, 04 = 200, 05 = 250, 06 = 300… 33 = 3000. */
+    static int msRetardo(int clave) { return clave <= 5 ? new int[]{30, 50, 100, 150, 200, 250}[Math.max(0, clave)] : (Math.min(33, clave) - 3) * 100; }
+    static int claveRetardo(int ms) {
+        int mejor = 0;
+        for (int k = 1; k <= 33; k++) if (Math.abs(msRetardo(k) - ms) < Math.abs(msRetardo(mejor) - ms)) mejor = k;
+        return mejor;
+    }
+
+    /**
+     * Retardo del VOX (VD) o del break-in (SD). La FT-991 los da en milisegundos, con cuatro cifras; la FTDX10, la FT-710 y la FTDX101,
+     * con una clave de dos cifras. Si la emisora contesta de la otra forma, se le habla como ella habla.
+     */
+    private JPanel mandoRetardo(String nombre, String ayuda, String orden, boolean enMilisegundos) {
+        boolean[] ms = {enMilisegundos};
+        return mandoLeido(nombre, ayuda, 0, 33, v -> msRetardo(v) + " ms", v -> orden + (ms[0] ? String.format("%04d;", msRetardo(v)) : String.format("%02d;", v)), carga -> {
+            String d = carga.replaceAll("[^0-9]", "");
+            if (d.length() < 2) return null;
+            ms[0] = d.length() >= 4;
+            return ms[0] ? claveRetardo(Integer.parseInt(d.substring(0, 4))) : Math.min(33, Integer.parseInt(d.substring(0, 2)));
+        });
+    }
+
+    /**
+     * PROC (PR0x) y MIC EQ (PR1x). Los manuales de estas emisoras dicen 1 = apagado y 2 = encendido, pero Hamlib avisa de que es una errata y
+     * usa 0 y 1, como la FT-891. Como no se sabe de seguro cuál usa cada una, se aprende de lo que contesta: un 0 o un 2 lo aclaran; y si se
+     * apaga con 0 y sigue diciendo 1, es que 1 es «apagado». Los dos botones aprenden a la vez: van igual.
+     */
+    private volatile boolean prUnoDos = false, prSeguro = false;
+    private JToggleButton botonProcesador(String texto, char cual, String ayuda) {
+        JToggleButton t = botonSeleccion(texto);
+        t.setToolTipText(ayuda);
+        long[] apagadoMs = {0};
+        t.addActionListener(e -> {
+            if (!emisoraConOrdenesDsp()) { t.setSelected(!t.isSelected()); return; }
+            boolean on = t.isSelected();
+            t.putClientProperty("usadoMs", System.currentTimeMillis());
+            apagadoMs[0] = on ? 0 : System.currentTimeMillis();
+            // y se le pregunta enseguida cómo ha quedado, para aprenderlo cuanto antes
+            ordenDirecta(texto + (on ? " ON" : " OFF"), "PR" + cual + (prUnoDos ? on ? '2' : '1' : on ? '1' : '0') + ";" + (prSeguro ? "" : "PR" + cual + ";"));
+        });
+        lectoresEmisora.put("PR" + cual, carga -> {
+            if (carga.isEmpty()) return;
+            char c = carga.charAt(0);
+            if (c == '0') { prUnoDos = false; prSeguro = true; }
+            else if (c == '2') { prUnoDos = true; prSeguro = true; }
+            else if (c == '1' && !prSeguro && apagadoMs[0] > 0 && System.currentTimeMillis() - apagadoMs[0] > 150) { prUnoDos = true; prSeguro = true; }
+            if (recienUsado(t)) return;
+            boolean on = c == (prUnoDos ? '2' : '1');
+            ponerDesdeEmisora(() -> t.setSelected(on));
+        });
+        botonFuncionPorTexto.put(texto, t);
+        controlesSoloCat.add(t);
+        return t;
+    }
+
+    // ============= 2.47: MENSAJES DE VOZ GRABADOS EN LA EMISORA =============
+    private volatile int mensajeSonando = 0;      // CH que está sonando (0 = ninguno)
+
+    /**
+     * CH 1 a CH 5: la emisora TRANSMITE el mensaje que tiene grabado en esa memoria (orden PB0n de los manuales CAT de Yaesu; PB00 lo corta).
+     * Solo al pulsar el botón, nunca solo. No hace falta tarjeta de sonido. La primera vez se explica y se pregunta.
+     */
+    private JPanel filaMensajes() {
+        boolean peq = LibroGuardiaUI.PANTALLA_PEQUENA;
+        JPanel f = new JPanel(peq ? new GridBagLayout() : new GridLayout(1, 7, 3, 4));
+        f.setOpaque(false);
+        JButton ayuda = botonCtrl("VOZ ?");
+        ayuda.setToolTipText("Mensajes de voz: qué son y cómo se graban");
+        ayuda.addActionListener(e -> explicarMensajes(0));
+        f.add(ayuda);
+        JButton[] ch = new JButton[5];
+        for (int i = 1; i <= 5; i++) {
+            int n = i;
+            JButton b = ch[i - 1] = botonCtrl("CH " + i);
+            b.setToolTipText("La emisora TRANSMITE el mensaje de voz que tienes grabado en su memoria " + i);
+            b.addActionListener(e -> ponerMensaje(n, ch));
+            controlesSoloCat.add(b);
+            f.add(b);
+        }
+        JButton parar = botonCtrl("PARAR");
+        parar.setToolTipText("Corta el mensaje de voz");
+        parar.addActionListener(e -> { mensajeSonando = 0; if (emisoraConOrdenesDsp()) ordenDirecta("Mensaje de voz parado", "PB00;"); });
+        controlesSoloCat.add(parar);
+        f.add(parar);
+        for (Component c : f.getComponents()) { c.setFont(new Font("Arial", Font.BOLD, 10)); ((AbstractButton) c).setMargin(new Insets(3, 0, 3, 0)); }
+        if (peq) {   // en pantallas pequeñas, «VOZ ?» y «PARAR» más anchos que los CH, para que se lean enteros
+            GridBagConstraints g = new GridBagConstraints();
+            g.fill = GridBagConstraints.BOTH;
+            for (int i = 0; i < 7; i++) {
+                JComponent c = (JComponent) f.getComponent(i);
+                boolean extremo = i == 0 || i == 6;
+                c.setPreferredSize(new Dimension(extremo ? 44 : 30, c.getPreferredSize().height));
+                c.setMinimumSize(c.getPreferredSize());
+                g.weightx = extremo ? 1.5 : 1;
+                g.insets = new Insets(0, i == 0 ? 0 : 3, 0, 0);
+                ((GridBagLayout) f.getLayout()).setConstraints(c, g);
+            }
+        }
+        return f;
+    }
+
+    /** FT-891: ¿se ve en la emisora la lista REC SETTING (menú 05-11)? "1" sí, "0" no (así viene de fábrica), "" aún no se sabe. */
+    private volatile String listaRec891 = "";
+
+    private void ponerMensaje(int n, JButton[] ch) {
+        if (!emisoraConOrdenesDsp()) return;
+        if (!app.catConectado) { ordenDirecta("CH " + n, ""); return; }   // sale el aviso de siempre («Primero pulsa Conectar CAT»)
+        if (emisoraTransmitiendo || txPedidoSend || txDigitales) { avisoCtrl("Ya está transmitiendo: el mensaje CH " + n + " no se ha enviado"); return; }
+        if ("CW".equals(modoActualCtrl)) { avisoCtrl("Los mensajes de voz son para fonía (LSB, USB o AM)"); return; }
+        if (!"SI".equals(LibroGuardiaUI.ConfigApp.get("MENSAJES_VOZ_SABIDO", "NO")) && !explicarMensajes(n)) return;
+        mensajeSonando = n;
+        // Con BK-IN apagado, el mensaje solo se oye por el altavoz de la emisora (manuales de la FTDX10 y la FT-991A): se enciende
+        // para este mensaje y luego se deja como estaba. La FT-891 lo lleva en su lista REC SETTING, con el nombre PB: eso se pone allí.
+        JToggleButton bk = panelEs891 ? null : botonFuncionPorTexto.get("BK-IN");
+        boolean ponerBk = bk != null && !bk.isSelected();
+        ordenDirecta("Mensaje de voz CH " + n, (ponerBk ? "BI1;" : "") + "PB0" + n + ";");
+        long desde = System.currentTimeMillis();
+        boolean[] visto = {false};
+        ch[n - 1].putClientProperty(BotonEmisoraUI.EN_USO, Boolean.TRUE);
+        ch[n - 1].repaint();
+        javax.swing.Timer vigila = new javax.swing.Timer(200, null);
+        vigila.addActionListener(e -> {
+            long lleva = System.currentTimeMillis() - desde;
+            visto[0] |= emisoraTransmitiendo;
+            boolean mudo = !visto[0] && lleva > 4000;
+            if (mensajeSonando == n && app.catConectado && !mudo && !(visto[0] && !emisoraTransmitiendo) && lleva < 30_000) return;
+            if (mudo && mensajeSonando == n) avisoCtrl("No transmite el mensaje CH " + n + (panelEs891 ? ": ¿está grabado, y PB encendido? Mira «VOZ ?»" : ": ¿está grabado? Mira «VOZ ?»"));
+            if (mensajeSonando == n) mensajeSonando = 0;
+            vigila.stop();
+            if (ponerBk && app.catConectado) ordenDirecta("BK-IN, como estaba", "BI0;");
+            ch[n - 1].putClientProperty(BotonEmisoraUI.EN_USO, null);
+            ch[n - 1].repaint();
+        });
+        vigila.start();
+    }
+
+    private void avisoCtrl(String t) {
+        if (lblCtrlEstado == null) return;
+        lblCtrlEstado.setForeground(new Color(255, 170, 90));
+        lblCtrlEstado.setText(t);
+    }
+
+    /** Qué son los mensajes de voz y cómo se graban. Con n > 0 pregunta antes de transmitir el primero; devuelve true si se dice que sí. */
+    private boolean explicarMensajes(int n) {
+        boolean es891 = panelEs891;
+        String ancho = "<html><div style='width:" + (LibroGuardiaUI.PANTALLA_PEQUENA ? 330 : 380) + "px'>";
+        JPanel cuerpo = new JPanel();
+        cuerpo.setLayout(new BoxLayout(cuerpo, BoxLayout.Y_AXIS));
+        java.util.function.Consumer<JComponent> pon = c -> { c.setAlignmentX(Component.LEFT_ALIGNMENT); cuerpo.add(c); cuerpo.add(Box.createVerticalStrut(8)); };
+        pon.accept(new JLabel(ancho + "Los botones <b>CH 1 a CH 5</b> hacen que la emisora <b>transmita</b> el mensaje de voz que tengas "
+                + "grabado en ella. <b>PARAR</b> lo corta. No hace falta tarjeta de sonido.</div></html>"));
+        if (es891) {
+            boolean seVe = listaRec891.startsWith("1");
+            pon.accept(new JLabel(ancho + "<b>Cómo se graban en la FT-891</b><br>1. La lista <b>REC SETTING</b> viene escondida de fábrica"
+                    + (seVe ? ". En la tuya ya está a la vista." : app.catConectado ? ": pulsa este botón y la emisora la enseñará."
+                    : ": conecta el CAT y vuelve aquí, o ponla en su menú 05-11.") + "</div></html>"));
+            if (!seVe && app.catConectado) {
+                JButton ver = new JButton("Enseñar REC SETTING en la emisora");
+                ver.addActionListener(e -> {
+                    if (!emisoraConOrdenesDsp()) return;
+                    ordenDirecta("Lista REC SETTING a la vista (menú 05-11)", "EX05111;");
+                    ver.setEnabled(false);
+                    ver.setText("Hecho: ya está en la emisora");
+                });
+                pon.accept(ver);
+            }
+            pon.accept(new JLabel(ancho + "2. Pon la emisora en LSB o USB.<br>"
+                    + "3. Pulsa la tecla <b>F</b> varias veces, hasta ver <b>REC SETTING</b>.<br>"
+                    + "4. Gira el mando <b>MULTI</b> hasta <b>MEM</b> y púlsalo: parpadea REC.<br>"
+                    + "5. Gira <b>MULTI</b> para elegir de CH1 a CH5 y púlsalo.<br>"
+                    + "6. Pulsa un momento el PTT del micro y habla (20 segundos como mucho).<br>"
+                    + "7. Para acabar, gira <b>MULTI</b> hasta <b>MEM</b> y púlsalo.<br>"
+                    + "8. Gira <b>MULTI</b> hasta <b>PB</b> y púlsalo, para que lo transmita. Con PB apagado, el mensaje solo se oye en la emisora: sirve para probarlo.<br>"
+                    + "9. Deja pulsada la tecla <b>F</b> un segundo para salir.</div></html>"));
+        } else pon.accept(new JLabel(ancho + "<b>Cómo se graban</b><br>En la propia emisora, con su micrófono: míralo en su manual, en <b>Voice Memory</b>. "
+                + "Para transmitirlos hace falta <b>BK-IN</b>: si está apagado, Bitácora 26 lo enciende y luego lo deja como estaba.</div></html>"));
+        if (n == 0) {
+            JOptionPane.showMessageDialog(app, cuerpo, "Mensajes de voz", JOptionPane.PLAIN_MESSAGE);
+            return false;
+        }
+        JCheckBox nunca = new JCheckBox("No volver a preguntar", true);
+        pon.accept(nunca);
+        Object[] op = {"Transmitir CH " + n, "Cancelar"};
+        if (JOptionPane.showOptionDialog(app, cuerpo, "Mensajes de voz", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, op, op[1]) != 0) return false;
+        if (nunca.isSelected()) LibroGuardiaUI.ConfigApp.put("MENSAJES_VOZ_SABIDO", "SI");
+        return true;
     }
 
     // ======================= INFORME DEL CAT (cuando la emisora no funciona) =======================
@@ -2301,7 +2877,7 @@ public class ControlEmisora {
     /** Dibujo de los deslizadores como en la propuesta: pista oscura, relleno ámbar y botón claro. */
     static class DeslizadorEmisoraUI extends javax.swing.plaf.basic.BasicSliderUI {
         DeslizadorEmisoraUI(JSlider s) { super(s); }
-        @Override protected Dimension getThumbSize() { return new Dimension(12, 16); }
+        @Override protected Dimension getThumbSize() { return new Dimension(LibroGuardiaUI.PANTALLA_PEQUENA ? 9 : 12, 16); }
         @Override public void paintFocus(Graphics g) { }
         @Override public void paintTrack(Graphics g) {
             Graphics2D g2 = (Graphics2D) g.create();
@@ -2367,10 +2943,25 @@ public class ControlEmisora {
     }
 
     /** Qué se pregunta en cada turno. Yaesu: «TX;» solo LEE si transmite (como el sondeo de siempre). A una Kenwood nunca: ahí transmite. */
-    static String preguntaMedidor(int tipo, boolean tx, int turno) {
+    static String preguntaMedidor(int tipo, boolean tx, int turno, boolean voltaje) {
         if (tipo == 2) return !tx || turno % 2 == 0 ? "SM;" : "RM;";
+        if (voltaje) {   // 2.47: el voltaje, una vez por segundo más o menos (transmitiendo algo más: es cuando puede bajar)
+            int cada = tx ? 9 : 14;
+            if (turno % cada == cada - 1) return "RM8;";
+            turno -= turno / cada;
+        }
         String[] q = tx ? new String[]{"RM5;", "RM6;", "RM4;", "TX;", "RM5;", "RM6;", "RM3;", "TX;"} : new String[]{"SM0;", "SM0;", "TX;"};
         return q[turno % q.length];
+    }
+
+    /** 2.47: Yaesu que dicen por el cable el voltaje al que trabajan (RM8). La FT-891 no: contesta «?» (visto con la de Javier, 24-dic-2026). */
+    static boolean daVoltaje(EmisoraConfig e) { return tipoMedidores(e) == 1 && yaesuCompleta(e.modelo); }
+
+    /** RM8 (0-255) → voltios: FT-991 y FT-710 como en flrig, FTDX10 como en Hamlib y FTDX101 como en flrig (la MP trabaja a 50 V). */
+    static double voltios(String modelo, int v) {
+        if (modelo.contains("FTDX101MP")) return v * 50.0 / 196;
+        if (modelo.contains("FTDX101")) return v * .066 + .78;
+        return v * 13.8 / (modelo.contains("FTDX10") ? 196 : 190);
     }
 
     private static final double[][] SM_YAESU = {{0, 0}, {12, 1}, {27, 2}, {40, 3}, {55, 4}, {65, 5}, {80, 6}, {95, 7}, {112, 8}, {130, 9},
@@ -2413,6 +3004,11 @@ public class ControlEmisora {
             return false;
         }
         int v = Integer.parseInt(d.substring(1, 4));
+        if (cual == 8) {   // 2.47: el voltaje se lee también al recibir
+            String mod = emisoraActiva().modelo;
+            if (v > 0) m.voltaje(voltios(mod, v), !mod.contains("FTDX101MP"));
+            return true;
+        }
         if (emisoraTransmitiendo) switch (cual) {
             case 3 -> m.compDb(tabla(COMP_YAESU, v));
             case 4 -> m.alc(v / 255.0);
@@ -2673,7 +3269,8 @@ public class ControlEmisora {
                 final int tipoMed = directo == null ? 0 : tipoMedidores(emisoraActiva());
                 final int cadaMed = directo != null && emisoraActiva() != null && emisoraActiva().baudios >= 19200 ? 70 : 110;
                 long ultimoMedidor = 0, esperaMax = 1500;
-                int turnoMed = 0;
+                int turnoMed = 0, sinVoltaje = 0;
+                boolean voltaje = directo != null && daVoltaje(emisoraActiva()), pedidoVoltaje = false;   // 2.47
                 boolean tx = false;
                 boolean primeraRonda = directo != null;   // conexión directa: al conectar se preguntan todos los mandos de golpe
                 while (app.catConectado && miSesion == sesionCat) {
@@ -2726,12 +3323,19 @@ public class ControlEmisora {
                     }
                     // Esperar la respuesta anterior (como mucho 1,5 s, por si la emisora no contesta)
                     if (consultasPendientes > 0 && ahora - ultimoEnvio < esperaMax) { Thread.sleep(tipoMed > 0 ? 5 : 15); continue; }
+                    if (pedidoVoltaje) {   // 2.47: si no contesta al voltaje, se deja de preguntar (los demás medidores no pueden esperar)
+                        pedidoVoltaje = false;
+                        sinVoltaje = consultasPendientes > 0 ? sinVoltaje + 1 : 0;
+                        if (sinVoltaje >= 3) { voltaje = false; registroCat("Voltaje: la emisora no contesta a RM8; no se pregunta más"); }
+                    }
                     if (tipoMed > 0 && consultaExtra == null && medidores.isShowing()
                             && ahora - ultimoMedidor >= (panelCascada != null && panelCascada.isShowing() ? cadaMed * 2 : cadaMed)) {
                         ultimoMedidor = ultimoEnvio = ahora;
                         esperaMax = 400;   // si una respuesta se pierde, el medidor no se queda parado
                         consultasPendientes = 1;
-                        directo.preguntaMedidor(preguntaMedidor(tipoMed, tx, turnoMed++));
+                        String pregunta = preguntaMedidor(tipoMed, tx, turnoMed++, voltaje);
+                        pedidoVoltaje = pregunta.equals("RM8;");
+                        directo.preguntaMedidor(pregunta);
                         continue;
                     }
                     esperaMax = 1500;
@@ -2833,16 +3437,21 @@ public class ControlEmisora {
     }
 
     /** Fila de un mando: nombre | deslizador | valor. */
+    // 2.47: en pantallas pequeñas los mandos se quedaban casi sin recorrido (en las cuadradas no se podían mover): letra un poco más
+    // pequeña, menos huecos y los del filtro (WIDTH, NOTCH…) uno por fila, bien largos
+    private static final int HUECO_COL = LibroGuardiaUI.PANTALLA_PEQUENA ? 8 : 14, COL_FILTRO = LibroGuardiaUI.PANTALLA_PEQUENA ? 1 : 2;
+
     private JPanel filaMando(JLabel nombre, JSlider sl, JLabel valor) {
-        JPanel fila = new JPanel(new BorderLayout(6, 0));
+        boolean peq = LibroGuardiaUI.PANTALLA_PEQUENA;
+        JPanel fila = new JPanel(new BorderLayout(peq ? 3 : 6, 0));
         fila.setOpaque(false);
-        nombre.setFont(new Font("Arial", Font.BOLD, 12));
+        nombre.setFont(new Font("Arial", Font.BOLD, peq ? 10 : 12));
         nombre.setForeground(app.TEMA_TEXTO);
-        nombre.setPreferredSize(new Dimension(44, 18));
-        valor.setFont(new Font("Arial", Font.BOLD, 12));
+        nombre.setPreferredSize(new Dimension(peq ? 37 : 44, 18));
+        valor.setFont(new Font("Arial", Font.BOLD, peq ? 10 : 12));
         valor.setForeground(app.TEMA_AMBAR);
         valor.setHorizontalAlignment(SwingConstants.RIGHT);
-        valor.setPreferredSize(new Dimension(58, 18));
+        valor.setPreferredSize(new Dimension(peq ? 44 : 58, 18));
         sl.setOpaque(false);
         sl.setFocusable(false);
         sl.setUI(new DeslizadorEmisoraUI(sl));
@@ -2864,6 +3473,80 @@ public class ControlEmisora {
     private JPanel mandoEmisora(String nombre, String ayuda, int min, int max,
                                 java.util.function.IntFunction<String> texto,
                                 java.util.function.IntFunction<String> orden, int cifras) {
+        return mandoLeido(nombre, ayuda, min, max, texto, orden, carga -> {
+            String d = carga.replaceAll("[^0-9]", "");
+            return d.length() < cifras ? null : Integer.valueOf(d.substring(0, cifras));
+        });
+    }
+
+    // ============= 2.47: EL FILTRO, DIBUJADO, MIENTRAS SE MUEVE SU MANDO (idea de Javier) =============
+    private final GraficoFiltro graficoFiltro = new GraficoFiltro();
+    private final Map<String, JSlider> mandoDelFiltro = new HashMap<>();   // WIDTH, SHIFT, CONT., NOTCH, APF y PITCH
+
+    /** Mientras se mueve este mando sale encima el dibujo del filtro; al soltarlo, desaparece. */
+    private void conDibujoDelFiltro(JSlider sl) {
+        sl.addMouseListener(new MouseAdapter() {
+            @Override public void mousePressed(MouseEvent e) {
+                if (sl.isEnabled() && SwingUtilities.isLeftMouseButton(e)) graficoFiltro.mostrar(sl, () -> datosDelFiltro(sl), cascadaAudio);
+            }
+            @Override public void mouseReleased(MouseEvent e) { graficoFiltro.soltar(); }
+        });
+    }
+
+    private static String textoDeFila(JSlider sl, String lado) {
+        return sl.getParent() != null && sl.getParent().getLayout() instanceof BorderLayout bl && bl.getLayoutComponent(lado) instanceof JLabel l ? l.getText() : "";
+    }
+    private boolean encendida(String boton) { JToggleButton t = botonFuncionPorTexto.get(boton); return t != null && t.isSelected(); }
+
+    /** Lo que deja pasar la emisora según los mandos de la pestaña, en hercios de sonido. */
+    private GraficoFiltro.Datos datosDelFiltro(JSlider movido) {
+        String mando = textoDeFila(movido, BorderLayout.WEST), valor = textoDeFila(movido, BorderLayout.EAST);
+        boolean cw = "CW".equals(modoActualCtrl), ssb = modoEsSsb();
+        double lo = 200, hi = 2900;   // AM, FM y datos: el ancho no se ajusta con estos mandos
+        String izq = "", der = "";
+        JSlider pitch = mandoDelFiltro.get("PITCH"), ancho = mandoDelFiltro.get("WIDTH"), shift = mandoDelFiltro.get("SHIFT");
+        double tono = pitch != null && Boolean.TRUE.equals(pitch.getClientProperty("tocado")) ? 300 + pitch.getValue() * 10 : 700;
+        if (panelEs891 || slAnchoYaesu != null) {
+            double w = 0, sh = 0;
+            if (panelEs891) {
+                int a = slLo.getValue(), b = slHi.getValue();
+                if (a >= 0 && a < valoresLo.length && Boolean.TRUE.equals(slLo.getClientProperty("tocado"))) w = valoresLo[a];
+                if (b >= 0 && b < valoresHi.length && Boolean.TRUE.equals(slHi.getClientProperty("tocado"))) sh = valoresHi[b];
+                ancho = slLo;
+                shift = slHi;
+            } else {
+                int[] t = anchosYaesu();
+                int a = slAnchoYaesu.getValue();
+                if (a >= 0 && a < t.length) w = t[a];
+                if (shift != null) sh = shift.getValue() * 20;
+            }
+            if (cw || ssb) {
+                if (w <= 0) w = cw ? 500 : 2400;   // «normal»: el de fábrica
+                double centro = (cw ? tono : 1500) + sh;
+                lo = centro - w / 2;
+                hi = centro + w / 2;
+                izq = "WIDTH " + (ancho == null ? "" : textoDeFila(ancho, BorderLayout.EAST));
+                der = "SHIFT " + (shift == null ? "" : textoDeFila(shift, BorderLayout.EAST));
+            }
+        } else if (slLo != null && valoresLo.length > 0) {   // Kenwood: LO y HI en fonía; WIDTH y SHIFT (el tono) en CW
+            double a = valoresLo[Math.min(valoresLo.length - 1, Math.max(0, slLo.getValue()))];
+            double b = valoresHi.length == 0 ? 0 : valoresHi[Math.min(valoresHi.length - 1, Math.max(0, slHi.getValue()))];
+            if (cw) { double c = b > 0 ? b : 800; lo = c - a / 2; hi = c + a / 2; } else { lo = a; hi = Math.max(a + 50, b); }
+            izq = lblLoNombre.getText() + " " + lblLoValor.getText();
+            der = valoresHi.length == 0 ? "" : lblHiNombre.getText() + " " + lblHiValor.getText();
+        }
+        JSlider notch = mandoDelFiltro.get("NOTCH"), cont = mandoDelFiltro.get("CONT."), apf = mandoDelFiltro.get("APF");
+        boolean funcion = mando.equals("NOTCH") || mando.equals("CONT.") || mando.equals("APF");
+        return new GraficoFiltro.Datos(mando, valor, funcion && !encendida(mando), cw, Math.max(0, lo), Math.max(60, hi), izq, der,
+                notch == null ? 0 : notch.getValue() * 10, encendida("NOTCH"), cont == null ? 0 : cont.getValue(), encendida("CONT."),
+                apf == null || !cw ? 0 : tono + (apf.getValue() - 25) * 10, encendida("APF"), encendida("DNF"));
+    }
+
+    /** 2.47: igual, pero diciendo cómo se saca el valor de lo que contesta la emisora (null = esa respuesta no vale). */
+    private JPanel mandoLeido(String nombre, String ayuda, int min, int max,
+                              java.util.function.IntFunction<String> texto,
+                              java.util.function.IntFunction<String> orden,
+                              java.util.function.Function<String, Integer> leer) {
         JSlider sl = new JSlider(min, max, min);
         if ("PWR".equals(nombre)) slPotencia = sl;   // 2.04: ACOPLAR baja y devuelve la potencia
         JLabel valor = new JLabel("—");
@@ -2883,9 +3566,9 @@ public class ControlEmisora {
         String prefijo = claveLectura(orden.apply(min));
         prefijosMandos.add(prefijo);
         lectoresEmisora.put(prefijo, carga -> {
-            String d = carga.replaceAll("[^0-9]", "");
-            if (d.length() < cifras || recienUsado(sl)) return;
-            int v = Integer.parseInt(d.substring(0, cifras));
+            if (recienUsado(sl)) return;
+            Integer v = leer.apply(carga);
+            if (v == null) return;
             ponerDesdeEmisora(() -> {
                 sl.setValue(Math.max(sl.getMinimum(), Math.min(sl.getMaximum(), v)));
                 valor.setText(texto.apply(sl.getValue()));
@@ -2894,6 +3577,11 @@ public class ControlEmisora {
             });
         });
         controlesSoloCat.add(sl);
+        if (panelEs891 || yaesuCompleta(panelModelo)) switch (nombre) {   // 2.47
+            case "PITCH" -> mandoDelFiltro.put(nombre, sl);
+            case "WIDTH", "SHIFT", "CONT.", "NOTCH", "APF" -> { mandoDelFiltro.put(nombre, sl); conDibujoDelFiltro(sl); }
+            default -> { }
+        }
         return filaMando(new JLabel(nombre), sl, valor);
     }
 
@@ -3327,23 +4015,33 @@ public class ControlEmisora {
     private boolean modoEsSsb() { return "USB".equals(modoActualCtrl) || "LSB".equals(modoActualCtrl); }
     private boolean modoSinAncho() { return "AM".equals(modoActualCtrl) || "FM".equals(modoActualCtrl); }
 
+    // Los de la FT-991 y la 991A (Hamlib, ft991.c): los estrechos (hasta 1800 en SSB y 500 en CW) piden además NARROW
+    private static final int[] FT991_ANCHO_SSB = {0, 200, 400, 600, 850, 1100, 1350, 1500, 1650, 1800, 1950, 2100, 2200, 2300,
+            2400, 2500, 2600, 2700, 2800, 2900, 3000, 3200};
+    private static final int[] FT991_ANCHO_CW = {0, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500, 800, 1200, 1400, 1700, 2000, 2400, 3000};
+
+    private int[] anchosYaesu() {
+        if (panelModelo.contains("991")) return modoEsSsb() ? FT991_ANCHO_SSB : FT991_ANCHO_CW;
+        return modoEsSsb() ? FTDX10_ANCHO_SSB : FTDX10_ANCHO_CW;
+    }
+
     private String textoAnchoYaesu(int i) {
         if (modoSinAncho()) return "—";
-        int[] t = modoEsSsb() ? FTDX10_ANCHO_SSB : FTDX10_ANCHO_CW;
-        return i > 0 && i < t.length ? t[i] + " Hz" : "—";
+        int[] t = anchosYaesu();
+        return i == 0 ? "normal" : i < t.length ? t[i] + " Hz" : "—";   // 2.47: 00 = el ancho de fábrica para ese modo
     }
 
     /** Al cambiar de modo: el WIDTH llega hasta donde llega la tabla de ese modo. */
     private void refrescarAnchoYaesu() {
         JSlider sl = slAnchoYaesu;
         if (sl == null) return;
-        int max = (modoEsSsb() ? FTDX10_ANCHO_SSB : FTDX10_ANCHO_CW).length - 1;
+        int max = anchosYaesu().length - 1;
         ponerDesdeEmisora(() -> {
             if (sl.getMaximum() != max) sl.setMaximum(max);
             sl.setEnabled(app.catConectado && !modoSinAncho());
             sl.repaint();
             if (sl.getParent() != null) for (Component c : sl.getParent().getComponents())
-                if (c instanceof JLabel l && l.getText() != null && (l.getText().endsWith("Hz") || l.getText().equals("—")))
+                if (c instanceof JLabel l && l.getText() != null && (l.getText().endsWith("Hz") || l.getText().equals("—") || l.getText().equals("normal")))
                     l.setText(Boolean.TRUE.equals(sl.getClientProperty("tocado")) ? textoAnchoYaesu(sl.getValue()) : "—");
         });
     }
@@ -3727,6 +4425,8 @@ public class ControlEmisora {
     /** Contenido de la pestaña EMISORA (como la propuesta). */
     private JPanel crearPanelEmisora() {
         EmisoraConfig activaPanel = emisoraActiva();
+        mandoDelFiltro.clear();   // 2.47
+        slLo = slHi = null;
         slPotencia = null;
         slPotencias891 = null;   // 2.33
         lblPwr991 = null;
@@ -3756,6 +4456,7 @@ public class ControlEmisora {
             return aviso;
         }
         if (esIcom(panelModelo)) return crearPanelIcom(panelModelo);
+        if (panelYaesuGen && yaesuCompleta(panelModelo)) return crearPanelYaesuCompleto(panelModelo);   // 2.47
         if (panelYaesuGen) return crearPanelYaesu(panelModelo);
         final boolean es570 = panelEs570, es891 = panelEs891, kn = panelKenwoodNuevo;
         final String corto = panelModelo.isEmpty() ? "emisora" : modeloCorto(panelModelo);
@@ -3767,7 +4468,7 @@ public class ControlEmisora {
         p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
         p.setBackground(new Color(15, 24, 38));
         p.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(app.TEMA_LINEA),
-                LibroGuardiaUI.PANTALLA_PEQUENA ? BorderFactory.createEmptyBorder(3, 8, 2, 8) : BorderFactory.createEmptyBorder(6, 8, 6, 8)));
+                LibroGuardiaUI.PANTALLA_PEQUENA || es891 ? BorderFactory.createEmptyBorder(3, 8, 2, 8) : BorderFactory.createEmptyBorder(6, 8, 6, 8)));
 
         // Medidor S
         JPanel escala = new JPanel(new BorderLayout());
@@ -3808,7 +4509,7 @@ public class ControlEmisora {
 
         // Mandos (dos columnas, como la propuesta)
         final boolean ts870 = !es891 && !kn && !es570 && panelModelo.contains("TS-870");
-        JPanel mandos = new JPanel(new GridLayout(es891 ? 8 : ts870 ? 6 : 4, 2, 14, es891 ? 1 : 3));
+        JPanel mandos = new JPanel(new GridLayout(es891 ? 8 : ts870 ? 6 : 4, 2, HUECO_COL, es891 ? 0 : 3));   // FT-891: justo, para que quepa todo sin barra
         @SuppressWarnings("unchecked") java.util.function.Consumer<String>[] lectorBarraAgc = new java.util.function.Consumer[1];   // TS-870: barra AGC
         mandos.setOpaque(false);
         if (es891) {
@@ -3881,19 +4582,20 @@ public class ControlEmisora {
         slHi = deslizadorFiltro(false, lblHiValor);
         slLo.setToolTipText("SSB/AM: corte de graves.  CW: ancho del filtro.");
         slHi.setToolTipText("SSB/AM: corte de agudos.  CW: desplazamiento (tono).");
-        JPanel filtro = new JPanel(new GridLayout(es891 ? 3 : 1, 2, 14, 1));
+        JPanel filtro = new JPanel(new GridLayout(0, COL_FILTRO, HUECO_COL, es891 ? 0 : 1));
         filtro.setOpaque(false);
         filtro.add(filaMando(lblLoNombre, slLo, lblLoValor));
         filtro.add(filaMando(lblHiNombre, slHi, lblHiValor));
+        conDibujoDelFiltro(slLo);   // 2.47
+        conDibujoDelFiltro(slHi);
         if (es891) {
             filtro.add(mandoEmisora("CONT.", "Frecuencia del CONTOUR", 10, 3200, v -> hzTexto(v), v -> String.format("CO01%04d;", v), 4));
             filtro.add(mandoEmisora("NOTCH", "Frecuencia del filtro NOTCH manual", 1, 320, v -> hzTexto(v * 10), v -> String.format("BP01%03d;", v)));
             filtro.add(mandoEmisora("APF", "Filtro de pico de audio (CW): desplazamiento", 0, 50, v -> textoShift((v - 25) * 10), v -> String.format("CO03%04d;", v), 4));
-            filtro.add(new JLabel());
         }
 
         // Funciones (2 filas de 7)
-        JPanel funciones = new JPanel(new GridLayout(es891 || ts870 ? 3 : 2, 7, 3, 4));   // TS-870: 3.ª fila con FINE, F.LOCK, SCAN y CH1-CH4
+        JPanel funciones = new JPanel(new GridLayout(0, columnasFunciones(), 3, 4));   // 2.47: en pantallas pequeñas, cinco por fila (se leen enteros)
         funciones.setOpaque(false);
         if (es891) {
             // Yaesu FT-891. TUNER solo enciende o apaga el acoplador externo: NUNCA arranca la sintonía (AC002), que transmite
@@ -3979,11 +4681,12 @@ public class ControlEmisora {
         // Con 7 botones por fila, letra un poco más pequeña para que quepan los nombres largos
         for (Component c : funciones.getComponents()) {
             if (c instanceof AbstractButton ab) {
-                ab.setFont(new Font("Arial", Font.BOLD, 10));
-                ab.setMargin(es891 ? new Insets(3, 0, 3, 0) : new Insets(5, 0, 5, 0));
+                ab.setFont(new Font("Arial", Font.BOLD, ab.getText() == null || ab.getText().length() <= 8 ? 10 : LibroGuardiaUI.PANTALLA_PEQUENA ? 8 : 9));   // «AGC A/OFF» también cabe
+                ab.setMargin(es891 || LibroGuardiaUI.PANTALLA_PEQUENA ? margenFuncion() : new Insets(5, 0, 5, 0));
             }
         }
         if (es891) {
+            lectoresEmisora.put("EX0511", carga -> listaRec891 = carga.trim());   // 2.47: ¿se ve en la emisora la lista REC SETTING?
             lectoresEmisora.put("ST", carga -> {
                 if (tgSplit == null || recienUsado(tgSplit) || carga.isEmpty()) return;
                 boolean on = carga.charAt(0) != '0';
@@ -4006,7 +4709,8 @@ public class ControlEmisora {
         // El S-meter y la ROE ya no se muestran (se quitaron para que los mandos vayan más ágiles)
         // La FT-891 tiene más mandos: sin los rótulos de sección para que quepa todo
         JComponent[] bloques = es891
-                ? new JComponent[]{mandos, (JComponent) Box.createVerticalStrut(6), filtro, (JComponent) Box.createVerticalStrut(6), funciones}
+                ? new JComponent[]{mandos, (JComponent) Box.createVerticalStrut(3), filtro, (JComponent) Box.createVerticalStrut(4), funciones,
+                (JComponent) Box.createVerticalStrut(4), filaMensajes()}   // 2.47: mensajes de voz
                 : new JComponent[]{mandos,
                 (JComponent) Box.createVerticalStrut(5), rotuloSeccion("FILTRO DSP"), (JComponent) Box.createVerticalStrut(2), filtro,
                 (JComponent) Box.createVerticalStrut(5), rotuloSeccion("FUNCIONES"), (JComponent) Box.createVerticalStrut(2), funciones};
@@ -4020,24 +4724,26 @@ public class ControlEmisora {
         p.add(Box.createVerticalGlue());
         cargarFiltrosSegunModo();
         for (JComponent c : controlesSoloCat) c.setEnabled(app.catConectado);
-        if (es891) {
-            // La FT-891 tiene muchos mandos: si la ventana es baja, la pestaña se puede desplazar hacia abajo
-            JPanel envoltura = new JPanel(new BorderLayout());
-            envoltura.setOpaque(false);
-            JPanel ajustable = new PanelAnchoVentana();
-            ajustable.setLayout(new BorderLayout());
-            ajustable.setOpaque(false);
-            ajustable.add(p, BorderLayout.CENTER);
-            JScrollPane sc = new JScrollPane(ajustable, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
-                    ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-            sc.setBorder(null);
-            sc.setOpaque(false);
-            sc.getViewport().setOpaque(false);
-            sc.getVerticalScrollBar().setUnitIncrement(16);
-            envoltura.add(sc, BorderLayout.CENTER);
-            return envoltura;
-        }
-        return p;
+        return es891 || LibroGuardiaUI.PANTALLA_PEQUENA ? conBarra(p) : p;   // la FT-891 tiene muchos mandos; en pantallas pequeñas, todas
+    }
+
+    /** Pestaña con muchos mandos: si la ventana es baja, se puede desplazar hacia abajo. */
+    private static JPanel conBarra(JPanel p) {
+        JPanel envoltura = new JPanel(new BorderLayout());
+        envoltura.setOpaque(false);
+        JPanel ajustable = new PanelAnchoVentana();
+        ajustable.setLayout(new BorderLayout());
+        ajustable.setOpaque(false);
+        ajustable.add(p, BorderLayout.CENTER);
+        JScrollPane sc = new JScrollPane(ajustable, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        sc.setBorder(null);
+        sc.setOpaque(false);
+        sc.getViewport().setOpaque(false);
+        sc.getVerticalScrollBar().setUnitIncrement(16);
+        EstiloB26.barra(sc.getVerticalScrollBar());   // 2.47: fina y oscura, como en las ventanas
+        envoltura.add(sc, BorderLayout.CENTER);
+        return envoltura;
     }
 
     /**

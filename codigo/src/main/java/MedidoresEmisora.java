@@ -44,7 +44,7 @@ class MedidoresEmisora extends JComponent {
     MedidoresEmisora() {
         setPreferredSize(new Dimension(PEQ ? 440 : 520, ALTO));
         setMinimumSize(new Dimension(200, ALTO));
-        setToolTipText("Lo que marca la emisora: señal al recibir; potencia, ROE, ALC y compresión al transmitir");
+        setToolTipText(AYUDA);
     }
 
     /** Encendido = el del VFO en uso, con la emisora conectada. Apagado = gris y con la aguja en reposo. */
@@ -71,6 +71,30 @@ class MedidoresEmisora extends JComponent {
     void alc(double x) { poner(3, x, Math.round(x * 100) + " %", 0); }
     void compDb(double db) { poner(4, db / 20, Math.round(db) + " dB", 0); }
     void compPorCiento(double x) { poner(4, x, Math.round(x * 100) + " %", 0); }
+
+    // 2.47 (Javier): el voltaje al que trabaja la emisora, abajo a la izquierda de la aguja. Solo en las que lo dicen
+    private static final String AYUDA = "Lo que marca la emisora: señal al recibir; potencia, ROE, ALC y compresión al transmitir";
+    private String voltios = "";
+    private int avisoVoltios = 0;       // 0 normal, 1 cerca del límite, 2 fuera de lo que admite la emisora
+    private long voltiosMs = 0;
+
+    /** Voltaje de alimentación. Con «de13» (las de 13,8 V) avisa: el fabricante admite un 15 % arriba o abajo, de 11,7 a 15,9 V. */
+    void voltaje(double v, boolean de13) {
+        int av = !de13 ? 0 : v < 11.7 || v > 15.9 ? 2 : v < 12.4 || v > 15.2 ? 1 : 0;
+        String t = coma(v) + " V";
+        SwingUtilities.invokeLater(() -> {
+            if (!encendido) return;
+            voltiosMs = System.currentTimeMillis();
+            if (!reloj.isRunning()) reloj.start();
+            if (t.equals(voltios) && av == avisoVoltios) return;
+            voltios = t;
+            avisoVoltios = av;
+            setToolTipText("<html>" + AYUDA + "<br>Voltaje al que trabaja la emisora: <b>" + t + "</b>"
+                    + (!de13 ? "" : av == 2 ? " · <b>FUERA DE LO NORMAL</b>: revisa la fuente y el cable (admite de 11,7 a 15,9 V)" : " (admite de 11,7 a 15,9 V)") + "</html>");
+            repaint();
+        });
+    }
+    private void sinVoltaje() { voltios = ""; avisoVoltios = 0; setToolTipText(AYUDA); }
 
     private static String coma(double x) { return String.format(java.util.Locale.GERMANY, "%.1f", x); }
     /** Los vatios bajos necesitan más sitio en la escala que los altos (como en el medidor de una emisora). */
@@ -117,6 +141,7 @@ class MedidoresEmisora extends JComponent {
         for (int i = 0; i < 5; i++) { borrar(i); muestra[i] = 0; }
         aguja = pico = picoQuiere = 0;
         textoPico = "";
+        sinVoltaje();
         reloj.stop();
         repaint();
     }
@@ -130,6 +155,9 @@ class MedidoresEmisora extends JComponent {
             cambia |= m != muestra[i];
             muestra[i] = m;
             vivo |= !texto[i].equals("–") || m > 0;
+        }
+        if (!voltios.isEmpty()) {
+            if (ahora - voltiosMs > 6000) { sinVoltaje(); cambia = true; } else vivo = true;
         }
         double q = quiere[tx ? 1 : 0], a = acercar(aguja, q);
         cambia |= a != aguja;
@@ -249,6 +277,16 @@ class MedidoresEmisora extends JComponent {
                 g.setFont(new Font("Arial", Font.BOLD, PEQ ? 11 : 15));
                 g.setColor(p.valor());
                 g.drawString(t, wa - 4 - g.getFontMetrics().stringWidth(t), h - (PEQ ? 2 : 4));
+            }
+            if (!voltios.isEmpty()) {
+                g.setFont(new Font("Arial", Font.BOLD, PEQ ? 10 : 12));
+                int an = g.getFontMetrics().stringWidth(voltios), y = h - (PEQ ? 2 : 5);
+                if (avisoVoltios == 2) {   // fuera de lo que admite: en una placa roja, para que se vea a la primera
+                    g.setColor(new Color(214, 32, 24));
+                    g.fillRoundRect(2, y - (PEQ ? 10 : 12), an + 8, PEQ ? 12 : 15, 6, 6);
+                    g.setColor(Color.WHITE);
+                } else g.setColor(avisoVoltios == 1 ? NARANJA : p.valor());
+                g.drawString(voltios, 6, y);
             }
             if (wa >= 190 && !textoPico.isEmpty() && !textoPico.equals("–")) {
                 g.setFont(new Font("Arial", Font.PLAIN, 8));

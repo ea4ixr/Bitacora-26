@@ -310,7 +310,7 @@ final class EstiloB26 {
     }
 
     /** Barra de desplazamiento fina y oscura, sin flechas. */
-    private static void barra(JScrollBar b) {
+    static void barra(JScrollBar b) {
         b.setUI(new javax.swing.plaf.basic.BasicScrollBarUI() {
             private JButton nada() { JButton x = new JButton(); x.setPreferredSize(new Dimension(0, 0)); x.setMinimumSize(new Dimension(0, 0)); x.setMaximumSize(new Dimension(0, 0)); return x; }
             @Override protected JButton createDecreaseButton(int o) { return nada(); }
