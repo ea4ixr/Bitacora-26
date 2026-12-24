@@ -89,7 +89,10 @@ final class ImagenesDiploma {
 
     /** La imagen para el PDF, para dibujarla en una caja de anchoPt × altoPt puntos (0 = sin reducir). */
     static PDImageXObject paraPdf(File f, PDDocument doc, float anchoPt, float altoPt) throws IOException {
-        BufferedImage b = leer(f);
+        return paraPdf(f, leer(f), doc, anchoPt, altoPt);
+    }
+
+    private static PDImageXObject paraPdf(File f, BufferedImage b, PDDocument doc, float anchoPt, float altoPt) throws IOException {
         if (b == null) {
             if (esJpg(f)) return PDImageXObject.createFromFile(f.getAbsolutePath(), doc);
             throw new IOException("no se puede leer la imagen " + f.getName());
@@ -101,13 +104,23 @@ final class ImagenesDiploma {
         return org.apache.pdfbox.pdmodel.graphics.image.JPEGFactory.createFromImage(doc, sinAlfa(r), calidadJpg);
     }
 
+    /**
+     * El fondo de un diploma, ya preparado para el PDF, y lo que mide la plantilla DE VERDAD (ancho × alto). Los sitios y los tamaños del
+     * diseño van en los puntos de la plantilla. De la 2.22 a la 2.47 se tomaban las medidas de la imagen ya reducida y, con plantillas de más
+     * de unos 2386 puntos de largo (la de Bitácora 26 tiene 2480), los textos salían corridos y más grandes en el PDF.
+     */
+    record Hoja(PDImageXObject imagen, int ancho, int alto) { }
+
     /** El fondo del diploma: ocupa una hoja A4 entera, tumbada o de pie según sea la imagen. */
-    static PDImageXObject paraPdfHoja(File f, PDDocument doc) throws IOException {
+    static Hoja paraPdfHoja(File f, PDDocument doc) throws IOException {
         BufferedImage b = leer(f);
         float largo = 297f * 72f / 25.4f, corto = 210f * 72f / 25.4f;
-        if (b == null) return paraPdf(f, doc, 0, 0);
+        if (b == null) {
+            PDImageXObject tal = paraPdf(f, null, doc, 0, 0);
+            return new Hoja(tal, tal.getWidth(), tal.getHeight());
+        }
         boolean tumbada = b.getWidth() >= b.getHeight();
-        return paraPdf(f, doc, tumbada ? largo : corto, tumbada ? corto : largo);
+        return new Hoja(paraPdf(f, b, doc, tumbada ? largo : corto, tumbada ? corto : largo), b.getWidth(), b.getHeight());
     }
 
     /** Reduce (nunca agranda) la imagen a los puntos que hacen falta para la caja. */
