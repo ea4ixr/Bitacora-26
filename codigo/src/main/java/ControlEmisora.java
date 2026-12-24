@@ -4196,7 +4196,11 @@ public class ControlEmisora {
      */
     static class BotonEmisoraUI extends javax.swing.plaf.basic.BasicButtonUI {
         static final Color TEXTO = Color.WHITE, APAGADO = new Color(105, 120, 145);
-        private static boolean elegido(AbstractButton b) { return b.isEnabled() && (b.getModel().isSelected() || VERDE_ENCENDIDO.equals(b.getForeground())); }
+        /** Para los botones que no se quedan pulsados pero están en uso (el canal de CB): con true, se ven elegidos. */
+        static final String EN_USO = "b26.enUso";
+        private static boolean elegido(AbstractButton b) {
+            return b.isEnabled() && (b.getModel().isSelected() || VERDE_ENCENDIDO.equals(b.getForeground()) || Boolean.TRUE.equals(b.getClientProperty(EN_USO)));
+        }
         @Override public void installDefaults(AbstractButton b) {
             super.installDefaults(b);
             b.setOpaque(false);
@@ -5809,7 +5813,7 @@ public class ControlEmisora {
 
     /** Lo que enseña una cascada de audio, {desde, hasta} en Hz desde el dial: justo lo que deja pasar la emisora, para que llene todo el ancho. */
     static double[] ventanaAudio(String modo, long dial) {
-        if (modo.equals("CW")) return new double[]{-750, 750};   // la señal sintonizada, en el centro
+        if (modo.equals("CW")) return new double[]{-500, 500};   // la señal sintonizada, en el centro
         return audioHaciaAbajo(modo, dial) ? new double[]{-CascadaAudio.MAX_HZ, 100} : new double[]{-100, CascadaAudio.MAX_HZ};
     }
 
@@ -6312,7 +6316,7 @@ public class ControlEmisora {
         p.add(mini);
         lblMini.setAlignmentX(Component.LEFT_ALIGNMENT);
         lblMini.setBorder(BorderFactory.createEmptyBorder(6, 0, 4, 0));
-        lblMini.setFont(new Font("Arial", Font.BOLD, 13));
+        lblMini.setFont(new Font("Dialog", Font.BOLD, 13));   // "Dialog" tiene el símbolo ✓ (Arial, no)
         JPanel filaMini = new JPanel(new BorderLayout(10, 0));
         filaMini.setOpaque(false);
         filaMini.add(lblMini, BorderLayout.CENTER);
@@ -6962,8 +6966,10 @@ public class ControlEmisora {
         if (!t.equals(lblCanalLcd.getText())) lblCanalLcd.setText(t);
         for (int k = 0; k < 40; k++) {
             if (botonesCanal[k] == null) continue;
-            Color c = (k + 1 == canal) ? VERDE_ENCENDIDO : Color.WHITE;
-            if (!c.equals(botonesCanal[k].getForeground())) botonesCanal[k].setForeground(c);
+            boolean enUso = k + 1 == canal;
+            if (enUso == Boolean.TRUE.equals(botonesCanal[k].getClientProperty(BotonEmisoraUI.EN_USO))) continue;
+            botonesCanal[k].putClientProperty(BotonEmisoraUI.EN_USO, enUso);
+            botonesCanal[k].setForeground(enUso ? Color.BLACK : Color.WHITE);   // el texto es HTML: sale con el color del botón
         }
         if (tabCanales != null && enCB != estabaEnCB) {
             estabaEnCB = enCB;

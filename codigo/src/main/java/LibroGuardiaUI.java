@@ -3713,8 +3713,13 @@ public class LibroGuardiaUI extends JFrame {
         return null;
     }
 
-    static ImageIcon banderaIso(String iso) {
-        String clave = iso.toLowerCase();
+    static ImageIcon banderaIso(String iso) { return banderaIso(iso, 24); }
+
+    /** La del país del corresponsal, debajo del mando (2.46): un poco más grande si hay sitio. */
+    private static ImageIcon banderaGrande(String iso) { return banderaIso(iso, PANTALLA_PEQUENA ? 24 : 30); }
+
+    private static ImageIcon banderaIso(String iso, int altoQuerido) {
+        String pais = iso.toLowerCase(), clave = altoQuerido == 24 ? pais : pais + "@" + altoQuerido;
         if (cacheBanderas.containsKey(clave)) return cacheBanderas.get(clave);
         ImageIcon icono = null;
         try (java.io.InputStream is = LibroGuardiaUI.class.getResourceAsStream("/banderas.zip")) {
@@ -3722,10 +3727,10 @@ public class LibroGuardiaUI extends JFrame {
                 java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(is);
                 java.util.zip.ZipEntry e;
                 while ((e = zip.getNextEntry()) != null) {
-                    if (e.getName().equalsIgnoreCase(clave + ".png")) {
+                    if (e.getName().equalsIgnoreCase(pais + ".png")) {
                         BufferedImage img = ImageIO.read(zip);
                         if (img != null) {
-                            int alto = 24;   // bandera pequeña, con el nombre del país debajo
+                            int alto = altoQuerido;   // bandera pequeña, con el nombre del país debajo
                             int ancho = Math.max(1, img.getWidth() * alto / img.getHeight());
                             if (ancho > 70) { ancho = 70; alto = Math.max(1, img.getHeight() * ancho / img.getWidth()); }
                             BufferedImage conBorde = new BufferedImage(ancho + 2, alto + 2, BufferedImage.TYPE_INT_ARGB);
@@ -3753,7 +3758,7 @@ public class LibroGuardiaUI extends JFrame {
         if (lblBandera == null || iso == null || iso.isEmpty()) return;
         String nombrePais = new java.util.Locale("", iso).getDisplayCountry(new java.util.Locale("es", "ES"));
         if (nombrePais == null || nombrePais.isEmpty()) nombrePais = iso;
-        lblBandera.setIcon(banderaIso(iso));
+        lblBandera.setIcon(banderaGrande(iso));
         lblBandera.setText(nombrePais.toUpperCase());
         lblBandera.setToolTipText(descripcion);
     }
@@ -3779,7 +3784,7 @@ public class LibroGuardiaUI extends JFrame {
         }
         String nombrePais = new java.util.Locale("", pais[0]).getDisplayCountry(new java.util.Locale("es", "ES"));
         if (nombrePais == null || nombrePais.isEmpty() || nombrePais.equalsIgnoreCase(pais[0])) nombrePais = pais[1];
-        lblBandera.setIcon(banderaIso(pais[0]));
+        lblBandera.setIcon(banderaGrande(pais[0]));
         lblBandera.setText(nombrePais.toUpperCase());
         lblBandera.setToolTipText(pais[1]);
     }
@@ -7035,16 +7040,19 @@ public class LibroGuardiaUI extends JFrame {
      */
     static class IconoBotonQrz implements Icon {
         boolean encima, pulsado;
-        private static final int ALTO = 24;
-        private static final Font LETRA = new Font("Arial", Font.BOLD, 13);
+        private static final int ALTO = 25;
+        private static final Font LETRA = new Font("Arial", Font.BOLD, 14);
+        private final int anchoTexto, ancho;
 
-        private int ancho() {
+        /** anchoMinimo: tan ancho como el mando de sintonía, que va encima (2.46). */
+        IconoBotonQrz(int anchoMinimo) {
             java.awt.image.BufferedImage im = new java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_ARGB);
             Graphics2D g = im.createGraphics();
-            int w = g.getFontMetrics(LETRA).stringWidth("QRZ.com");
+            anchoTexto = g.getFontMetrics(LETRA).stringWidth("QRZ.com");
             g.dispose();
-            return 30 + w + 12;
+            ancho = Math.max(anchoMinimo, 30 + anchoTexto + 12);
         }
+        private int ancho() { return ancho; }
         @Override public int getIconWidth() { return ancho(); }
         @Override public int getIconHeight() { return ALTO; }
 
@@ -7067,6 +7075,7 @@ public class LibroGuardiaUI extends JFrame {
             g.setStroke(new BasicStroke(1.2f));
             g.setColor(encima ? TEMA_AMBAR : new Color(120, 170, 240));
             g.draw(new java.awt.geom.RoundRectangle2D.Float(x + 0.5f, y + 0.5f, w - 1, h - 1, h - 1, h - 1));
+            x += (ancho - anchoTexto - 36) / 2;   // la lupa y el nombre, en el centro
             // Lupa
             g.setColor(Color.WHITE);
             g.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
@@ -9943,7 +9952,7 @@ public class LibroGuardiaUI extends JFrame {
         lblQrzIcon.setHorizontalAlignment(SwingConstants.LEFT);
 
         // Botón propio "QRZ.com" (dibujado por el programa: no se usa el logotipo de QRZ.com)
-        IconoBotonQrz iconoQrz = new IconoBotonQrz();
+        IconoBotonQrz iconoQrz = new IconoBotonQrz(PANTALLA_PEQUENA ? 108 : 118);
         lblQrzIcon.setIcon(iconoQrz);
         lblQrzIcon.addMouseListener(new MouseAdapter() {
             @Override public void mouseEntered(MouseEvent e) { iconoQrz.encima = true; lblQrzIcon.repaint(); }
@@ -9994,7 +10003,7 @@ public class LibroGuardiaUI extends JFrame {
         for (JTextField t : new JTextField[]{txtHora, txtFecha}) t.setColumns(0);   // si no, mandan las columnas y no el tamaño
         txtHora.setPreferredSize(new Dimension(PANTALLA_PEQUENA ? 58 : 62, 25));
         txtFecha.setPreferredSize(new Dimension(PANTALLA_PEQUENA ? 90 : 94, 25));
-        cbHoraModo.setPreferredSize(new Dimension(PANTALLA_PEQUENA ? 80 : 86, 25));
+        cbHoraModo.setPreferredSize(new Dimension(PANTALLA_PEQUENA ? 84 : 88, 25));   // «LOCAL» entero
         cbSelectorActividad.setPreferredSize(new Dimension(150, 26));
         cbSelectorActividad.setMinimumSize(new Dimension(110, 26));
         JPanel cabIzq = new JPanel(new GridBagLayout());

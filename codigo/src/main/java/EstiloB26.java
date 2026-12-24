@@ -275,6 +275,8 @@ final class EstiloB26 {
     static void desplegable(JComboBox<?> cb) {
         cb.putClientProperty(VESTIDO, true);
         lista(cb);
+        JScrollPane sp = cb.getUI().getAccessibleChild(cb, 0) instanceof JPopupMenu m ? buscar(m, JScrollPane.class) : null;
+        if (sp != null) barra(sp.getVerticalScrollBar());   // y la barra de la lista abierta, fina y oscura
     }
 
     private static void lista(JComboBox<?> cb) {
