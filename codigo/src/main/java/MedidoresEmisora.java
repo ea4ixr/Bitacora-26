@@ -1,63 +1,97 @@
 import javax.swing.*;
 import java.awt.*;
+import java.awt.geom.AffineTransform;
 import java.awt.geom.Arc2D;
 import java.awt.geom.Line2D;
+import java.awt.geom.Point2D;
+import java.awt.image.BufferedImage;
 
 /**
  * 2.46 (Javier, 24-dic-2026): S-meter de aguja y, al lado, todos los medidores a la vez (S, potencia, ROE, ALC y compresión).
+ * Hay uno encima de cada VFO: el del VFO en uso se ve encendido (ámbar) y el del otro, apagado (gris).
  * La emisora da un dato unas pocas veces por segundo; entre dato y dato la aguja y las barras se mueven solas, poco a poco,
  * hasta el valor nuevo: por eso se ve fluido. Solo dibuja: quien pregunta a la emisora es ControlEmisora.
  */
 class MedidoresEmisora extends JComponent {
     private static final boolean PEQ = LibroGuardiaUI.PANTALLA_PEQUENA;
-    private static final Color FONDO = new Color(12, 19, 30), BORDE = new Color(47, 65, 95), APAGADO = new Color(27, 39, 58),
-            TEXTO = new Color(205, 220, 245), GRIS = new Color(143, 166, 200), AMBAR = new Color(255, 190, 60),
-            VERDE = new Color(20, 200, 20), ROJO = new Color(255, 90, 74);
+    static final int ALTO = PEQ ? 56 : 72;
     private static final String[] NOMBRES = {"S", "PO", "ROE", "ALC", "COMP"};
-    private static final int ANCHO_AGUJA = PEQ ? 0 : 196;
+    private static final Color ROJO = new Color(255, 84, 66), NARANJA = new Color(255, 140, 40);
 
-    private final ControlEmisora cat;
+    /** Los colores de un medidor encendido y de uno apagado. */
+    private record Paleta(Color luz1, Color luz2, Color fondo, Color marca, Color fuerte, Color segOn, Color segOff, Color rotulo, Color valor, Color aguja) { }
+    private static final Paleta ENCENDIDO = new Paleta(new Color(168, 124, 30), new Color(74, 55, 16), new Color(17, 14, 8),
+            new Color(236, 226, 202), new Color(255, 190, 60), new Color(255, 190, 60), new Color(52, 43, 24),
+            new Color(222, 212, 188), new Color(250, 246, 236), new Color(255, 196, 70));
+    private static final Paleta APAGADO = new Paleta(new Color(104, 107, 113), new Color(48, 51, 57), new Color(16, 18, 22),
+            new Color(158, 163, 172), new Color(158, 163, 172), new Color(190, 194, 201), new Color(38, 42, 50),
+            new Color(132, 138, 149), new Color(132, 138, 149), new Color(150, 154, 162));
+
     private final double[] quiere = new double[5], muestra = new double[5];   // 0..1
     private final String[] texto = {"–", "–", "–", "–", "–"};
-    private final Color[] color = {VERDE, AMBAR, VERDE, VERDE, VERDE};
+    private final int[] aviso = new int[5];   // 0 normal, 1 ojo, 2 mal (solo la ROE)
     private final long[] cuando = new long[5];
-    private double aguja = 0, pico = 0;
+    private double aguja = 0, pico = 0, picoQuiere = 0;
+    private String textoPico = "";
     private long picoMs = 0;
-    private boolean tx = false, conDatos = false;
+    private boolean tx = false, encendido = false, enTantoPorCiento = false;
     private final Timer reloj = new Timer(33, e -> paso());   // unas 30 veces por segundo
+    // Lo que no se mueve (escalas, rótulos, luz del fondo) se dibuja una sola vez y se guarda
+    private BufferedImage fijo;
+    private String firmaFijo = "";
 
-    MedidoresEmisora(ControlEmisora cat) {
-        this.cat = cat;
-        Dimension d = PEQ ? new Dimension(470, 50) : new Dimension(690, 92);
-        setPreferredSize(d);
-        setMinimumSize(d);
-        setMaximumSize(d);
+    MedidoresEmisora() {
+        setPreferredSize(new Dimension(PEQ ? 440 : 520, ALTO));
+        setMinimumSize(new Dimension(200, ALTO));
         setToolTipText("Lo que marca la emisora: señal al recibir; potencia, ROE, ALC y compresión al transmitir");
-        Timer sitio = new Timer(500, e -> { boolean v = ControlEmisora.tipoMedidores(cat.emisoraActiva()) > 0; if (v != isVisible()) setVisible(v); });
-        sitio.setInitialDelay(0);
-        sitio.start();
-        setVisible(ControlEmisora.tipoMedidores(cat.emisoraActiva()) > 0);
+    }
+
+    /** Encendido = el del VFO en uso, con la emisora conectada. Apagado = gris y con la aguja en reposo. */
+    void setEncendido(boolean si) {
+        if (si == encendido) return;
+        encendido = si;
+        if (!si) vaciar();
+        repaint();
+    }
+
+    /** La TS-870 no dice vatios ni dB, solo cuánto marca su medidor: las escalas salen en tanto por ciento. */
+    void setEnTantoPorCiento(boolean si) {
+        if (si == enTantoPorCiento) return;
+        enTantoPorCiento = si;
+        repaint();
     }
 
     // ---------------- lo que llega de la emisora (desde cualquier hilo)
     /** Señal: 0..9 = S0..S9 y luego 1 más por cada 10 dB (15 = S9+60). */
-    void senal(double s) {
-        String t = s < 9.05 ? "S" + Math.round(s) : "S9+" + Math.round((s - 9) * 10);
-        poner(0, s <= 9 ? s / 9 * .6 : .6 + (s - 9) / 6 * .4, t, s > 9 ? AMBAR : VERDE);
-    }
-    void potencia(double x, String t) { poner(1, x, t, AMBAR); }
-    void roe(double x, String t, int aviso) { poner(2, Math.max(.03, x), t, aviso == 2 ? ROJO : aviso == 1 ? AMBAR : VERDE); }
-    void alc(double x, String t) { poner(3, x, t, VERDE); }
-    void comp(double x, String t) { poner(4, x, t, VERDE); }
+    void senal(double s) { poner(0, s <= 9 ? s / 18 : .5 + (s - 9) / 12, s < 9.05 ? "S" + Math.round(s) : "S9+" + Math.round((s - 9) * 10), 0); }
+    void potenciaW(double w) { poner(1, sitioVatios(w), (w < 9.95 ? coma(w) : String.valueOf(Math.round(w))) + " W", 0); }
+    void potenciaPorCiento(double x) { poner(1, x, Math.round(x * 100) + " %", 0); }
+    void roe(double x) { poner(2, Math.max(.02, sitioRoe(x)), x >= 9.9 ? "∞" : x > 5 ? "> 5" : coma(x), x >= 3 ? 2 : x >= 2 ? 1 : 0); }
+    void alc(double x) { poner(3, x, Math.round(x * 100) + " %", 0); }
+    void compDb(double db) { poner(4, db / 20, Math.round(db) + " dB", 0); }
+    void compPorCiento(double x) { poner(4, x, Math.round(x * 100) + " %", 0); }
 
-    private void poner(int i, double x, String t, Color c) {
+    private static String coma(double x) { return String.format(java.util.Locale.GERMANY, "%.1f", x); }
+    /** Los vatios bajos necesitan más sitio en la escala que los altos (como en el medidor de una emisora). */
+    private static double sitioVatios(double w) { return Math.sqrt(Math.max(0, w) / 120); }
+    /** 1 a la izquierda, 2 en el centro y 5 o más al final. */
+    private static double sitioRoe(double x) {
+        double[][] t = {{1, 0}, {1.5, .25}, {2, .5}, {3, .75}, {5, 1}};
+        return ControlEmisora.tabla(t, x);
+    }
+
+    private void poner(int i, double x, String t, int av) {
         SwingUtilities.invokeLater(() -> {
-            if ((i == 0) == tx) return;   // llegó tarde: ya se ha cambiado de recibir a transmitir
+            if (!encendido || (i == 0) == tx) return;   // llegó tarde: ya se ha cambiado de recibir a transmitir (o se ha apagado)
             quiere[i] = Math.max(0, Math.min(1, x));
             texto[i] = t;
-            color[i] = c;
+            aviso[i] = av;
             cuando[i] = System.currentTimeMillis();
-            conDatos = true;
+            if (i == (tx ? 1 : 0) && (quiere[i] >= picoQuiere || textoPico.isEmpty())) {
+                picoQuiere = quiere[i];
+                textoPico = t;
+                picoMs = cuando[i];
+            }
             if (!reloj.isRunning()) reloj.start();
         });
     }
@@ -68,39 +102,47 @@ class MedidoresEmisora extends JComponent {
             if (si == tx) return;
             tx = si;
             for (int i = 0; i < 5; i++) if ((i == 0) == si) borrar(i);
-            pico = 0;
+            pico = picoQuiere = 0;
+            textoPico = "";
             if (!reloj.isRunning()) reloj.start();
             repaint();
         });
     }
 
-    private void borrar(int i) { quiere[i] = 0; texto[i] = "–"; }
+    private void borrar(int i) { quiere[i] = 0; texto[i] = "–"; aviso[i] = 0; }
 
     void vaciar() {
         tx = false;
-        conDatos = false;
         for (int i = 0; i < 5; i++) { borrar(i); muestra[i] = 0; }
-        aguja = pico = 0;
+        aguja = pico = picoQuiere = 0;
+        textoPico = "";
         reloj.stop();
         repaint();
     }
 
     private void paso() {
         long ahora = System.currentTimeMillis();
-        boolean mueve = false;
+        boolean cambia = false, vivo = false;
         for (int i = 0; i < 5; i++) {
-            if (quiere[i] > 0 && ahora - cuando[i] > 2500) borrar(i);   // la emisora ha dejado de contestar
-            muestra[i] = acercar(muestra[i], quiere[i]);
-            mueve |= muestra[i] != quiere[i];
+            if (!texto[i].equals("–") && ahora - cuando[i] > 2500) { borrar(i); cambia = true; }   // la emisora ha dejado de contestar
+            double m = acercar(muestra[i], quiere[i]);
+            cambia |= m != muestra[i];
+            muestra[i] = m;
+            vivo |= !texto[i].equals("–") || m > 0;
         }
-        double q = quiere[tx ? 1 : 0];
-        aguja = acercar(aguja, q);
-        if (aguja >= pico) { pico = aguja; picoMs = ahora; }
-        else if (ahora - picoMs > 1200) pico = Math.max(aguja, pico - .012);
-        mueve |= aguja != q || pico > aguja;
-        for (double x : quiere) mueve |= x > 0;   // para darse cuenta de que deja de contestar
-        repaint();
-        if (!mueve) reloj.stop();
+        double q = quiere[tx ? 1 : 0], a = acercar(aguja, q);
+        cambia |= a != aguja;
+        aguja = a;
+        double p = pico;
+        if (aguja >= pico) pico = aguja;
+        else if (ahora - picoMs > 1500) {   // el pico se queda un momento y luego baja
+            pico = Math.max(aguja, pico - .012);
+            picoQuiere = Math.min(picoQuiere, pico);
+            if (pico <= aguja) textoPico = texto[tx ? 1 : 0];
+        }
+        cambia |= p != pico;
+        if (cambia || vivo && ahora % 200 < 33) repaint();
+        if (!vivo && !cambia) reloj.stop();
     }
 
     /** Sube deprisa y baja despacio, como una aguja de verdad. */
@@ -109,101 +151,204 @@ class MedidoresEmisora extends JComponent {
         return Math.abs(d) < .002 ? a : de + d * (d > 0 ? .38 : .16);
     }
 
+    // ---------------- medidas
+    private int anchoAguja() { return Math.max(110, Math.min(PEQ ? 160 : 220, (int) (getWidth() * .39))); }
+
+    private static final int ROTULO = PEQ ? 38 : 43, VALOR = PEQ ? 36 : 44;   // sitio para el nombre y para el valor de cada barra
+
+    /** Dónde va la barra i (sin su rótulo ni su valor). */
+    private Rectangle barra(int i) {
+        int x0 = anchoAguja() + 4, w = getWidth() - x0, h = getHeight();
+        if (h < 66) {   // pantalla pequeña: S a todo lo ancho y debajo los otros cuatro, de dos en dos
+            double fila = (h - 4) / 3.0;
+            int f = i == 0 ? 0 : i <= 2 ? 1 : 2, m = w / 2;
+            int y = (int) Math.round(3 + f * fila + 8);
+            if (i == 0) return new Rectangle(x0 + ROTULO, y, w - ROTULO - 44, 5);
+            boolean dcha = i == 2 || i == 4;
+            return new Rectangle(x0 + (dcha ? m : 0) + ROTULO, y, m - ROTULO - VALOR, 5);
+        }
+        double fila = (h - 5) / 5.0;
+        return new Rectangle(x0 + ROTULO, (int) Math.round(3 + i * fila + 7.5), w - ROTULO - VALOR, 5);
+    }
+
+    /** Hasta dónde llega el valor de la barra i (va pegado a la derecha). */
+    private int finValor(int i) {
+        Rectangle b = barra(i);
+        return b.x + b.width + (i == 0 ? 44 : VALOR) - 4;
+    }
+
+    /** El arco de la aguja: centro, radio y ángulo de cada lado (muy abierto, casi plano). */
+    private double[] arco() {
+        double w = anchoAguja(), h = getHeight(), x0 = 24, x1 = w - 14, c = x1 - x0, alto = h * (PEQ ? .30 : .29), s = c * .075;
+        double r = c * c / (8 * s) + s / 2;
+        return new double[]{(x0 + x1) / 2, alto + r, r, Math.toDegrees(Math.asin(c / 2 / r))};
+    }
+
+    private static Point2D punto(double[] a, double radio, double t) {
+        double g = Math.toRadians(-a[3] + 2 * a[3] * t);
+        return new Point2D.Double(a[0] + radio * Math.sin(g), a[1] - radio * Math.cos(g));
+    }
+
+    private Object[][] escala(int i) {
+        boolean estrecho = barra(i).width < 130;
+        return switch (i) {
+            case 0 -> new Object[][]{{1 / 18.0, "1"}, {3 / 18.0, "3"}, {5 / 18.0, "5"}, {7 / 18.0, "7"}, {.5, "9"}, {2 / 3.0, "+20"}, {5 / 6.0, "+40"}, {1.0, "+60"}};
+            case 1 -> enTantoPorCiento ? new Object[][]{{0.0, "0"}, {.5, "50"}, {1.0, "100 %"}}
+                    : estrecho ? new Object[][]{{0.0, "0"}, {sitioVatios(10), "10"}, {sitioVatios(50), "50"}, {sitioVatios(100), "100"}}
+                    : new Object[][]{{0.0, "0"}, {sitioVatios(5), "5"}, {sitioVatios(10), "10"}, {sitioVatios(25), "25"}, {sitioVatios(50), "50"}, {sitioVatios(100), "100 W"}};
+            case 2 -> new Object[][]{{0.0, "1"}, {.25, "1,5"}, {.5, "2"}, {.75, "3"}, {1.0, "∞"}};
+            case 3 -> new Object[][]{{0.0, "0"}, {.5, "50"}, {1.0, "100 %"}};
+            default -> enTantoPorCiento ? new Object[][]{{0.0, "0"}, {.5, "50"}, {1.0, "100 %"}} : new Object[][]{{0.0, "0"}, {.5, "10"}, {1.0, "20 dB"}};
+        };
+    }
+
     // ---------------- dibujo
-    @Override protected void paintComponent(Graphics g) {
-        Graphics2D g2 = (Graphics2D) g.create();
-        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-        if (!conDatos) { g2.dispose(); return; }   // sin emisora no se ve nada, pero el sitio queda guardado
+    private static void suave(Graphics2D g) {
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+    }
+
+    @Override protected void paintComponent(Graphics g0) {
         int w = getWidth(), h = getHeight();
-        if (ANCHO_AGUJA > 0) {
-            caja(g2, 0, 0, ANCHO_AGUJA, h);
-            pintarAguja(g2, ANCHO_AGUJA, h);
-        }
-        int x = ANCHO_AGUJA == 0 ? 0 : ANCHO_AGUJA + 8;
-        caja(g2, x, 0, w - x, h);
-        if (PEQ) {   // S a todo lo ancho y, debajo, los otros cuatro de dos en dos
-            int m = (w - 12) / 2;
-            barra(g2, 0, 6, 3, w - 12, 15);
-            barra(g2, 1, 6, 18, m - 8, 15);
-            barra(g2, 2, 6 + m, 18, m, 15);
-            barra(g2, 3, 6, 33, m - 8, 15);
-            barra(g2, 4, 6 + m, 33, m, 15);
-        } else {
-            int alto = (h - 8) / 5;
-            for (int i = 0; i < 5; i++) barra(g2, i, x + 8, 4 + i * alto, w - x - 16, alto);
-        }
-        g2.dispose();
-    }
-
-    private static void caja(Graphics2D g, int x, int y, int w, int h) {
-        g.setColor(FONDO);
-        g.fillRoundRect(x, y, w - 1, h - 1, 10, 10);
-        g.setColor(BORDE);
-        g.drawRoundRect(x, y, w - 1, h - 1, 10, 10);
-    }
-
-    private void barra(Graphics2D g, int i, int x, int y, int w, int h) {
-        g.setFont(new Font("Arial", Font.BOLD, 11));
+        if (w < 60 || h < 20) return;
+        Graphics2D g = (Graphics2D) g0.create();
+        double esc = Math.max(1, g.getTransform().getScaleX());
+        String firma = w + "x" + h + "@" + esc + encendido + enTantoPorCiento;
+        if (fijo == null || !firma.equals(firmaFijo)) { fijo = dibujarFijo(w, h, esc); firmaFijo = firma; }
+        AffineTransform antes = g.getTransform();
+        g.scale(1 / esc, 1 / esc);
+        g.drawImage(fijo, 0, 0, null);
+        g.setTransform(antes);
+        suave(g);
+        Paleta p = encendido ? ENCENDIDO : APAGADO;
+        // Barras: segmentos encendidos y valor
+        g.setFont(new Font("Arial", Font.BOLD, PEQ ? 10 : 11));
         FontMetrics fm = g.getFontMetrics();
-        int base = y + (h + fm.getAscent() - fm.getDescent()) / 2;
-        g.setColor(TEXTO);
-        g.drawString(NOMBRES[i], x, base);
-        int ancho = fm.stringWidth("S9+60") + 4, bx = x + 40, bw = w - 40 - ancho - 6, bh = Math.min(10, h - 5), by = y + (h - bh) / 2;
-        g.setColor(APAGADO);
-        g.fillRoundRect(bx, by, bw, bh, 4, 4);
-        int lleno = (int) Math.round(bw * muestra[i]);
-        if (lleno > 1) { g.setColor(color[i]); g.fillRoundRect(bx, by, lleno, bh, 4, 4); }
-        if (i == 0) {   // rayita del S9
-            g.setColor(GRIS);
-            g.fillRect(bx + (int) (bw * .6), by, 1, bh);
+        for (int i = 0; i < 5; i++) {
+            Rectangle b = barra(i);
+            Color c = aviso[i] == 2 ? ROJO : aviso[i] == 1 ? NARANJA : p.segOn();
+            segmentos(g, b, muestra[i], c);
+            g.setColor(aviso[i] == 2 ? ROJO : aviso[i] == 1 ? NARANJA : texto[i].equals("–") ? p.rotulo() : p.valor());
+            g.drawString(texto[i], finValor(i) - fm.stringWidth(texto[i]), b.y + 5);
         }
-        g.setColor(texto[i].equals("–") ? GRIS : color[i] == ROJO ? ROJO : AMBAR);
-        g.drawString(texto[i], x + w - fm.stringWidth(texto[i]), base);
+        // Aguja
+        double[] a = arco();
+        int wa = anchoAguja();
+        double px = a[0], py = h + (PEQ ? 18 : 24);   // el eje queda por debajo del cristal
+        g.clipRect(1, 1, wa - 2, h - 2);
+        if (encendido && pico > aguja + .004) linea(g, px, py, punto(a, a[2] + 2, pico), new Color(255, 226, 160, 120), 1.1f);
+        linea(g, px + 1.2, py + 1, punto(a, a[2] + 2, aguja), new Color(0, 0, 0, 90), 2.4f);
+        linea(g, px, py, punto(a, a[2] + 2, aguja), p.aguja(), 2.2f);
+        if (encendido && wa >= 190) {   // en la pequeña no cabe (y el valor ya está al lado, en su barra)
+            g.setFont(new Font("Arial", Font.BOLD, 10));
+            fm = g.getFontMetrics();
+            String t = texto[tx ? 1 : 0];
+            if (!t.equals("–")) { g.setColor(p.valor()); g.drawString(t, wa - 6 - fm.stringWidth(t), h - 5); }
+            if (!textoPico.isEmpty() && !textoPico.equals("–")) {
+                g.setFont(new Font("Arial", Font.PLAIN, 8));
+                fm = g.getFontMetrics();
+                String k = "PICO " + textoPico;
+                g.setColor(p.rotulo());
+                g.drawString(k, wa - 6 - fm.stringWidth(k), 9);
+            }
+        }
+        g.dispose();
     }
 
-    private void pintarAguja(Graphics2D g, int w, int h) {
-        double cx = w / 2.0, cy = h + 34, r = h + 8;   // el eje queda por debajo de la caja
-        double abre = 46;
-        g.setStroke(new BasicStroke(1.6f));
-        g.setColor(TEXTO);
-        g.draw(new Arc2D.Double(cx - r, cy - r, 2 * r, 2 * r, 90 - abre, 2 * abre, Arc2D.OPEN));
-        String[] marcas = tx ? new String[]{"0", "25", "50", "75", "100"} : new String[]{"1", "3", "5", "7", "9", "+20", "+40", "+60"};
-        double[] sitio = tx ? new double[]{0, .25, .5, .75, 1} : new double[]{.0667, .2, .3333, .4667, .6, .7333, .8667, 1};
-        if (!tx) {
-            g.setColor(ROJO);
-            g.setStroke(new BasicStroke(3f));
-            g.draw(new Arc2D.Double(cx - r, cy - r, 2 * r, 2 * r, 90 - abre, 2 * abre * .4, Arc2D.OPEN));
-        }
-        g.setFont(new Font("Arial", Font.BOLD, 10));
-        FontMetrics fm = g.getFontMetrics();
-        g.setStroke(new BasicStroke(1.4f));
-        for (int i = 0; i < marcas.length; i++) {
-            double a = Math.toRadians(-abre + 2 * abre * sitio[i]);
-            g.setColor(TEXTO);
-            g.draw(new Line2D.Double(cx + (r - 5) * Math.sin(a), cy - (r - 5) * Math.cos(a), cx + r * Math.sin(a), cy - r * Math.cos(a)));
-            double tx1 = cx + (r + 9) * Math.sin(a), ty1 = cy - (r + 9) * Math.cos(a);
-            g.drawString(marcas[i], (float) (tx1 - fm.stringWidth(marcas[i]) / 2.0), (float) (ty1 + fm.getAscent() / 2.0 - 1));
-        }
-        Shape antes = g.getClip();
-        g.clipRect(2, 2, w - 5, h - 24);
-        linea(g, cx, cy, r - 6, pico, abre, new Color(143, 166, 200, 150), 1.2f);
-        linea(g, cx, cy, r - 6, aguja, abre, AMBAR, 2.4f);
-        g.setClip(antes);
-        g.setFont(new Font("Arial", Font.BOLD, 13));
-        fm = g.getFontMetrics();
-        String t = texto[tx ? 1 : 0];
-        int tw = fm.stringWidth(t) + 10;
-        g.setColor(FONDO);
-        g.fillRoundRect((int) cx - tw / 2, h - 21, tw, 17, 6, 6);
-        g.setColor(AMBAR);
-        g.drawString(t, (int) cx - fm.stringWidth(t) / 2, h - 7);
-    }
-
-    private static void linea(Graphics2D g, double cx, double cy, double r, double x, double abre, Color c, float gordo) {
-        double a = Math.toRadians(-abre + 2 * abre * x);
+    private static void linea(Graphics2D g, double x, double y, Point2D fin, Color c, float gordo) {
         g.setColor(c);
         g.setStroke(new BasicStroke(gordo, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        g.draw(new Line2D.Double(cx, cy, cx + r * Math.sin(a), cy - r * Math.cos(a)));
+        g.draw(new Line2D.Double(x, y, fin.getX(), fin.getY()));
+    }
+
+    /** Barra de rayitas; «hasta» va de 0 a 1. */
+    private static void segmentos(Graphics2D g, Rectangle b, double hasta, Color c) {
+        int n = (b.width + 1) / 3, on = (int) Math.round(n * hasta);
+        g.setColor(c);
+        for (int k = 0; k < on; k++) g.fillRect(b.x + k * 3, b.y, 2, b.height);
+    }
+
+    private BufferedImage dibujarFijo(int w, int h, double esc) {
+        BufferedImage im = new BufferedImage((int) Math.ceil(w * esc), (int) Math.ceil(h * esc), BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = im.createGraphics();
+        g.scale(esc, esc);
+        suave(g);
+        Paleta p = encendido ? ENCENDIDO : APAGADO;
+        int wa = anchoAguja();
+        // ---- Cristal de la aguja, con la luz desde abajo
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(wa / 2.0, h * 1.12), (float) (wa * .62), new float[]{0f, .42f, 1f},
+                new Color[]{p.luz1(), p.luz2(), p.fondo()}));
+        g.fillRoundRect(0, 0, wa, h, 6, 6);
+        double[] a = arco();
+        double r = a[2], r2 = r - 6;
+        g.setStroke(new BasicStroke(1.5f));
+        g.setColor(p.marca());
+        g.draw(new Arc2D.Double(a[0] - r, a[1] - r, 2 * r, 2 * r, 90 - a[3], 2 * a[3], Arc2D.OPEN));
+        g.draw(new Arc2D.Double(a[0] - r2, a[1] - r2, 2 * r2, 2 * r2, 90 - a[3], 2 * a[3], Arc2D.OPEN));
+        g.setColor(p.fuerte());   // de S9 para arriba
+        g.setStroke(new BasicStroke(2f));
+        g.draw(new Arc2D.Double(a[0] - r, a[1] - r, 2 * r, 2 * r, 90 - a[3], a[3], Arc2D.OPEN));
+        Font numeros = new Font("Arial", Font.BOLD, PEQ ? 8 : 9);
+        g.setFont(numeros);
+        FontMetrics fm = g.getFontMetrics();
+        for (int k = 1; k <= 15; k++) {   // S1..S9, +10..+60
+            double t = k <= 9 ? k / 18.0 : .5 + (k - 9) / 12.0;
+            boolean larga = k <= 9 ? k % 2 == 1 : k % 2 == 1;
+            g.setColor(k > 9 ? p.fuerte() : p.marca());
+            g.setStroke(new BasicStroke(larga ? 1.4f : 1f));
+            g.draw(new Line2D.Double(punto(a, r, t), punto(a, r + (larga ? 4 : 2.5), t)));
+            if (!larga) continue;
+            String s = k <= 9 ? String.valueOf(k) : "+" + (k - 9) * 10;
+            Point2D q = punto(a, r + 5.5, t);
+            double x = Math.min(q.getX() - fm.stringWidth(s) / 2.0, wa - 3 - fm.stringWidth(s));
+            g.drawString(s, (float) x, (float) q.getY());
+        }
+        Object[][] po = enTantoPorCiento ? new Object[][]{{0.0, "0"}, {.25, "25"}, {.5, "50"}, {.75, "75"}, {1.0, "100"}}
+                : new Object[][]{{0.0, "0"}, {sitioVatios(5), "5"}, {sitioVatios(10), "10"}, {sitioVatios(25), "25"}, {sitioVatios(50), "50"}, {sitioVatios(100), "100"}};
+        g.setColor(p.marca());
+        g.setFont(new Font("Arial", Font.PLAIN, 8));
+        fm = g.getFontMetrics();
+        for (Object[] e : po) {
+            double t = (Double) e[0];
+            g.setStroke(new BasicStroke(1.2f));
+            g.draw(new Line2D.Double(punto(a, r2, t), punto(a, r2 - 3.5, t)));
+            Point2D q = punto(a, r2 - 5, t);
+            String s = (String) e[1];
+            g.drawString(s, (float) (q.getX() - fm.stringWidth(s) / 2.0), (float) (q.getY() + fm.getAscent() - 1));
+        }
+        g.setFont(new Font("Arial", Font.BOLD, 8));
+        fm = g.getFontMetrics();
+        g.setColor(p.rotulo());
+        Point2D ini = punto(a, r, 0), ini2 = punto(a, r2, 0);
+        g.drawString("S", (float) (ini.getX() - 4 - fm.stringWidth("S")), (float) ini.getY() + 1);
+        g.drawString("PO", (float) (ini2.getX() - 5 - fm.stringWidth("PO")), (float) ini2.getY() + 6);
+        g.setColor(new Color(0, 0, 0, 120));
+        g.setStroke(new BasicStroke(1f));
+        g.drawRoundRect(0, 0, wa - 1, h - 1, 6, 6);
+        // ---- Barras: rótulo, escala y rayitas apagadas
+        int x0 = wa + 4;
+        g.setColor(p.fondo());
+        g.fillRoundRect(x0, 0, w - x0, h, 6, 6);
+        for (int i = 0; i < 5; i++) {
+            Rectangle b = barra(i);
+            segmentos(g, b, 1, p.segOff());
+            g.setColor(p.rotulo());
+            g.setFont(new Font("Arial", Font.BOLD, 10));
+            g.drawString(NOMBRES[i], b.x - ROTULO + 5, b.y + 5);
+            g.setFont(new Font("Arial", Font.PLAIN, 8));
+            fm = g.getFontMetrics();
+            double fin = -99;
+            for (Object[] e : escala(i)) {
+                String s = (String) e[1];
+                double t = (Double) e[0], cx = b.x + b.width * t, an = fm.stringWidth(s);
+                double x = Math.max(b.x - 2, Math.min(cx - an / 2, b.x + b.width + 6 - an));
+                if (x < fin + 3) continue;   // no cabe: se salta
+                g.drawString(s, (float) x, b.y - 1.5f);
+                fin = x + an;
+            }
+        }
+        g.dispose();
+        return im;
     }
 }

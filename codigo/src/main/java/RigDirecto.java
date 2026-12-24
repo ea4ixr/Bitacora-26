@@ -584,12 +584,15 @@ final class RigDirecto implements RigCat {
                         }
                         // 2.25: las dos frecuencias (para enseñar el VFO B y el split como en la emisora)
                         if (pf.sondeoSplit && pf.tieneVs && v % 2 == 1) escribir("FA;FB;");
+                        // 2.46: el otro VFO (frecuencia y modo), cada segundo y medio. «OI;» solo lee, no cambia nada
+                        if (!pf.tieneVs && !tx && v % 6 == 3) escribir("OI;");
                         Thread.sleep(250);
                     }
                     default -> {
                         escribir("IF;");
                         if (pf.txPorTq && v % 2 == 0) escribir("TQ;");
-                        if (split && v % 2 == 1) escribir("FA;FB;");   // 2.25: con split, las dos frecuencias
+                        // 2.25: con split, las dos frecuencias. 2.46: y sin split, de vez en cuando, para ver el otro VFO
+                        if (split ? v % 2 == 1 : !tx && v % 6 == 3) escribir("FA;FB;");
                         Thread.sleep(250);
                     }
                 }
@@ -673,6 +676,7 @@ final class RigDirecto implements RigCat {
             ultimaRespuestaMs = System.currentTimeMillis();
             if (r.startsWith("DD4")) { EspectroIcom.tramaKenwood(r); continue; }   // 2.27: bandscope de la TS-890S (no va al registro: llegan muchas)
             if (r.startsWith("IF")) { leerIf(r); continue; }
+            if (yaesu && r.startsWith("OI")) { leerOi(r); continue; }   // 2.46
             if (yaesu && r.length() == 4 && r.startsWith("TX")) tx = r.charAt(2) != '0';
             if (pf.txPorTq && r.length() == 4 && r.startsWith("TQ")) { tx = r.charAt(2) == '1'; continue; }
             if (yaesu && pf.sondeoSplit && r.length() == 4) {
@@ -791,8 +795,31 @@ final class RigDirecto implements RigCat {
                 if (m != 0) modo = m;
                 vfoB = r.charAt(30) == '1';
                 split = r.charAt(32) == '1';
+                if (!tx && r.charAt(30) == '0') freqA = freq;   // 2.46: así la del otro VFO está siempre al día
+                else if (!tx && vfoB) freqB = freq;
             }
         } catch (RuntimeException ignored) { }
+    }
+
+    // 2.46: el otro VFO (el que no se está usando)
+    private volatile long otraHz = 0;
+    private volatile int otroModo = 0;
+
+    /** Yaesu sin orden de elegir VFO (FT-891, FT-991): «OI» contesta como «IF», pero con los datos del otro VFO. */
+    private void leerOi(String r) {
+        try {
+            int n = r.length() == 27 ? 8 : 9;
+            if (r.length() < 13 + n) return;
+            otraHz = Long.parseLong(r.substring(5, 5 + n));
+            otroModo = modoYaesu(r.charAt(12 + n));
+        } catch (RuntimeException ignored) { }
+    }
+
+    /** Frecuencia del otro VFO; 0 si esta emisora no la dice (o todavía no la ha dicho). */
+    private long frecuenciaOtroVfo() {
+        if (fam == Familia.YAESU && !pf.tieneVs) return otraHz;
+        if (fam == Familia.YAESU && !pf.sondeoSplit) return 0;
+        return fam == Familia.YAESU || fam == Familia.KENWOOD ? (vfoB ? freqA : freqB) : 0;
     }
 
     private static int modoKenwood(char c) {
@@ -951,6 +978,8 @@ final class RigDirecto implements RigCat {
             case "FreqA" -> (int) freq;
             case "FreqTx" -> (int) frecuenciaTxSplit();
             case "FreqB" -> (int) freqB;
+            case "FreqOtro" -> (int) frecuenciaOtroVfo();   // 2.46
+            case "ModoOtro" -> fam == Familia.YAESU && !pf.tieneVs ? otroModo : 0;
             case "Mode" -> modo;
             case "Tx" -> tx ? PM_TX : PM_RX;
             case "Vfo" -> fam == Familia.KENWOOD ? (split ? (vfoB ? PM_VFOBA : PM_VFOAB) : (vfoB ? PM_VFOBB : PM_VFOAA))
@@ -1220,6 +1249,13 @@ final class RigDirecto implements RigCat {
     @Override public void orden(String comando) {
         if (binario) { ControlEmisora.registroCat("CAT directo: la " + tipo + " no entiende órdenes de texto (" + comando + "): no se manda"); return; }
         escribir(comando);
+        // 2.46: al cambiar de VFO la pantalla lo enseña ya, sin esperar a que la emisora vuelva a contestar (enseguida lo confirma ella)
+        if (fam == Familia.YAESU && !pf.tieneVs && otraHz > 0) {
+            if (comando.equals("SV;")) {
+                long f = freq; freq = otraHz; otraHz = f;
+                int m = modo; if (otroModo != 0) { modo = otroModo; otroModo = m; }
+            } else if (comando.equals("AB;")) { otraHz = freq; otroModo = modo; }
+        }
     }
     @Override public void pregunta(String comando) { if (!binario) escribir(comando); }
     /** 2.46: pregunta de un medidor. Va muchas veces por segundo: no cuenta como «acabo de mandar algo», para no retrasar la frecuencia. */

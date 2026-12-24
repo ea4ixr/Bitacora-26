@@ -82,7 +82,6 @@ class Cluster {
     private long ultimoEnvioOnAirMs = 0;
     PanelCluster panelClusterMapa;
     JComponent envolturaDerechaRef;
-    JPanel filaSobreTabla;
     JToggleButton btnClusterMapa;
     boolean clusterDesplegado = false;
     private JFrame ventanaCluster;
@@ -103,36 +102,39 @@ class Cluster {
     /** Cartel rojo «ON AIR», como el de los estudios de radio: apagado casi no se ve; encendido, rojo brillante. */
     static class CartelOnAir extends JComponent {
         boolean encendido = false;
-        CartelOnAir() {
-            setPreferredSize(new Dimension(118, 38));
-            setMinimumSize(new Dimension(118, 38));
-            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        private final boolean gris;   // 2.46: el del VFO que no se usa: siempre apagado, en gris
+        CartelOnAir(boolean gris) {
+            this.gris = gris;
+            Dimension d = LibroGuardiaUI.PANTALLA_PEQUENA ? new Dimension(56, 20) : new Dimension(68, 23);
+            setPreferredSize(d);
+            setMinimumSize(d);
+            if (!gris) setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         }
         void setEncendido(boolean on) { encendido = on; repaint(); }
         @Override protected void paintComponent(Graphics g0) {
             Graphics2D g = (Graphics2D) g0.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            int w = getWidth(), h = getHeight(), m = 3;   // margen para el brillo, siempre dentro del componente
+            int w = getWidth(), h = getHeight(), m = 2;   // margen para el brillo, siempre dentro del componente
             int bw = w - 2 * m, bh = h - 2 * m;
             if (encendido) {
-                for (int i = 3; i >= 1; i--) {   // brillo rojo alrededor (recogido)
-                    g.setColor(new Color(255, 40, 40, 34 * (4 - i)));
-                    g.fillRoundRect(m - i, m - i, bw + 2 * i, bh + 2 * i, 10 + i, 10 + i);
+                for (int i = 2; i >= 1; i--) {   // brillo rojo alrededor (recogido)
+                    g.setColor(new Color(255, 40, 40, 60 * (3 - i)));
+                    g.fillRoundRect(m - i, m - i, bw + 2 * i, bh + 2 * i, 7 + i, 7 + i);
                 }
-                g.setPaint(new GradientPaint(0, m, new Color(228, 30, 36), 0, m + bh, new Color(170, 10, 18)));
-                g.fillRoundRect(m, m, bw, bh, 9, 9);
+                g.setPaint(new GradientPaint(0, m, new Color(236, 34, 42), 0, m + bh, new Color(190, 14, 24)));
+                g.fillRoundRect(m, m, bw, bh, 7, 7);
                 g.setColor(new Color(255, 120, 120));
             } else {
-                g.setColor(new Color(28, 17, 17));
-                g.fillRoundRect(m, m, bw, bh, 9, 9);
-                g.setColor(new Color(58, 32, 32));
+                g.setColor(gris ? new Color(20, 23, 29) : new Color(28, 17, 17));
+                g.fillRoundRect(m, m, bw, bh, 7, 7);
+                g.setColor(gris ? new Color(52, 57, 67) : new Color(70, 36, 36));
             }
-            g.setStroke(new BasicStroke(2f));
-            g.drawRoundRect(m, m, bw - 1, bh - 1, 9, 9);
-            Font f = new Font("Arial", Font.BOLD, 19);
+            g.setStroke(new BasicStroke(1.4f));
+            g.drawRoundRect(m, m, bw - 1, bh - 1, 7, 7);
+            Font f = new Font("Arial", Font.BOLD, LibroGuardiaUI.PANTALLA_PEQUENA ? 10 : 11);
             java.util.Map<java.awt.font.TextAttribute, Object> at = new java.util.HashMap<>();
-            at.put(java.awt.font.TextAttribute.TRACKING, 0.14);
+            at.put(java.awt.font.TextAttribute.TRACKING, 0.1);
             f = f.deriveFont(at);
             g.setFont(f);
             FontMetrics fm = g.getFontMetrics();
@@ -143,7 +145,7 @@ class Cluster {
                 g.drawString(t, x, y + 1);
                 g.setColor(Color.WHITE);
             } else {
-                g.setColor(new Color(78, 40, 40));
+                g.setColor(gris ? new Color(64, 70, 82) : new Color(118, 62, 62));
             }
             g.drawString(t, x, y);
             g.dispose();
@@ -541,7 +543,12 @@ class Cluster {
 
     /** Cluster debajo del mapa: con la cascada abierta siempre; sin ella, solo si se ha desplegado con el botón CLUSTER. */
     void actualizarClusterIncrustado() {
-        if (btnClusterMapa != null) btnClusterMapa.setVisible(!cascadaAbierta());
+        if (btnClusterMapa != null) {   // 2.46: está en la cabecera: no desaparece (se movería la fila), solo deja de poder pulsarse
+            boolean cascada = cascadaAbierta();
+            btnClusterMapa.setEnabled(!cascada);
+            btnClusterMapa.setToolTipText(cascada ? "Con la cascada abierta, el Cluster ya se ve debajo del mapa"
+                    : "Mostrar u ocultar debajo del mapa el Cluster: usuarios de Bitácora 26 y avisos de los clústeres DX");
+        }
         if (envolturaDerechaRef != null) { envolturaDerechaRef.revalidate(); envolturaDerechaRef.repaint(); }
         if (cascadaAbierta() || clusterDesplegado) app.cat.hiloCluster.submit(this::leerCluster);
         app.revalidate();

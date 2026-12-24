@@ -1758,7 +1758,7 @@ public class ControlEmisora {
     final java.util.concurrent.ConcurrentLinkedQueue<java.util.function.Consumer<RigCat>> ordenesCat =
             new java.util.concurrent.ConcurrentLinkedQueue<>();
     JPanel panelControlEmisora;
-    private JLabel lblCtrlFrecuencia, lblCtrlModo, lblCtrlEstado;
+    private JLabel lblCtrlEstado;
 
     void procesarOrdenesCat(RigCat rig) {
         java.util.function.Consumer<RigCat> orden;
@@ -1811,18 +1811,12 @@ public class ControlEmisora {
         try { rit = rig.getInt("Rit") == PM_RITON; } catch (Exception ignored) { }
         try { xit = rig.getInt("Xit") == PM_XITON; } catch (Exception ignored) { }
         try { off = rig.getInt("RitOffset"); } catch (Exception ignored) { }
-        String f = String.format(java.util.Locale.GERMANY, "%,.3f", freqHz / 1000.0) + " kHz";
         String m = app.convertirModoOmniRig(modo);
-        StringBuilder estado = new StringBuilder(m);
-        if (!vfo.isEmpty()) estado.append("   ").append(vfo);
-        if (split) estado.append("   SPLIT");
-        if (rit || xit) estado.append("   ").append(off >= 0 ? "+" : "").append(off).append(" Hz");
+        leerOtroVfo(rig, vfo, Math.round(freqHz), m);   // 2.46
         final boolean fSplit = split, fRit = rit, fXit = xit;
         final int fOff = off;
         final String fVfo = vfo;
         SwingUtilities.invokeLater(() -> {
-            if (lblCtrlFrecuencia != null) lblCtrlFrecuencia.setText(f);
-            if (lblCtrlModo != null) lblCtrlModo.setText(estado.toString());
             if (!esFt891EnUso()) {   // la FT-891 los lee con sus propias órdenes (ST y CF0)
                 if (fVfo.equals("VFO A") || fVfo.equals("VFO B")) marcarVfo(fVfo.equals("VFO B"));
                 if (tgSplit != null) tgSplit.setSelected(fSplit);
@@ -2360,8 +2354,9 @@ public class ControlEmisora {
     }
 
     // ------------------------------------------------------------------ 2.46: S-meter de aguja y medidores a la vez
-    /** Lo pone LibroGuardiaUI en la fila de encima de la tabla. */
+    /** Los del VFO en uso (los crea PantallaVfo). */
     volatile MedidoresEmisora medidores;
+    PantallaVfo pantallaVfo;
 
     /** Medidores que se pueden leer (solo con conexión directa): 0 ninguno, 1 Yaesu de órdenes de texto, 2 Kenwood TS-870. */
     static int tipoMedidores(EmisoraConfig e) {
@@ -2381,7 +2376,7 @@ public class ControlEmisora {
     private static final double[][] SM_YAESU = {{0, 0}, {12, 1}, {27, 2}, {40, 3}, {55, 4}, {65, 5}, {80, 6}, {95, 7}, {112, 8}, {130, 9},
             {150, 10}, {172, 11}, {190, 12}, {220, 13}, {240, 14}, {255, 15}};   // S0..S9 y de 10 en 10 dB (tabla de Hamlib, FT-891)
     private static final double[][] PO_YAESU = {{0, 0}, {10, .8}, {50, 8}, {100, 26}, {150, 54}, {200, 92}, {250, 140}};
-    private static final double[][] ROE_YAESU = {{12, 1}, {39, 1.35}, {65, 1.5}, {89, 2}, {242, 5}};
+    private static final double[][] ROE_YAESU = {{12, 1}, {39, 1.35}, {65, 1.5}, {89, 2}, {242, 5}, {255, 5.1}};
     private static final double[][] COMP_YAESU = {{0, 0}, {40, 2.5}, {60, 5}, {85, 7.5}, {135, 10}, {150, 12.5}, {175, 15}, {195, 17.5}, {220, 20}};
 
     static double tabla(double[][] t, double v) {
@@ -2402,7 +2397,7 @@ public class ControlEmisora {
                 return true;
             }
             int v = Integer.parseInt(d.substring(0, 4));   // TS-870: 0..30 (15 = S9); al transmitir, la potencia
-            if (emisoraTransmitiendo) m.potencia(v / 30.0, Math.round(v * 100 / 30.0) + " %");
+            if (emisoraTransmitiendo) m.potenciaPorCiento(v / 30.0);
             else m.senal(v <= 15 ? v * 9 / 15.0 : 9 + (v - 15) * 6 / 15.0);
             return false;
         }
@@ -2411,18 +2406,18 @@ public class ControlEmisora {
         if (tipo == 2) {   // la TS-870 solo da el medidor que tenga elegido con METER
             if (emisoraTransmitiendo && d.length() >= 5) {
                 int v = Math.min(30, Integer.parseInt(d.substring(1, 5)));
-                if (cual == 1) m.roe(v / 30.0, textoRoe(v).replace('.', ','), v >= 18 ? 2 : v >= 12 ? 1 : 0);
-                else if (cual == 2) m.comp(v / 30.0, Math.round(v * 100 / 30.0) + " %");
-                else if (cual == 3) m.alc(v / 30.0, Math.round(v * 100 / 30.0) + " %");
+                if (cual == 1) m.roe(valorRoe(v));
+                else if (cual == 2) m.compPorCiento(v / 30.0);
+                else if (cual == 3) m.alc(v / 30.0);
             }
             return false;
         }
         int v = Integer.parseInt(d.substring(1, 4));
         if (emisoraTransmitiendo) switch (cual) {
-            case 3 -> { double x = tabla(COMP_YAESU, v); m.comp(x / 20, Math.round(x) + " dB"); }
-            case 4 -> m.alc(v / 255.0, Math.round(v * 100 / 255.0) + " %");
-            case 5 -> { double w = tabla(PO_YAESU, v); m.potencia(w / 100, (w < 10 ? String.format(java.util.Locale.GERMANY, "%.1f", w) : "" + Math.round(w)) + " W"); }
-            case 6 -> { double x = tabla(ROE_YAESU, v); m.roe((x - 1) / 4, x >= 5 ? "> 5" : String.format(java.util.Locale.GERMANY, "%.1f", x), x >= 3 ? 2 : x >= 2 ? 1 : 0); }
+            case 3 -> m.compDb(tabla(COMP_YAESU, v));
+            case 4 -> m.alc(v / 255.0);
+            case 5 -> m.potenciaW(tabla(PO_YAESU, v));
+            case 6 -> m.roe(tabla(ROE_YAESU, v));
             default -> { }
         }
         return !panelFtx1;   // la FTX-1 sigue enseñando además la ROE en su pestaña
@@ -2442,12 +2437,16 @@ public class ControlEmisora {
 
     /** Valor aproximado de ROE a partir de la lectura del medidor (0..30). */
     private static String textoRoe(int v) {
-        if (v <= 0) return "1.0";
-        if (v >= 30) return "∞";
+        double x = valorRoe(v);
+        return x >= 10 ? "∞" : String.format(java.util.Locale.US, "%.1f", x);
+    }
+    private static double valorRoe(int v) {
+        if (v <= 0) return 1;
+        if (v >= 30) return 10;
         double[] puntos = {1.0, 1.5, 2.0, 3.0, 5.0, 10.0};   // cada 6 divisiones aprox.
         int tramo = Math.min(4, v / 6);
         double frac = (v - tramo * 6) / 6.0;
-        return String.format(java.util.Locale.US, "%.1f", puntos[tramo] + (puntos[tramo + 1] - puntos[tramo]) * frac);
+        return puntos[tramo] + (puntos[tramo + 1] - puntos[tramo]) * frac;
     }
     private JButton btnMeter;
     private int meterActual = 0;   // 0 = aún no se sabe, 1 SWR, 2 COMP, 3 ALC
@@ -3768,7 +3767,7 @@ public class ControlEmisora {
         p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
         p.setBackground(new Color(15, 24, 38));
         p.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(app.TEMA_LINEA),
-                BorderFactory.createEmptyBorder(6, 8, 6, 8)));
+                LibroGuardiaUI.PANTALLA_PEQUENA ? BorderFactory.createEmptyBorder(3, 8, 2, 8) : BorderFactory.createEmptyBorder(6, 8, 6, 8)));
 
         // Medidor S
         JPanel escala = new JPanel(new BorderLayout());
@@ -4184,7 +4183,7 @@ public class ControlEmisora {
         }
     }
 
-    JLabel lblActividadCab, lblBandaModoLcd;
+    JLabel lblActividadCab;
     private final Map<String, AbstractButton> botonesBanda = new LinkedHashMap<>();
     private final Map<String, AbstractButton> botonesModo = new LinkedHashMap<>();
     private final java.util.List<JComponent> controlesSoloCat = new ArrayList<>();
@@ -4576,15 +4575,6 @@ public class ControlEmisora {
         return false;
     }
 
-    /** Ancho justo para las 11 casillas ___.___.___ (y que nunca se encoja hasta desaparecer). */
-    private static void fijarAnchoDisplay(JTextField t) {
-        FontMetrics fm = t.getFontMetrics(t.getFont());
-        Insets in = t.getInsets();
-        Dimension d = new Dimension(fm.charWidth('0') * 11 + in.left + in.right + 4, fm.getHeight() + in.top + in.bottom + 2);
-        t.setPreferredSize(d);
-        t.setMinimumSize(d);
-    }
-
     /** Campo de frecuencia con aspecto de pantalla de emisora (se puede escribir en él). */
     private static void estiloCampoLcd(JTextField t, int tamLetra) {
         t.setFont(new Font("Monospaced", Font.BOLD, tamLetra));
@@ -4595,19 +4585,15 @@ public class ControlEmisora {
         t.setOpaque(false);
     }
 
-    /** Pantalla grande: frecuencia TX y RX (escribibles), banda y modo, y estado de la emisora. */
-    JPanel crearPantallaLcd() {
-        JPanel lcd = new JPanel(new GridBagLayout());
-        lcd.setBackground(app.TEMA_CAMPO);
-        lcd.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(app.TEMA_LINEA, 1, true),
-                BorderFactory.createEmptyBorder(4, 14, 4, 14)));
-        estiloCampoLcd(app.txtFreqTx, 31);
-        fijarAnchoDisplay(app.txtFreqTx);
+    /**
+     * Pantalla de la emisora. 2.46 (dibujo de Javier): dos VFO, uno al lado del otro, con sus medidores encima (PantallaVfo).
+     * El VFO en uso lleva las casillas de verdad (TX y RX se pueden escribir), ON AIR, el canal de CB y el ajuste del acoplador.
+     */
+    PantallaVfo crearPantallaLcd() {
+        estiloCampoLcd(app.txtFreqTx, 31);   // el tamaño de la letra lo pone PantallaVfo según el sitio que haya
         app.txtFreqTx.setToolTipText("Frecuencia de TX. Escríbela aquí (por ejemplo 14.205.000, 14205 o 14,205). "
                 + "Con el CAT conectado, al pulsar Intro la emisora cambia a esa frecuencia.");
         estiloCampoLcd(app.txtFreqRx, 31);
-        fijarAnchoDisplay(app.txtFreqRx);
         app.txtFreqRx.setToolTipText("Frecuencia de RX");
         // Con el CAT conectado, Intro en la frecuencia mueve la emisora (sin guardar el contacto)
         app.txtFreqTx.addKeyListener(new KeyAdapter() {
@@ -4660,75 +4646,78 @@ public class ControlEmisora {
             @Override public void focusLost(FocusEvent e) { if (!app.catConectado) confirmarFrecuenciaManual(app.txtFreqRx); }
         });
 
-        lblBandaModoLcd = new JLabel(" ");
-        lblBandaModoLcd.setFont(new Font("Arial", Font.BOLD, 14));
-        lblBandaModoLcd.setForeground(new Color(200, 220, 255));
-        lblCtrlModo = new JLabel("CAT desconectado", SwingConstants.RIGHT);
-        lblCtrlModo.setFont(new Font("Arial", Font.BOLD, 13));
-        lblCtrlModo.setForeground(new Color(200, 220, 255));
+        // Mensajes («✓ banda 40m», «No aceptada…») y aviso de la actividad: van a la derecha del título BANDA (ver crearBotoneraEmisora)
         lblCtrlEstado = new JLabel(" ", SwingConstants.RIGHT);
-        lblCtrlEstado.setFont(new Font("Arial", Font.PLAIN, 11));
+        lblCtrlEstado.setFont(new Font("Dialog", Font.PLAIN, 11));   // "Dialog" tiene el símbolo ✓ (Arial, no)
         lblCtrlEstado.setForeground(new Color(140, 230, 140));
+        app.lblAvisoCat.setFont(new Font("Arial", Font.BOLD, 11));
         app.lblAvisoCat.setForeground(new Color(255, 110, 110));
         app.lblAvisoCat.setHorizontalAlignment(SwingConstants.RIGHT);
-
-        lblBandaModoLcd.setFont(new Font("Arial", Font.BOLD, 17));
-        GridBagConstraints g = new GridBagConstraints();
-        g.anchor = GridBagConstraints.WEST;
-        g.gridx = 0; g.gridy = 0;
-        lcd.add(rotuloLcd("TX"), g);
-        g.gridy = 1;
-        lcd.add(app.txtFreqTx, g);
-        g.gridx = 1; g.gridy = 0;
-        g.insets = new Insets(0, 28, 0, 0);
-        lcd.add(rotuloLcd("RX"), g);
-        g.gridy = 1;
-        lcd.add(app.txtFreqRx, g);
-        // Recuadro CANAL (solo en CB) con flechas arriba/abajo para cambiar de canal
-        g.gridx = 2; g.gridy = 0; g.gridheight = 2;
-        g.insets = new Insets(0, 22, 0, 0);
-        lcd.add(crearRecuadroCanal(), g);
-        g.gridheight = 1;
-        g.gridx = 3; g.gridy = 1;
-        g.insets = new Insets(0, 22, 0, 0);
-        lcd.add(lblBandaModoLcd, g);
-        g.gridy = 0;
-        g.gridheight = 2;
-        JPanel colEstado = new JPanel();
-        colEstado.setOpaque(false);
-        colEstado.setLayout(new BoxLayout(colEstado, BoxLayout.Y_AXIS));
-        for (JComponent c : new JComponent[]{lblCtrlModo, lblCtrlEstado, app.lblAvisoCat}) {
-            c.setAlignmentX(Component.RIGHT_ALIGNMENT);
-            colEstado.add(c);
-            colEstado.add(Box.createVerticalStrut(3));
-        }
         // El ajuste del acoplador manual (Mis antenas, 2.00): solo se ve si hay un ajuste guardado para esta banda
-        lblAcoplador = new JLabel(" ", SwingConstants.RIGHT);
-        lblAcoplador.setFont(new Font("Consolas", Font.BOLD, LibroGuardiaUI.PANTALLA_PEQUENA ? 13 : 14));
-        lblAcoplador.setForeground(app.TEMA_AMBAR);
-        lblAcoplador.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(app.TEMA_AMBAR),
-                BorderFactory.createEmptyBorder(0, 6, 0, 6)));
-        lblAcoplador.setAlignmentX(Component.RIGHT_ALIGNMENT);
+        lblAcoplador = new PantallaVfo.LineaAcoplador(app.TEMA_AMBAR);
         lblAcoplador.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        lblAcoplador.setVisible(false);
         lblAcoplador.addMouseListener(new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent e) { if (SwingUtilities.isLeftMouseButton(e)) MisAntenas.abrir(app); }
         });
-        colEstado.add(lblAcoplador);
-        // Cartel ON AIR (cluster): dentro del display, a la derecha de banda y modo
-        app.cluster.cartelOnAir = new Cluster.CartelOnAir();
+        lblAcopladorOtro = new PantallaVfo.LineaAcoplador(new Color(120, 126, 138));
+        // Cartel ON AIR (cluster): dentro de la pantalla, a la derecha del modo
+        app.cluster.cartelOnAir = new Cluster.CartelOnAir(false);
         app.cluster.cartelOnAir.setToolTipText("ON AIR: avisa al Cluster de Bitácora 26 de que estás en el aire");
         app.cluster.cartelOnAir.addMouseListener(new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent e) { if (SwingUtilities.isLeftMouseButton(e)) app.cluster.alternarOnAir(); }
         });
-        g.gridx = 4; g.gridy = 0; g.gridheight = 2; g.weightx = 0; g.anchor = GridBagConstraints.CENTER;
-        g.insets = new Insets(0, 26, 0, 0);
-        lcd.add(app.cluster.cartelOnAir, g);
-        g.gridx = 5; g.weightx = 1.0; g.anchor = GridBagConstraints.EAST;
-        g.insets = new Insets(0, 10, 0, 0);
-        lcd.add(colEstado, g);
-        panelControlEmisora = lcd;
-        return lcd;
+        PantallaVfo.Cifras txOtro = new PantallaVfo.Cifras(), rxOtro = new PantallaVfo.Cifras();
+        for (JComponent c : new JComponent[]{txOtro, rxOtro}) c.setForeground(new Color(126, 132, 143));
+        pantallaVfo = new PantallaVfo(this,
+                new PantallaVfo.Lcd(false, app.cluster.cartelOnAir, crearRecuadroCanal(), lblAcoplador, app.txtFreqTx, app.txtFreqRx),
+                new PantallaVfo.Lcd(true, new Cluster.CartelOnAir(true), null, lblAcopladorOtro, txOtro, rxOtro));
+        medidores = pantallaVfo.medidores;
+        panelControlEmisora = pantallaVfo;
+        return pantallaVfo;
+    }
+
+    // ---- 2.46: qué se sabe del otro VFO (el que no se está usando)
+    /** Frecuencia del otro VFO (0 = esta emisora no la dice) y su modo ("" = no se sabe). */
+    volatile long otraHz = 0;
+    volatile String otroModo = "";
+    /** ¿Se sabe si se está en el A o en el B? (algunas emisoras no lo dicen) */
+    volatile boolean vfoSabido = false;
+    private volatile boolean txVisto = false;
+    private final long[] hzVisto = new long[2];          // lo último que se vio en cada VFO mientras se usaba:
+    private final String[] modoVisto = {"", ""};         // sirve para enseñar su modo cuando la emisora no lo dice
+
+    boolean enVfoB() { return vfoB891; }
+
+    /** Para el distintivo TX de la pantalla (vale también para las emisoras a las que no se les leen los mandos). */
+    boolean transmiteEnPantalla() { return txPedidoSend || (leerMandosDeEmisora() ? emisoraTransmitiendo : txVisto); }
+
+    /** Hilo del CAT: apunta la frecuencia y el modo del otro VFO. No pregunta nada nuevo: usa lo que ya se ha leído. */
+    private void leerOtroVfo(RigCat rig, String vfo, long hz, String modo) {
+        boolean sabido = yaesuSinVs() || !vfo.isEmpty();
+        boolean enB = yaesuSinVs() ? vfoB891 : vfo.equals("VFO B");
+        long otra = 0;
+        String suyo = "";
+        try {
+            if (rig instanceof RigDirecto) {
+                otra = rig.getInt("FreqOtro");
+                int pm = rig.getInt("ModoOtro");
+                suyo = app.convertirModoOmniRig(pm);
+                if (suyo.isEmpty() && pm != 0) suyo = pm == RigDirecto.PM_CW_L ? "CW" : "DATA";
+            } else if (sabido) {
+                otra = rig.getInt(yaesuSinVs() || !enB ? "FreqB" : "FreqA");
+            }
+        } catch (Exception ignored) { }
+        if (otra < 100_000) otra = 0;
+        int esta = enB ? 1 : 0;
+        if (sabido) {
+            if (suyo.isEmpty() && otra > 0) suyo = hzVisto[1 - esta] == otra ? modoVisto[1 - esta] : otra == hz ? modo : "";
+            hzVisto[esta] = hz;
+            modoVisto[esta] = modo;
+        }
+        otraHz = otra;
+        otroModo = suyo;
+        vfoSabido = sabido;
+        try { txVisto = rig.getInt("Tx") == PM_TX; } catch (Exception ignored) { txVisto = false; }
     }
 
     static final java.util.concurrent.ExecutorService hiloCluster = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
@@ -4747,6 +4736,47 @@ public class ControlEmisora {
         return t;
     }
 
+    /**
+     * 2.46: título de una fila y, a su derecha, los mensajes de la emisora («✓ banda 40m», «No aceptada…») y el aviso de que la banda o el
+     * modo no son los de la actividad. Antes estaban dentro de la pantalla, donde ahora van los dos VFO.
+     */
+    private JPanel tituloConMensajes(String titulo) {
+        JLabel t = rotuloSeccion(titulo), aviso = app.lblAvisoCat, msg = lblCtrlEstado;
+        aviso.addPropertyChangeListener("text", e -> aviso.setToolTipText(aviso.getText()));   // si no cabe entero, se lee al pasar el ratón
+        JPanel p = new JPanel(null) {
+            @Override public Dimension getPreferredSize() { return new Dimension(200, 14); }
+            @Override public Dimension getMinimumSize() { return new Dimension(60, 14); }
+            @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE, 14); }
+            @Override public void doLayout() {
+                int w = getWidth(), h = getHeight(), x = t.getPreferredSize().width + 14, der = w;
+                t.setBounds(0, 0, Math.min(w, t.getPreferredSize().width), h);
+                if (aviso.isVisible()) {
+                    int a = Math.max(0, Math.min(w - x, aviso.getPreferredSize().width));
+                    aviso.setBounds(w - a, 0, a, h);
+                    der = w - a - 14;
+                }
+                int m = Math.max(0, Math.min(der - x, msg.getPreferredSize().width));
+                msg.setBounds(der - m, 0, m, h);
+            }
+        };
+        p.setOpaque(false);
+        for (JComponent c : new JComponent[]{t, aviso, msg}) p.add(c);
+        return p;
+    }
+
+    /** Triángulo ▼ dibujado (la letra Arial de algunos Windows no lo tiene y salía un cuadrado). */
+    private static final Icon FLECHA_ABAJO = new Icon() {
+        @Override public int getIconWidth() { return 9; }
+        @Override public int getIconHeight() { return 6; }
+        @Override public void paintIcon(Component c, Graphics g0, int x, int y) {
+            Graphics2D g = (Graphics2D) g0.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setColor(Color.WHITE);
+            g.fillPolygon(new int[]{x, x + 9, x + 4}, new int[]{y, y, y + 6}, 3);
+            g.dispose();
+        }
+    };
+
     /** Bandas, modos, VFO, SPLIT, RIT y XIT. Banda y modo sirven siempre (rellenan el contacto); el resto necesita CAT. */
     JPanel crearBotoneraEmisora() {
         JPanel radio = new JPanel();
@@ -4762,7 +4792,7 @@ public class ControlEmisora {
             botonesBanda.put(b, t);
             gBandas.add(t);
         }
-        JPanel gModos = new JPanel(new GridLayout(1, 8, 3, 3));
+        JPanel gModos = new JPanel(new FilaPareja(3));   // 2.46: iguales si caben; si no, cada uno lo que necesita (VOZ DIGITAL es el más largo)
         gModos.setOpaque(false);
         for (String m : new String[]{"LSB", "USB", "CW", "SSB", "AM", "FM"}) {
             JToggleButton t = botonSeleccion(m);
@@ -4794,7 +4824,9 @@ public class ControlEmisora {
         app.vigilarProgramaDigitales();
 
         // VOZ DIGITAL: elige Digital Voice, DMR o D-STAR. Solo se guarda en el log; no se envía nada a la emisora.
-        JButton btnVozDigital = new JButton("VOZ DIGITAL ▾");
+        JButton btnVozDigital = new JButton("VOZ DIGITAL", FLECHA_ABAJO);
+        btnVozDigital.setHorizontalTextPosition(SwingConstants.LEFT);
+        btnVozDigital.setIconTextGap(6);
         estiloCtrl(btnVozDigital);
         btnVozDigital.setFont(new Font("Arial", Font.BOLD, 12));
         btnVozDigital.setMargin(new Insets(3, 1, 3, 1));
@@ -4969,9 +5001,9 @@ public class ControlEmisora {
         if (LibroGuardiaUI.PANTALLA_PEQUENA) gVfo.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
         for (JComponent c : LibroGuardiaUI.PANTALLA_PEQUENA
                 ? new JComponent[]{gBandas, (JComponent) Box.createVerticalStrut(8),
-                grupoVfo = new GrupoVfo(rotuloSeccion("VFO · SPLIT · RIT / XIT"), gVfo, (JComponent) Box.createVerticalStrut(8), gOffset),
-                (JComponent) Box.createVerticalStrut(6)}
-                : new JComponent[]{rotuloSeccion("BANDA"), gBandas, (JComponent) Box.createVerticalStrut(5),
+                grupoVfo = new GrupoVfo(tituloConMensajes("VFO · SPLIT · RIT / XIT"), gVfo), (JComponent) Box.createVerticalStrut(8),
+                filaRitPeq = filaRitPequena(gOffset), (JComponent) Box.createVerticalStrut(8), huecoCuadriculaPeq = hueco()}
+                : new JComponent[]{tituloConMensajes("BANDA"), gBandas, (JComponent) Box.createVerticalStrut(5),
                 rotuloSeccion("MODO"), gModos, (JComponent) Box.createVerticalStrut(5),
                 grupoVfo = new GrupoVfo(rotuloSeccion("VFO · SPLIT · RIT / XIT"), gVfo, (JComponent) Box.createVerticalStrut(10), gOffset),
                 (JComponent) Box.createVerticalStrut(6)}) {
@@ -4990,6 +5022,63 @@ public class ControlEmisora {
      * si se quitara de verdad, la pantalla se descolocaría cada vez que se conecta y se desconecta.
      */
     private GrupoVfo grupoVfo;
+
+    // ---- 2.46, pantalla pequeña: en la fila de RIT / XIT, a la derecha, el botón de la actividad; y debajo, la cuadrícula PH / CW / DIG
+    private GrupoVfo grupoRit;
+    private JPanel filaRitPeq, huecoCuadriculaPeq, huecoBotonPeq;
+
+    private static JPanel hueco() {
+        JPanel p = new JPanel(new BorderLayout());
+        p.setOpaque(false);
+        return p;
+    }
+
+    private JPanel filaRitPequena(JComponent rit) {
+        JPanel fila = hueco();
+        fila.add(grupoRit = new GrupoVfo(rit), BorderLayout.WEST);
+        huecoBotonPeq = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        huecoBotonPeq.setOpaque(false);
+        fila.add(huecoBotonPeq, BorderLayout.CENTER);
+        fila.setPreferredSize(new Dimension(300, 27));
+        fila.setMaximumSize(new Dimension(Integer.MAX_VALUE, 27));
+        return fila;
+    }
+
+    /** Pantalla pequeña: la cuadrícula de bandas trabajadas y los botones «Configurar Diploma» y «Revisar con la lista CB». */
+    void ponerEnBotonera(JComponent cuadricula, JComponent... botones) {
+        huecoCuadriculaPeq.add(cuadricula, BorderLayout.CENTER);
+        huecoCuadriculaPeq.setMaximumSize(new Dimension(Integer.MAX_VALUE, cuadricula.getPreferredSize().height));
+        for (JComponent b : botones) { b.setPreferredSize(new Dimension(b.getPreferredSize().width, 26)); huecoBotonPeq.add(b); }
+    }
+
+    /** Una fila de botones: todos iguales si caben; si no, cada uno con lo que necesita y el resto repartido. */
+    private static final class FilaPareja implements LayoutManager {
+        private final int hueco;
+        FilaPareja(int hueco) { this.hueco = hueco; }
+        @Override public void addLayoutComponent(String n, Component c) { }
+        @Override public void removeLayoutComponent(Component c) { }
+        private Dimension medir(Container c) {
+            int w = 0, h = 0;
+            for (Component k : c.getComponents()) { Dimension d = k.getPreferredSize(); w += d.width + hueco; h = Math.max(h, d.height); }
+            return new Dimension(Math.max(0, w - hueco), h);
+        }
+        @Override public Dimension preferredLayoutSize(Container c) { return medir(c); }
+        @Override public Dimension minimumLayoutSize(Container c) { return medir(c); }
+        @Override public void layoutContainer(Container c) {
+            Component[] cs = c.getComponents();
+            int n = cs.length, libre = c.getWidth() - hueco * (n - 1), max = 0, suma = 0;
+            if (n == 0) return;
+            for (Component k : cs) { int w = k.getPreferredSize().width; max = Math.max(max, w); suma += w; }
+            boolean iguales = max * n <= libre;
+            double x = 0, extra = iguales ? 0 : (libre - suma) / (double) n;
+            for (Component k : cs) {
+                double w = iguales ? libre / (double) n : k.getPreferredSize().width + extra;
+                int a = (int) Math.round(x), b = (int) Math.round(x + w);
+                k.setBounds(a, 0, Math.max(1, b - a), c.getHeight());
+                x += w + hueco;
+            }
+        }
+    }
 
     private static final class GrupoVfo extends JPanel {
         private boolean seVe = true;
@@ -5015,19 +5104,15 @@ public class ControlEmisora {
     private boolean actualizandoOffsetDesdeEmisora = false;
     private volatile long ultimoCambioOffsetMs = 0;
 
-    private JLabel lblAcoplador;
+    private PantallaVfo.LineaAcoplador lblAcoplador, lblAcopladorOtro;
 
-    /** La línea del acoplador: el ajuste guardado más cercano a la frecuencia de TX (o nada). */
+    /** La línea del acoplador: el ajuste guardado más cercano a la frecuencia de TX (o nada). 2.46: también la del otro VFO. */
     private void refrescarLineaAcoplador() {
-        if (lblAcoplador == null) return;
-        String[] t = null;
+        String[] t = null, t2 = null;
         try { t = MisAntenas.lineaPantalla(app, herciosDeCampo(app.txtFreqTx)); } catch (Exception ignored) { }
-        boolean ver = t != null;
-        if (ver && !t[0].equals(lblAcoplador.getText())) { lblAcoplador.setText(t[0]); lblAcoplador.setToolTipText(t[1]); }
-        if (ver != lblAcoplador.isVisible()) {
-            lblAcoplador.setVisible(ver);
-            if (lblAcoplador.getParent() != null) lblAcoplador.getParent().revalidate();
-        }
+        try { if (otraHz > 0) t2 = MisAntenas.lineaPantalla(app, otraHz); } catch (Exception ignored) { }
+        if (lblAcoplador != null) lblAcoplador.poner(t);
+        if (lblAcopladorOtro != null) lblAcopladorOtro.poner(t2);
     }
 
     /** Utilidades (canales de CB, bandas): pone esa frecuencia en el contacto y, con CAT, en la emisora. */
@@ -5066,24 +5151,24 @@ public class ControlEmisora {
             en.getValue().setSelected(en.getKey().equals(modo));
             en.getValue().setEnabled(comboContiene(app.cbModo, en.getKey()));
         }
-        if (lblBandaModoLcd != null) {
-            String t = (banda.isEmpty() ? "—" : banda) + "  ·  " + (modo.isEmpty() ? "—" : modo);
-            if (!t.equals(lblBandaModoLcd.getText())) lblBandaModoLcd.setText(t);
-        }
         if (grupoVfo != null) grupoVfo.ver(app.catConectado || reconectandoCat);   // 2.43
+        if (grupoRit != null) grupoRit.ver(app.catConectado || reconectandoCat);
         if (ultimoCatVisto != app.catConectado) {
             ultimoCatVisto = app.catConectado;
             if (!reconectandoCat) rehacerPestanasEmisora();   // las pestañas de emisora solo con el CAT conectado
             for (JComponent c : controlesSoloCat) c.setEnabled(app.catConectado);
             if (!app.catConectado) {
-                lblCtrlModo.setText("CAT desconectado");
                 lblCtrlEstado.setText(" ");
+                otraHz = 0;
+                otroModo = "";
+                vfoSabido = false;
                 if (tgSplit != null) tgSplit.setSelected(false);
                 if (tgRit != null) tgRit.setSelected(false);
                 if (tgXit != null) tgXit.setSelected(false);
                 modeloRig = null;
             }
         }
+        if (pantallaVfo != null) pantallaVfo.refrescar();   // 2.46
     }
 
     static boolean comboContiene(JComboBox<String> combo, String valor) {
@@ -5110,7 +5195,7 @@ public class ControlEmisora {
     int alturaZonaDerecha = leerAlturaZonaDerecha();
 
     private static int leerAlturaZonaDerecha() {
-        try { int h = Integer.parseInt(LibroGuardiaUI.ConfigApp.get("ALTURA_ZONA_DERECHA", "0")); return h > 150 && h < 600 ? h : 0; } catch (Exception e) { return 0; }
+        try { int h = Integer.parseInt(LibroGuardiaUI.ConfigApp.get("ALTURA_ZONA_DERECHA_246", "0")); return h > 150 && h < 650 ? h : 0; } catch (Exception e) { return 0; }
     }
     private boolean estabaEnCB = false;
 
@@ -6571,6 +6656,8 @@ public class ControlEmisora {
         private double anguloRaton, acumulado;
         private long ultimoMovimiento;
         private boolean girando;
+        private java.awt.image.BufferedImage metal;   // la cara del mando (no gira: solo gira el hoyuelo, como los brillos de verdad)
+        private String firmaMetal = "";
 
         DialEmisora(java.util.function.IntConsumer alGirar) {
             this.alGirar = alGirar;
@@ -6628,48 +6715,80 @@ public class ControlEmisora {
             if (pasos != 0 && alGirar != null) alGirar.accept(pasos * multiplicador);
         }
 
+        /** 2.46 (dibujo de Javier): mando de metal cepillado con un aro ámbar encendido alrededor. */
         @Override protected void paintComponent(Graphics g0) {
             Graphics2D g = (Graphics2D) g0.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            int lado = Math.min(getWidth(), getHeight()) - 4;
+            g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+            int lado = Math.min(getWidth(), getHeight());
             double cx = getWidth() / 2.0, cy = getHeight() / 2.0, r = lado / 2.0;
-            // Marcas alrededor
-            g.setColor(new Color(90, 110, 140));
-            for (int k = 0; k < 60; k++) {
-                double a = k * 2 * Math.PI / 60;
-                double r1 = r - (k % 5 == 0 ? 7 : 4), r2 = r;
-                g.setStroke(new BasicStroke(k % 5 == 0 ? 1.6f : 1f));
-                g.draw(new java.awt.geom.Line2D.Double(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1, cx + Math.cos(a) * r2, cy + Math.sin(a) * r2));
+            // Aro ámbar con su resplandor (más vivo mientras se gira)
+            Color a = LibroGuardiaUI.TEMA_AMBAR;
+            double aro = r - 5.5, brillo = 5;
+            for (double k = brillo; k > 0; k -= .5) {
+                g.setColor(new Color(a.getRed(), a.getGreen(), a.getBlue(), girando ? 26 : 14));
+                g.setStroke(new BasicStroke((float) (2 * k)));
+                g.draw(new java.awt.geom.Ellipse2D.Double(cx - aro, cy - aro, 2 * aro, 2 * aro));
             }
-            // Faldón (anillo exterior estriado)
-            double rf = r - 9;
-            g.setPaint(new GradientPaint((float) (cx - rf), (float) (cy - rf), new Color(70, 76, 88),
-                    (float) (cx + rf), (float) (cy + rf), new Color(18, 20, 26)));
-            g.fill(new java.awt.geom.Ellipse2D.Double(cx - rf, cy - rf, 2 * rf, 2 * rf));
-            g.setColor(new Color(10, 12, 16));
-            g.setStroke(new BasicStroke(1.2f));
-            for (int k = 0; k < 72; k++) {   // estrías que giran con el mando
-                double a = angulo + k * 2 * Math.PI / 72;
-                g.draw(new java.awt.geom.Line2D.Double(cx + Math.cos(a) * (rf - 6), cy + Math.sin(a) * (rf - 6), cx + Math.cos(a) * rf, cy + Math.sin(a) * rf));
-            }
-            // Cara del mando (metal oscuro con brillo)
-            double rc = rf - 7;
-            g.setPaint(new RadialGradientPaint(new java.awt.geom.Point2D.Double(cx - rc * 0.35, cy - rc * 0.4), (float) (rc * 1.5),
-                    new float[]{0f, 0.45f, 1f}, new Color[]{new Color(92, 98, 110), new Color(44, 48, 58), new Color(20, 22, 28)}));
-            g.fill(new java.awt.geom.Ellipse2D.Double(cx - rc, cy - rc, 2 * rc, 2 * rc));
-            g.setColor(new Color(110, 118, 132));
+            g.setColor(a);
+            g.setStroke(new BasicStroke(girando ? 2f : 1.4f));
+            g.draw(new java.awt.geom.Ellipse2D.Double(cx - aro, cy - aro, 2 * aro, 2 * aro));
+            // Mando de metal
+            double rm = aro - 1.8, esc = Math.max(1, g.getTransform().getScaleX());
+            String firma = lado + "@" + esc;
+            if (metal == null || !firma.equals(firmaMetal)) { metal = caraMetal(rm, esc); firmaMetal = firma; }
+            g.setPaint(new TexturePaint(metal, new java.awt.geom.Rectangle2D.Double(cx - rm, cy - rm, 2 * rm, 2 * rm)));
+            g.fill(new java.awt.geom.Ellipse2D.Double(cx - rm, cy - rm, 2 * rm, 2 * rm));
+            g.setColor(new Color(20, 24, 32, 190));
             g.setStroke(new BasicStroke(1f));
-            g.draw(new java.awt.geom.Ellipse2D.Double(cx - rc, cy - rc, 2 * rc, 2 * rc));
+            g.draw(new java.awt.geom.Ellipse2D.Double(cx - rm, cy - rm, 2 * rm, 2 * rm));
             // Hoyuelo para el dedo
-            double rd = rc * 0.2, dd = rc * 0.58;
+            double rd = rm * 0.155, dd = rm * 0.68;
             double hx = cx + Math.cos(angulo) * dd, hy = cy + Math.sin(angulo) * dd;
-            g.setPaint(new RadialGradientPaint(new java.awt.geom.Point2D.Double(hx + rd * 0.3, hy + rd * 0.3), (float) (rd * 1.3),
-                    new float[]{0f, 1f}, new Color[]{new Color(70, 76, 88), new Color(12, 14, 18)}));
+            g.setPaint(new GradientPaint((float) hx, (float) (hy - rd), new Color(150, 154, 163), (float) hx, (float) (hy + rd), new Color(238, 240, 244)));
             g.fill(new java.awt.geom.Ellipse2D.Double(hx - rd, hy - rd, 2 * rd, 2 * rd));
-            g.setColor(girando ? VERDE_ENCENDIDO : new Color(120, 128, 140));
-            g.setStroke(new BasicStroke(girando ? 2f : 1f));
+            g.setColor(new Color(90, 94, 104, 150));
+            g.setStroke(new BasicStroke(1f));
+            g.draw(new java.awt.geom.Ellipse2D.Double(hx - rd - 1, hy - rd - 1, 2 * rd + 2, 2 * rd + 2));
+            g.setColor(girando ? a.darker() : Color.WHITE);
+            g.setStroke(new BasicStroke(1.7f));
             g.draw(new java.awt.geom.Ellipse2D.Double(hx - rd, hy - rd, 2 * rd, 2 * rd));
             g.dispose();
+        }
+
+        /** Un brillo (o una sombra) en abanico, centrado en un ángulo. */
+        private static double brillo(double t, double centro, double ancho, double cuanto) {
+            double d = Math.abs(t - centro);
+            if (d > Math.PI) d = 2 * Math.PI - d;
+            return cuanto * Math.exp(-d * d / (ancho * ancho));
+        }
+
+        /** Metal cepillado: brillos en abanico desde el centro, rayitas finas en círculo y el canto redondeado. */
+        private static java.awt.image.BufferedImage caraMetal(double radio, double esc) {
+            int n = (int) Math.ceil(2 * radio * esc);
+            java.awt.image.BufferedImage im = new java.awt.image.BufferedImage(n, n, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            java.util.Random azar = new java.util.Random(26);
+            double[] raya = new double[n + 2];
+            for (int k = 0; k < raya.length; k++) raya[k] = (azar.nextDouble() - .5) * .022;
+            double c = (n - 1) / 2.0;
+            for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+                double suma = 0;
+                for (int s = 0; s < 9; s++) suma += luz(x + (s % 3 - 1) / 3.0 - c, y + (s / 3 - 1) / 3.0 - c, radio * esc, raya);   // 9 muestras por punto: sin dientes
+                int g = (int) Math.round(suma / 9 * 248);
+                im.setRGB(x, y, g << 16 | Math.min(255, g + 1) << 8 | Math.min(255, g + 5));
+            }
+            return im;
+        }
+
+        private static double luz(double dx, double dy, double radio, double[] raya) {
+            double d = Math.hypot(dx, dy), t = Math.atan2(dy, dx), q = d / radio;
+            double v = .76 + brillo(t, -1.95, .55, .24) + brillo(t, 1.10, .50, .24) + brillo(t, -.45, .42, .15) + brillo(t, 2.75, .40, .16)
+                    - brillo(t, -2.85, .36, .34) - brillo(t, .35, .40, .22) - brillo(t, -1.15, .26, .13) - brillo(t, 1.95, .34, .20) + raya[Math.min(raya.length - 1, (int) d)];
+            if (q > .90) {   // canto: claro, y más oscuro hacia fuera
+                double b = (q - .90) / .10;
+                v = v * .35 + .65 * (.93 - .16 * dy / Math.max(1, d)) - b * b * .30;
+            } else if (q > .885) v -= .13;   // la línea que separa la cara del canto
+            return Math.max(.12, Math.min(1, v));
         }
     }
 
@@ -6736,51 +6855,43 @@ public class ControlEmisora {
         return b;
     }
 
-    /** Recuadro "CANAL nn" de la pantalla, con las flechas ▲ ▼ una encima de otra. Solo se ve en CB. */
+    /** «CANAL nn» con las flechas ▲ ▼, en la fila de arriba de la pantalla (2.46: en una línea). Solo se ve en CB. */
     private JPanel crearRecuadroCanal() {
-        JPanel caja = new JPanel(new BorderLayout());
+        boolean peq = LibroGuardiaUI.PANTALLA_PEQUENA;
+        JPanel caja = new JPanel(new BorderLayout(4, 0));
         caja.setOpaque(false);
         caja.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(app.TEMA_AMBAR, 1, true),
-                BorderFactory.createEmptyBorder(2, 10, 2, 10)));
+                BorderFactory.createEmptyBorder(0, 5, 0, 4)));
         JLabel tit = new JLabel("CANAL", SwingConstants.CENTER);
-        tit.setFont(new Font("Arial", Font.BOLD, 10));
+        tit.setFont(new Font("Arial", Font.BOLD, peq ? 9 : 10));
         tit.setForeground(app.TEMA_AMBAR);
         lblCanalLcd = new JLabel("--", SwingConstants.CENTER) {
             @Override protected void paintComponent(Graphics g) {
                 // El número del canal también con cifras de 7 segmentos
                 FontMetrics fm = getFontMetrics(getFont());
-                int cw = fm.charWidth('0'), alto = fm.getAscent() - 4;
+                int cw = fm.charWidth('0'), alto = Math.min(getHeight() - 5, fm.getAscent());
                 String t = getText() == null ? "" : getText();
                 if (t.length() == 1) t = " " + t;
                 int x = (getWidth() - cw * t.length()) / 2, y = (getHeight() - alto) / 2;
                 pintarSieteSegmentos((Graphics2D) g, t, x, y, cw, alto, getForeground());
             }
         };
-        lblCanalLcd.setFont(new Font("Monospaced", Font.BOLD, 30));
+        lblCanalLcd.setFont(new Font("Monospaced", Font.BOLD, peq ? 15 : 17));
         lblCanalLcd.setForeground(app.TEMA_AMBAR);
-        caja.add(tit, BorderLayout.NORTH);
+        lblCanalLcd.setPreferredSize(new Dimension(lblCanalLcd.getFontMetrics(lblCanalLcd.getFont()).stringWidth("40") + 2, 10));
+        caja.add(tit, BorderLayout.WEST);
         caja.add(lblCanalLcd, BorderLayout.CENTER);
-        // Tamaño fijo, con sitio para dos cifras: así no se encoge aunque la ventana sea estrecha
-        FontMetrics fmCanal = lblCanalLcd.getFontMetrics(lblCanalLcd.getFont());
-        Dimension tamCaja = new Dimension(Math.max(fmCanal.stringWidth("40"), tit.getPreferredSize().width) + 24,
-                fmCanal.getHeight() + tit.getPreferredSize().height + 6);
-        caja.setPreferredSize(tamCaja);
-        caja.setMinimumSize(tamCaja);
-
-        JPanel flechas = new JPanel(new GridLayout(2, 1, 0, 4));
+        JPanel flechas = new JPanel(new GridLayout(1, 2, 3, 0));
         flechas.setOpaque(false);
         flechas.add(botonFlechaCanal("▲", +1));
         flechas.add(botonFlechaCanal("▼", -1));
-        JPanel envolturaFlechas = new JPanel(new GridBagLayout());   // flechas centradas en vertical
-        envolturaFlechas.setOpaque(false);
-        envolturaFlechas.add(flechas);
-
-        panelCanalLcd = new JPanel(new BorderLayout(12, 0));   // separación entre el canal y las flechas
+        panelCanalLcd = new JPanel(new BorderLayout(5, 0));   // separación entre el canal y las flechas
         panelCanalLcd.setOpaque(false);
         panelCanalLcd.add(caja, BorderLayout.CENTER);
-        panelCanalLcd.add(envolturaFlechas, BorderLayout.EAST);
-        panelCanalLcd.setMinimumSize(panelCanalLcd.getPreferredSize());
+        panelCanalLcd.add(flechas, BorderLayout.EAST);
+        Dimension d = panelCanalLcd.getPreferredSize();
+        panelCanalLcd.setPreferredSize(new Dimension(d.width, peq ? 17 : 20));
         panelCanalLcd.setVisible(false);
         return panelCanalLcd;
     }
@@ -6955,6 +7066,7 @@ public class ControlEmisora {
         if (btnVfoB != null) btnVfoB.setSelected(enB);
         if (btnVfoA != null) btnVfoA.repaint();
         if (btnVfoB != null) btnVfoB.repaint();
+        if (pantallaVfo != null) pantallaVfo.refrescar();   // 2.46
     }
 
     /** Respuesta "FAxxxxxxxxx" de la FT-891: si el VFO en uso no es el pedido, se cambia con SV. */

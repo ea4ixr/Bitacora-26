@@ -8,7 +8,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Cuadrícula pequeña de "bandas y modos trabajados" que va encima de la tabla, junto a TODOS / HF / CB.
+ * Cuadrícula pequeña de "bandas y modos trabajados" que va debajo del mapa (2.46; antes, encima de la tabla).
  * Al escribir un indicativo en el contacto, o al seleccionar un contacto del log, marca en verde
  * las bandas y modos (PH = fonía, CW, DIG = digitales) en los que ya se ha hecho contacto con ese indicativo.
  * Solo lee la base de datos: no cambia nada.
@@ -21,7 +21,7 @@ class PanelTrabajado extends JComponent {
 
     // En pantallas pequeñas (portátiles) la cuadrícula es más baja, para que la tabla de contactos suba
     private static final boolean PEQ = LibroGuardiaUI.PANTALLA_PEQUENA;
-    private static final int ANCHO_ETIQ = PEQ ? 30 : 34, CELDA_W = PEQ ? 30 : 34, CELDA_H = PEQ ? 10 : 15, HUECO = PEQ ? 2 : 3,
+    private static final int ANCHO_ETIQ = PEQ ? 30 : 34, CELDA_H = PEQ ? 10 : 15, HUECO = PEQ ? 2 : 3,
             ALTO_CABECERA = PEQ ? 12 : 16, MARGEN = 1;
     private static final Color VERDE = new Color(20, 200, 20);
     // Fonía: un color por tipo (si hay varios, la casilla se reparte en franjas)
@@ -41,12 +41,9 @@ class PanelTrabajado extends JComponent {
     PanelTrabajado(LibroGuardiaUI app) {
         this.app = app;
         setOpaque(false);
-        int w = MARGEN * 2 + ANCHO_ETIQ + BANDAS.length * (CELDA_W + HUECO);
         int h = MARGEN * 2 + ALTO_CABECERA + MODOS.length * (CELDA_H + HUECO);
-        Dimension d = new Dimension(w, h);
-        setPreferredSize(d);
-        setMinimumSize(d);
-        setMaximumSize(d);
+        setPreferredSize(new Dimension(300, h));   // el ancho lo da el mapa: las casillas se reparten el sitio
+        setMinimumSize(new Dimension(200, h));
         setToolTipText("");   // activa los avisos por casilla
         // Pequeña espera para no consultar la base de datos a cada letra que se escribe
         espera = new Timer(250, e -> buscarAhora(pendiente));
@@ -136,9 +133,10 @@ class PanelTrabajado extends JComponent {
     }
 
     private Rectangle celda(int col, int fila) {
-        int x = MARGEN + ANCHO_ETIQ + col * (CELDA_W + HUECO);
+        int libre = getWidth() - MARGEN * 2 - ANCHO_ETIQ + HUECO, n = BANDAS.length;
+        int x = libre * col / n, sig = libre * (col + 1) / n;
         int y = MARGEN + ALTO_CABECERA + fila * (CELDA_H + HUECO);
-        return new Rectangle(x, y, CELDA_W, CELDA_H);
+        return new Rectangle(MARGEN + ANCHO_ETIQ + x, y, sig - x - HUECO, CELDA_H);
     }
 
     @Override protected void paintComponent(Graphics g0) {
@@ -154,7 +152,7 @@ class PanelTrabajado extends JComponent {
         for (int i = 0; i < ETIQ_BANDAS.length; i++) {
             Rectangle r = celda(i, 0);
             String s = ETIQ_BANDAS[i];
-            g.drawString(s, r.x + (CELDA_W - fm.stringWidth(s)) / 2, MARGEN + ALTO_CABECERA - 4);
+            g.drawString(s, r.x + (r.width - fm.stringWidth(s)) / 2, MARGEN + ALTO_CABECERA - 4);
         }
         // Filas: PH / CW / DIG
         g.setFont(new Font("Arial", Font.BOLD, PEQ ? 10 : 12));

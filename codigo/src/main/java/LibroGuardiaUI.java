@@ -325,7 +325,6 @@ public class LibroGuardiaUI extends JFrame {
     JLabel lblIndicativoRC;
     JComboBox<String> cbIndicativoRC;
     // Logo del radioclub (cabecera de la ventana)
-    static final int TAM_LOGO = 70;
     JLabel lblLogoRC;
 
     boolean mostrandoVistaPuntos = false;
@@ -336,7 +335,7 @@ public class LibroGuardiaUI extends JFrame {
     JLabel lblIndicativoActivoRC2;
     // Tabla y buscador (en el Directorio de Indicativos el buscador sube debajo de sus botones)
     private JScrollPane scrollTabla;
-    private JPanel filaBuscar, zonaTabla, huecoBuscarCB;
+    private JPanel filaBuscar, zonaTabla, huecoBuscarCB, huecoBuscar;
     private boolean cargandoCB = false;
     private JPanel panelFormularioQso;
     private JButton btnAgregarCB;
@@ -1141,9 +1140,10 @@ public class LibroGuardiaUI extends JFrame {
 
         scrollTabla = new JScrollPane(tablaQSOs);
         scrollTabla.setBorder(BorderFactory.createTitledBorder("Log de QSOs (BD: " + DatabaseManager.obtenerRutaActiva() + ")"));
-        // Buscador encima de la tabla: sirve para todos los LOG y actividades
-        filaBuscar = new JPanel(new FilaQueSeParte(FlowLayout.LEFT, 6, 3));   // si no cabe en una línea, baja entera sin cortarse
-        filaBuscar.setBorder(BorderFactory.createEmptyBorder(4, 4, 10, 4));
+        // Buscador y TODOS / HF / CB / CONFIRMADOS: sirven para todos los LOG y actividades. 2.46 (dibujo de Javier): en el formulario,
+        // debajo del Comentario (antes, en una fila encima de la tabla)
+        JPanel filaBuscar1 = new JPanel(new BorderLayout(6, 0)), filaFiltros = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        filaBuscar = new JPanel(new BorderLayout(0, PANTALLA_PEQUENA ? 4 : 11));
         lblBuscarCB = new JLabel("Buscar:");
         lblBuscarCB.setFont(new Font("Arial", Font.BOLD, 12));
         txtBuscarCB = new JTextField(22);
@@ -1181,66 +1181,29 @@ public class LibroGuardiaUI extends JFrame {
         txtBuscarCB.setBorder(BorderFactory.createEmptyBorder(1, 3, 1, 0));
         casillaBuscar.add(txtBuscarCB, BorderLayout.CENTER);
         casillaBuscar.add(btnLimpiarBuscar, BorderLayout.EAST);
-        filaBuscar.add(lblBuscarCB);
-        filaBuscar.add(casillaBuscar);
-        filaBuscar.add(Box.createHorizontalStrut(14));   // separación con la casilla de buscar
-        // 12-dic-2026 (Javier): revisar los contactos de CB del LOG Radioclub con la lista BANDA CIUDADANA
-        btnRevisarCB = new JButton("Revisar con la lista CB");
-        btnRevisarCB.setToolTipText("Busca contactos de CB cuyo indicativo casi coincide con uno de la lista BANDA CIUDADANA (por ejemplo LOBOBLANCO y LOBO BLANCO) y te deja corregirlos");
-        btnRevisarCB.setMargin(new Insets(2, 10, 2, 10));
-        btnRevisarCB.setVisible(false);
-        btnRevisarCB.addActionListener(e -> revisarLogConListaCB());
-        filaBuscar.add(btnRevisarCB);
+        filaBuscar1.add(lblBuscarCB, BorderLayout.WEST);
+        filaBuscar1.add(casillaBuscar, BorderLayout.CENTER);
         // Ver todos los contactos, solo los de HF o solo los de CB (no borra nada: solo filtra lo que se ve)
         ButtonGroup grupoVerBanda = new ButtonGroup();
-        filaBuscar.add(Box.createHorizontalStrut(24));
         for (String[] op : new String[][]{{"TODOS", "Ver todos los contactos"}, {"HF", "Ver solo los contactos de radioaficionado (todas las bandas menos CB)"},
                 {"CB", "Ver solo los contactos de Banda Ciudadana"},
                 {"CONFIRMADOS", "Ver solo los contactos confirmados (los que tienen la ★)"}}) {   // 2.21 (Javier)
             JToggleButton b = cat.botonSeleccion(op[0]);
             b.setFocusable(false);
-            b.setMargin(new Insets(3, 18, 3, 18));
+            b.setMargin(new Insets(3, PANTALLA_PEQUENA ? 14 : 18, 3, PANTALLA_PEQUENA ? 14 : 18));
             b.setToolTipText(op[1]);
             b.setSelected(op[0].equals(verBanda));
             b.addActionListener(e -> { verBanda = op[0]; aplicarFiltroCB(); });
             grupoVerBanda.add(b);
-            filaBuscar.add(b);
+            if (filaFiltros.getComponentCount() > 0) filaFiltros.add(Box.createHorizontalStrut(PANTALLA_PEQUENA ? 6 : 7));
+            filaFiltros.add(b);
         }
-        // Cuadrícula de bandas y modos ya trabajados con el indicativo escrito o seleccionado
-        filaBuscar.add(Box.createHorizontalStrut(24));
-        filaBuscar.add(panelTrabajado);
-        filaBuscar.add(cat.medidores = new MedidoresEmisora(cat));   // 2.46
+        for (JPanel f : new JPanel[]{filaBuscar1, filaFiltros, filaBuscar}) f.setOpaque(false);
+        filaBuscar.add(filaBuscar1, BorderLayout.NORTH);
+        filaBuscar.add(filaFiltros, BorderLayout.CENTER);
+        huecoBuscar.add(filaBuscar, BorderLayout.CENTER);
         zonaTabla = new JPanel(new BorderLayout());
-        // Fila de encima de la tabla: buscador a la izquierda y, debajo del mapa, el botón CLUSTER
-        cluster.filaSobreTabla = new JPanel(new BorderLayout());
-        cluster.filaSobreTabla.setOpaque(false);
-        cluster.filaSobreTabla.add(filaBuscar, BorderLayout.CENTER);
-        cluster.btnClusterMapa = cat.botonSeleccion("CLUSTER");
-        cluster.btnClusterMapa.setFocusable(false);
-        cluster.btnClusterMapa.setMargin(new Insets(3, 14, 3, 14));
-        cluster.btnClusterMapa.setToolTipText("Mostrar u ocultar debajo del mapa el Cluster: usuarios de Bitácora 26 y avisos de los clústeres DX");
-        cluster.btnClusterMapa.addActionListener(e -> {
-            cluster.clusterDesplegado = cluster.btnClusterMapa.isSelected();
-            cluster.actualizarClusterIncrustado();
-        });
-        JPanel huecoBtnCluster = new JPanel(PANTALLA_PEQUENA ? new GridBagLayout() : new FlowLayout(FlowLayout.LEFT, 0, 3)) {   // pantalla pequeña: el radioclub centrado en la vertical
-            @Override public Dimension getPreferredSize() {
-                Dimension d = super.getPreferredSize();
-                int w = cluster.envolturaDerechaRef != null && cluster.envolturaDerechaRef.getWidth() > 0 ? cluster.envolturaDerechaRef.getWidth() + 10 : d.width;
-                return new Dimension(Math.max(w, d.width), d.height);
-            }
-        };
-        huecoBtnCluster.setOpaque(false);
-        if (PANTALLA_PEQUENA && filaRadioclubDerecha != null) {
-            // Pantalla pequeña: sin el botón CLUSTER BITÁCORA 26; en su sitio, el radioclub
-            cluster.clusterDesplegado = false;
-            filaRadioclubDerecha.setOpaque(false);
-            huecoBtnCluster.add(filaRadioclubDerecha);
-        } else
-        huecoBtnCluster.add(cluster.btnClusterMapa);
-        cluster.filaSobreTabla.add(huecoBtnCluster, BorderLayout.EAST);
-        zonaTabla.add(cluster.filaSobreTabla, BorderLayout.NORTH);
-        SwingUtilities.invokeLater(cluster::actualizarClusterIncrustado);   // el botón CLUSTER solo sin cascada
+        SwingUtilities.invokeLater(cluster::actualizarClusterIncrustado);
         zonaTabla.add(scrollTabla, BorderLayout.CENTER);
         // La parte de abajo lleva una barra a la derecha cuando no cabe (ventana pequeña o cascada abierta): la tabla nunca desaparece
         add(new ParteDeAbajoDesplazable(zonaTabla), BorderLayout.CENTER);
@@ -2818,12 +2781,23 @@ public class LibroGuardiaUI extends JFrame {
      * Para probarlo en un monitor grande: -Db26.pantallaPequena=true (probar_pantalla_pequena.bat).
      */
     static final boolean PANTALLA_PEQUENA = calcularPantallaPequena();
-    private JPanel filaRadioclubDerecha;
+    /** 2.46: de 1600 a 1750 de ancho no caben los dos VFO y el radioclub a su lado: el radioclub va debajo del mapa. */
+    static final boolean PANTALLA_MEDIA = !PANTALLA_PEQUENA && sitioEnPantalla().width < 1750;
+    /** Pantallas cuadradas (1280×1024): con el mapa un poco más estrecho cabe todo sin la barra de lado. */
+    static final int ANCHO_MAPA = !PANTALLA_PEQUENA ? 435 : sitioEnPantalla().width < 1330 ? 294 : 330;
+
+    /** El sitio que de verdad tiene la ventana (ya con la escala de Windows: 1920×1080 al 125 % cuenta como 1536×864). */
+    private static Dimension sitioEnPantalla() {
+        Dimension prueba = ventanaDePrueba();
+        if (prueba != null) return prueba;
+        try { return GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds().getSize(); }
+        catch (Exception e) { return new Dimension(1920, 1040); }
+    }
 
     private static boolean calcularPantallaPequena() {
         String forzar = System.getProperty("b26.pantallaPequena");
         if (forzar != null) return Boolean.parseBoolean(forzar);
-        try {   // el sitio que de verdad tiene la ventana (ya con la escala de Windows: 1920×1080 al 125 % cuenta como 1536×864)
+        try {
             Rectangle r = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
             return r.width < 1600 || r.height < 860;
         } catch (Exception e) { return false; }
@@ -9598,7 +9572,6 @@ public class LibroGuardiaUI extends JFrame {
         }
     }
 
-    private JButton btnSincronizarRC;
 
     /** Archivo → Sincronizar Contactos: mis ordenadores (si no está configurado, se ofrece configurarlo). */
     private void sincronizarContactosDesdeMenu() {
@@ -9624,43 +9597,12 @@ public class LibroGuardiaUI extends JFrame {
         radioclub.sincronizarConVentana(mio, rc);
     }
 
-    /** Botón "Sincronizar" del LOG Radioclub. */
-    private void sincronizarDesdeBoton() {
-        if (!radioclub.syncActivo()) {
-            int r = JOptionPane.showConfirmDialog(this, "Este ordenador todavía no comparte con el radioclub.\n\n"
-                            + "Si eres socio, no tienes que hacer nada: cuando tu radioclub te añada por tu indicativo, te unirás solo.\n\n"
-                            + "¿Abrir Configurar Radioclub?",
-                    "Sincronizar", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
-            if (r == JOptionPane.YES_OPTION) radioclub.abrirDialogoConfigRadioclub();
-            return;
-        }
-        btnSincronizarRC.setEnabled(false);
-        btnSincronizarRC.setText("Sincronizando…");
-        radioclub.actualizarEstadoSync("Radioclub: sincronizando…", TEMA_TEXTO);
-        Thread t = new Thread(() -> {
-            try {
-                radioclub.sincronizarRadioclub();
-            } finally {
-                SwingUtilities.invokeLater(() -> {
-                    btnSincronizarRC.setEnabled(true);
-                    btnSincronizarRC.setText("Sincronizar");
-                    cargarQSOsDesdeBaseDatos();
-                });
-            }
-        }, "SincronizarBoton");
-        t.setDaemon(true);
-        t.start();
-    }
-
     void actualizarVisibilidadBotonDiploma() {
         if (btnGenerarDiploma == null || cbSelectorActividad == null) return;
         Object sel = cbSelectorActividad.getSelectedItem();
         boolean esLogPrincipal = (sel == null) || "LOG Principal".equals(sel.toString())
                 || NOMBRE_VISTA_CB.equals(sel.toString()) || NOMBRE_VISTA_RC.equals(sel.toString());
         btnGenerarDiploma.setVisible(!esLogPrincipal);
-        // Los botones "Sincronizar" ya no se muestran: se sincroniza desde el menú Archivo
-        if (btnSincronizarRC != null) btnSincronizarRC.setVisible(false);
-        if (radioclub.btnSincronizarOp != null) radioclub.btnSincronizarOp.setVisible(false);
 
         // En BANDA CIUDADANA no se muestra el formulario de contactos, solo el botón de agregar
         boolean esCB = NOMBRE_VISTA_CB.equals(sel == null ? "" : sel.toString());
@@ -9678,13 +9620,24 @@ public class LibroGuardiaUI extends JFrame {
                     : "Log de QSOs (BD: " + DatabaseManager.obtenerRutaActiva() + ")"));
         }
         if (filaBuscar != null && zonaTabla != null && huecoBuscarCB != null) {
-            java.awt.Container destino = esCB ? huecoBuscarCB : cluster.filaSobreTabla;
+            java.awt.Container destino = esCB ? huecoBuscarCB : huecoBuscar;
             if (filaBuscar.getParent() != destino) {
                 if (filaBuscar.getParent() != null) filaBuscar.getParent().remove(filaBuscar);
-                if (esCB) huecoBuscarCB.add(filaBuscar, BorderLayout.CENTER);
-                else cluster.filaSobreTabla.add(filaBuscar, BorderLayout.CENTER);
-                filaBuscar.setOpaque(!esCB);
-                zonaTabla.revalidate();
+                filaBuscar.setBorder(esCB ? BorderFactory.createEmptyBorder(8, 8, 4, 0) : null);
+                destino.add(filaBuscar, esCB ? BorderLayout.WEST : BorderLayout.CENTER);
+                if (PANTALLA_PEQUENA) {   // la cuadrícula va con el formulario; en BANDA CIUDADANA, al lado del buscador
+                    if (esCB) {
+                        JPanel h = new JPanel(new BorderLayout());
+                        h.setOpaque(false);
+                        h.setBorder(BorderFactory.createEmptyBorder(8, 40, 0, 60));
+                        h.add(panelTrabajado, BorderLayout.CENTER);
+                        huecoBuscarCB.add(h, BorderLayout.CENTER);
+                    } else {
+                        huecoBuscarCB.removeAll();
+                        cat.ponerEnBotonera(panelTrabajado);
+                    }
+                }
+                huecoBuscar.revalidate();
                 huecoBuscarCB.revalidate();
             }
         }
@@ -10076,7 +10029,15 @@ public class LibroGuardiaUI extends JFrame {
         cat.btnCascada.setFocusable(false);
         cat.btnCascada.setToolTipText("Ver u ocultar la cascada (espectro de la emisora, RTL-SDR o audio). Necesita la emisora conectada (CAT)");
         cat.btnCascada.addActionListener(e -> cat.alternarCascada(cat.btnCascada.isSelected()));
-        for (JComponent c : new JComponent[]{btnCatToggle, cat.btnCascada, btnOperador, cat.lblActividadCab}) cabIzq.add(c, gcab);
+        cluster.btnClusterMapa = new JToggleButton("Cluster");   // 2.46: antes estaba encima de la tabla, en la fila que se ha quitado
+        cluster.btnClusterMapa.setFont(btnOperador.getFont());
+        cluster.btnClusterMapa.setFocusable(false);
+        cluster.btnClusterMapa.addActionListener(e -> {
+            cluster.clusterDesplegado = cluster.btnClusterMapa.isSelected();
+            cluster.actualizarClusterIncrustado();
+        });
+        for (JComponent c : new JComponent[]{btnCatToggle, cat.btnCascada, PANTALLA_PEQUENA ? null : cluster.btnClusterMapa, btnOperador, cat.lblActividadCab})
+            if (c != null) cabIzq.add(c, gcab);   // pantalla pequeña: sin el Cluster incrustado, como hasta ahora
         if ("1".equals(ConfigApp.get("CASCADA_VISIBLE", "0"))) {
             SwingUtilities.invokeLater(() -> { cat.btnCascada.setSelected(true); cat.alternarCascada(true); });
         }
@@ -10098,7 +10059,7 @@ public class LibroGuardiaUI extends JFrame {
 
         // ---- Pantalla grande: TX, RX, banda y modo, estado de la emisora ----
         txtFreqTx.removeKeyListener(enterListener);   // en la pantalla, Intro lo gestiona crearPantallaLcd
-        JPanel lcd = cat.crearPantallaLcd();
+        PantallaVfo lcd = cat.crearPantallaLcd();
 
         // ---- Contacto ----
         txtIndicativo.setFont(new Font("Arial", Font.BOLD, 16));
@@ -10136,57 +10097,32 @@ public class LibroGuardiaUI extends JFrame {
         filasC23.add(Box.createVerticalStrut(6));
         filasC23.add(filaC3);
         contacto.add(filasC23, gk);
+        // Y debajo, el buscador de la tabla y TODOS / HF / CB / CONFIRMADOS (2.46; se crean con la tabla)
+        huecoBuscar = new JPanel(new BorderLayout());
+        huecoBuscar.setOpaque(false);
+        huecoBuscar.setBorder(BorderFactory.createEmptyBorder(PANTALLA_PEQUENA ? 2 : 14, 0, 0, 16));   // hasta donde llega el Comentario
+        gk.gridy = 3;
+        gk.fill = GridBagConstraints.HORIZONTAL;
+        contacto.add(huecoBuscar, gk);
+        gk.fill = GridBagConstraints.NONE;
 
         // Mando de sintonía (como el dial de la emisora), a la derecha de los datos del contacto
         cat.dialSintonia = new ControlEmisora.DialEmisora(cat::moverDial);
-        GridBagConstraints gd = new GridBagConstraints();
-        gd.gridx = 1; gd.gridy = 0; gd.gridheight = 3;
-        gd.insets = new Insets(0, 14, 0, 0);
-        gd.anchor = GridBagConstraints.CENTER;
-        contacto.add(cat.dialSintonia, gd);
         // Debajo del dial: DOWN (izquierda) y UP (derecha), 10 Hz por pulsación; dejándolos pulsados no paran
         JPanel filaFino = new JPanel(new GridLayout(1, 2, 6, 0));
         filaFino.setOpaque(false);
         filaFino.add(cat.crearBotonFino("DOWN", -1));
         filaFino.add(cat.crearBotonFino("UP", +1));
-        // Debajo de DOWN y UP: SEND (pasa la emisora a transmisión, como su tecla SEND/MOX),
-        // tan ancho como DOWN y UP juntos, a la altura de los botones VFO A, VFO B...
+        // Debajo de DOWN y UP: SEND (pasa la emisora a transmisión, como su tecla SEND/MOX), tan ancho como DOWN y UP juntos
         cat.btnSend = cat.crearBotonSend();
         cat.btnSend.setPreferredSize(new Dimension(58, 30));
         JPanel huecoSend = new JPanel(new BorderLayout());
         huecoSend.setOpaque(false);
-        huecoSend.setBorder(BorderFactory.createEmptyBorder(8, 0, 0, 0));
         huecoSend.add(cat.btnSend, BorderLayout.NORTH);
-        JPanel bloqueDial = new JPanel(new BorderLayout());
+        JPanel bloqueDial = new JPanel();
         bloqueDial.setOpaque(false);
-        bloqueDial.add(filaFino, BorderLayout.NORTH);
-        bloqueDial.add(huecoSend, BorderLayout.CENTER);
-        // SEND a la misma altura (y con el mismo alto) que la fila de VFO A, VFO B...
-        Runnable alinearSend = () -> {
-            if (PANTALLA_PEQUENA) return;   // en pantalla pequeña SEND va justo debajo del mando
-            if (cat.btnVfoA == null || !cat.btnVfoA.isShowing() || !bloqueDial.isShowing()) return;
-            Point pv = SwingUtilities.convertPoint(cat.btnVfoA.getParent(), cat.btnVfoA.getLocation(), bloqueDial);
-            int hueco = Math.max(6, pv.y - filaFino.getHeight());
-            int alto = Math.max(24, cat.btnVfoA.getHeight());
-            java.awt.Insets ins = huecoSend.getBorder().getBorderInsets(huecoSend);
-            if (ins.top == hueco && cat.btnSend.getPreferredSize().height == alto) return;
-            huecoSend.setBorder(BorderFactory.createEmptyBorder(hueco, 0, 0, 0));
-            cat.btnSend.setPreferredSize(new Dimension(58, alto));
-            bloqueDial.revalidate();
-        };
-        java.awt.event.ComponentAdapter vigilarSend = new java.awt.event.ComponentAdapter() {
-            @Override public void componentResized(java.awt.event.ComponentEvent e) { SwingUtilities.invokeLater(alinearSend); }
-            @Override public void componentMoved(java.awt.event.ComponentEvent e) { SwingUtilities.invokeLater(alinearSend); }
-            @Override public void componentShown(java.awt.event.ComponentEvent e) { SwingUtilities.invokeLater(alinearSend); }
-        };
-        bloqueDial.addComponentListener(vigilarSend);
-        SwingUtilities.invokeLater(() -> { if (cat.btnVfoA != null) cat.btnVfoA.addComponentListener(vigilarSend); alinearSend.run(); });
         if (PANTALLA_PEQUENA) {
             // Pantalla pequeña: DOWN y UP encima del mando y SEND debajo, todo en la misma columna
-            contacto.remove(cat.dialSintonia);
-            bloqueDial.removeComponentListener(vigilarSend);
-            bloqueDial.removeAll();
-            huecoSend.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
             cat.btnSend.setPreferredSize(new Dimension(58, 28));
             JPanel filaFinoArriba = new JPanel(new BorderLayout());
             filaFinoArriba.setOpaque(false);
@@ -10211,60 +10147,33 @@ public class LibroGuardiaUI extends JFrame {
             gp.anchor = GridBagConstraints.NORTH;
             contacto.add(bloqueDial, gp);
         } else {
-        GridBagConstraints gf = new GridBagConstraints();
-        gf.gridx = 1; gf.gridy = 3;
-        gf.insets = new Insets(4, 14, 0, 0);
-        gf.anchor = GridBagConstraints.NORTH;
-        gf.fill = GridBagConstraints.HORIZONTAL;
-        contacto.add(bloqueDial, gf);
+            // 2.46: el mando y, debajo, DOWN y UP y SEND, como en el dibujo de Javier
+            bloqueDial.setLayout(new BorderLayout(0, 14));
+            JPanel botonesDial = new JPanel(new BorderLayout(0, 7));
+            botonesDial.setOpaque(false);
+            botonesDial.add(filaFino, BorderLayout.NORTH);
+            cat.btnSend.setPreferredSize(new Dimension(58, 36));
+            botonesDial.add(huecoSend, BorderLayout.CENTER);
+            bloqueDial.add(cat.dialSintonia, BorderLayout.NORTH);
+            bloqueDial.add(botonesDial, BorderLayout.CENTER);
+            GridBagConstraints gf = new GridBagConstraints();
+            gf.gridx = 1; gf.gridy = 0; gf.gridheight = 5;
+            gf.insets = new Insets(4, 22, 0, 0);
+            gf.anchor = GridBagConstraints.NORTH;
+            contacto.add(bloqueDial, gf);
         }
 
         // ---- Radioclub (logo, casilla e indicativo) y diploma ----
         lblLogoRC = new JLabel();
         lblLogoRC.setHorizontalAlignment(SwingConstants.CENTER);
-        lblLogoRC.setPreferredSize(new Dimension(TAM_LOGO, TAM_LOGO));
-        lblLogoRC.setMinimumSize(new Dimension(TAM_LOGO, TAM_LOGO));
         radioclub.cargarLogoRadioclub();
-        JPanel colRC = new JPanel();
-        colRC.setOpaque(false);
-        colRC.setLayout(new BoxLayout(colRC, BoxLayout.Y_AXIS));
-        JPanel filaIndRC = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-        filaIndRC.setOpaque(false);
-        filaIndRC.add(lblIndicativoRC);
-        filaIndRC.add(cbIndicativoRC);
-        chkModoRadioclub.setOpaque(false);
-        chkModoRadioclub.setFont(new Font("Arial", Font.BOLD, 13));
-        chkModoRadioclub.setAlignmentX(Component.LEFT_ALIGNMENT);
-        filaIndRC.setAlignmentX(Component.LEFT_ALIGNMENT);
         // Ya no hay casilla ni desplegable: el radioclub se elige al crear la actividad (Nueva Actividad)
         lblNombreRC = new JLabel(radioclub.nombreRadioclub());
-        lblNombreRC.setFont(new Font("Arial", Font.BOLD, 13));
         lblNombreRC.setForeground(TEMA_TEXTO);
         lblIndicativoActivoRC = new JLabel(" ");
-        lblIndicativoActivoRC.setFont(new Font("Arial", Font.BOLD, 12));
         lblIndicativoActivoRC.setForeground(TEMA_AMBAR);
         lblIndicativoActivoRC2 = new JLabel(" ");   // segunda línea (en el LOG Radioclub: el indicativo de CB)
-        lblIndicativoActivoRC2.setFont(new Font("Arial", Font.BOLD, 12));
         lblIndicativoActivoRC2.setForeground(TEMA_AMBAR);
-        // Logo | casilla del radioclub (arriba) e indicativo (abajo) | "Generar Diploma" a la altura del
-        // indicativo y centrado en el hueco que queda hasta los botones de la emisora
-        JPanel filaRC = new JPanel(new GridBagLayout());
-        filaRC.setOpaque(false);
-        GridBagConstraints gr = new GridBagConstraints();
-        gr.gridx = 0; gr.gridy = 0; gr.gridheight = 2;
-        gr.insets = new Insets(0, 0, 0, 8);
-        gr.anchor = GridBagConstraints.WEST;
-        filaRC.add(lblLogoRC, gr);
-        // Nombre del radioclub (y debajo el indicativo en uso) centrado a la altura del logotipo
-        JPanel textoRC = new JPanel();
-        textoRC.setOpaque(false);
-        textoRC.setLayout(new BoxLayout(textoRC, BoxLayout.Y_AXIS));
-        lblNombreRC.setAlignmentX(Component.LEFT_ALIGNMENT);
-        lblIndicativoActivoRC.setAlignmentX(Component.LEFT_ALIGNMENT);
-        textoRC.add(lblNombreRC);
-        textoRC.add(lblIndicativoActivoRC);
-        lblIndicativoActivoRC2.setAlignmentX(Component.LEFT_ALIGNMENT);
-        textoRC.add(lblIndicativoActivoRC2);
         // Pinchando (botón izquierdo) en el logo, el nombre o los indicativos del radioclub se abre su página web
         for (JLabel l : new JLabel[]{lblLogoRC, lblNombreRC, lblIndicativoActivoRC, lblIndicativoActivoRC2}) {
             l.addMouseListener(new MouseAdapter() {
@@ -10278,78 +10187,21 @@ public class LibroGuardiaUI extends JFrame {
                 }
             });
         }
-        // "Generar Diploma" debajo de los datos del radioclub. Va dentro de un hueco que siempre ocupa su
-        // sitio: así el logo y el radioclub quedan en el mismo lugar en todos los LOG, se vea o no el botón
-        JPanel huecoDiploma = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        huecoDiploma.setOpaque(false);
-        huecoDiploma.add(btnGenerarDiploma);
-        // En el LOG Radioclub, en ese mismo sitio: "Sincronizar" (comparte ya con el radioclub)
-        btnSincronizarRC = new JButton("Sincronizar");
-        btnSincronizarRC.setFocusable(false);
-        btnSincronizarRC.setToolTipText("Envía lo nuevo de este ordenador y recoge lo de los demás socios del radioclub");
-        btnSincronizarRC.addActionListener(e -> sincronizarDesdeBoton());
-        btnSincronizarRC.setVisible(false);
-        huecoDiploma.add(btnSincronizarRC);
-        // En el LOG Principal, en ese mismo sitio: "Sincronizar" (mis ordenadores), si el operador lo tiene configurado
-        radioclub.btnSincronizarOp = new JButton("Sincronizar");
-        radioclub.btnSincronizarOp.setFocusable(false);
-        radioclub.btnSincronizarOp.setToolTipText("Envía lo nuevo de este ordenador y recoge lo de tus otros ordenadores");
-        radioclub.btnSincronizarOp.addActionListener(e -> radioclub.sincronizarMisOrdenadoresEnSegundoPlano());
-        radioclub.btnSincronizarOp.setVisible(false);
-        huecoDiploma.add(radioclub.btnSincronizarOp);
-        Dimension tamHueco = new Dimension(Math.max(btnGenerarDiploma.getPreferredSize().width, Math.max(btnSincronizarRC.getPreferredSize().width, radioclub.btnSincronizarOp.getPreferredSize().width)),
-                Math.max(btnGenerarDiploma.getPreferredSize().height, Math.max(btnSincronizarRC.getPreferredSize().height, radioclub.btnSincronizarOp.getPreferredSize().height)));
-        huecoDiploma.setPreferredSize(tamHueco);
-        huecoDiploma.setMaximumSize(tamHueco);
-        huecoDiploma.setAlignmentX(Component.LEFT_ALIGNMENT);
-        textoRC.add(Box.createVerticalStrut(6));
-        textoRC.add(huecoDiploma);
-        gr.gridheight = 2;
-        gr.gridx = 1; gr.gridy = 0;
-        gr.anchor = GridBagConstraints.WEST;
-        filaRC.add(textoRC, gr);
-        // A la derecha del radioclub: el logo de QRZ.COM y debajo la bandera del país del corresponsal.
-        // Van en un hueco de tamaño fijo: al aparecer o desaparecer no se mueve nada más.
-        JPanel colQrzBandera = new JPanel();
-        colQrzBandera.setOpaque(false);
-        colQrzBandera.setLayout(new BoxLayout(colQrzBandera, BoxLayout.Y_AXIS));
+        // 12-dic-2026 (Javier): revisar los contactos de CB del LOG Radioclub con la lista BANDA CIUDADANA
+        btnRevisarCB = new JButton("Revisar con la lista CB");
+        btnRevisarCB.setToolTipText("Busca contactos de CB cuyo indicativo casi coincide con uno de la lista BANDA CIUDADANA (por ejemplo LOBOBLANCO y LOBO BLANCO) y te deja corregirlos");
+        btnRevisarCB.setVisible(false);
+        btnRevisarCB.setFocusable(false);
+        btnRevisarCB.addActionListener(e -> revisarLogConListaCB());
+        for (JButton b : new JButton[]{btnGenerarDiploma, btnRevisarCB}) b.setMargin(new Insets(2, PANTALLA_PEQUENA ? 5 : 10, 2, PANTALLA_PEQUENA ? 5 : 10));
+        // 2.46 (dibujo de Javier): el radioclub, a la derecha de los dos VFO (pantalla pequeña: debajo del mapa). Con él, la bandera
+        // del corresponsal, el botón de QRZ.com y «Configurar Diploma» (o «Revisar con la lista CB»)
         lblQrzIcon.setHorizontalAlignment(SwingConstants.CENTER);
-        lblQrzIcon.setAlignmentX(Component.CENTER_ALIGNMENT);
-        lblBandera.setAlignmentX(Component.CENTER_ALIGNMENT);
-        int altoQrz = Math.max(22, lblQrzIcon.getIcon() == null ? 22 : lblQrzIcon.getIcon().getIconHeight());
-        Dimension tamQrz = new Dimension(130, altoQrz);
-        lblQrzIcon.setPreferredSize(tamQrz);
-        lblQrzIcon.setMinimumSize(tamQrz);
-        lblQrzIcon.setMaximumSize(tamQrz);
-        Dimension tamBandera = new Dimension(130, 40);
-        lblBandera.setPreferredSize(tamBandera);
-        lblBandera.setMinimumSize(tamBandera);
-        lblBandera.setMaximumSize(tamBandera);
         lblBandera.setIconTextGap(2);
-        colQrzBandera.add(lblQrzIcon);
-        colQrzBandera.add(Box.createVerticalStrut(6));
-        colQrzBandera.add(lblBandera);
-        Dimension tamCol = new Dimension(130, altoQrz + 50);
-        colQrzBandera.setPreferredSize(tamCol);
-        colQrzBandera.setMinimumSize(tamCol);
-        gr.gridheight = 2;
-        gr.gridx = 2; gr.gridy = 0;
-        gr.weightx = 1.0;
-        gr.anchor = GridBagConstraints.EAST;
-        gr.insets = new Insets(0, 0, 0, 0);
-        filaRC.add(colQrzBandera, gr);
-        gk.gridy = 3;
-        gk.fill = GridBagConstraints.HORIZONTAL;
-        if (PANTALLA_PEQUENA) {
-            // Pantalla pequeña: el radioclub va a la derecha, debajo del mapa; aquí solo QRZ y la bandera
-            // (el logo de QRZ y la bandera se quedan junto al radioclub, debajo del mapa)
-            filaRC.remove(colQrzBandera);
-            gr.gridx = 2; gr.gridy = 0; gr.weightx = 0; gr.insets = new Insets(0, 10, 0, 0);
-            filaRC.add(colQrzBandera, gr);
-            filaRadioclubDerecha = filaRC;
-        } else
-        contacto.add(filaRC, gk);
-        gk.fill = GridBagConstraints.NONE;
+        // En la pantalla pequeña esos dos botones van en la fila de RIT / XIT (el mapa puede no verse entero en las más estrechas)
+        PantallaVfo.ColumnaClub club = new PantallaVfo.ColumnaClub(PANTALLA_PEQUENA || PANTALLA_MEDIA, lblLogoRC, lblNombreRC, lblIndicativoActivoRC, lblIndicativoActivoRC2,
+                lblQrzIcon, lblBandera, PANTALLA_PEQUENA ? new JComponent[0] : new JComponent[]{btnGenerarDiploma, btnRevisarCB});
+        if (!PANTALLA_PEQUENA && !PANTALLA_MEDIA) lcd.ponerDerecha(club);
         gk.gridy = 4;
         gk.weighty = 1.0;
         contacto.add(Box.createVerticalGlue(), gk);
@@ -10363,12 +10215,12 @@ public class LibroGuardiaUI extends JFrame {
         cuerpo.add(radio, BorderLayout.CENTER);
         panelFormularioQso = cuerpo;
 
-        JPanel frontal = new JPanel(new BorderLayout(0, 6));
+        JPanel frontal = new JPanel(new BorderLayout(0, PANTALLA_PEQUENA ? 6 : 12));
         frontal.setBackground(TEMA_FONDO);
         frontal.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(TEMA_LINEA, 1, true),
                 BorderFactory.createEmptyBorder(4, 8, 8, 8)));
-        JPanel arriba = new JPanel(new BorderLayout(0, 6));
+        JPanel arriba = new JPanel(new BorderLayout(0, PANTALLA_PEQUENA ? 5 : 18));
         arriba.setOpaque(false);
         arriba.add(cabecera, BorderLayout.NORTH);
         // Pantalla de frecuencias y, debajo, la cascada del RTL-SDR (se ve con el botón "Cascada")
@@ -10451,45 +10303,47 @@ public class LibroGuardiaUI extends JFrame {
         panelPrincipal.add(envolturaFrontal, BorderLayout.CENTER);
         // La zona de la derecha (MAPA, emisoras, CANALES CB) no cambia de tamaño al abrir la cascada:
         // mide lo mismo que sin ella y se queda arriba (el hueco que sobra queda debajo)
-        JPanel zonaDerecha0 = cat.crearZonaDerecha(marcoMapa);
-        JPanel zonaDerecha = zonaDerecha0;
-        if (false && PANTALLA_PEQUENA && filaRadioclubDerecha != null) {
-            zonaDerecha = new JPanel(new BorderLayout(0, 6));
-            zonaDerecha.setOpaque(false);
-            zonaDerecha.add(zonaDerecha0, BorderLayout.CENTER);
-            filaRadioclubDerecha.setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createLineBorder(TEMA_LINEA, 1, true), BorderFactory.createEmptyBorder(6, 8, 6, 8)));
-            filaRadioclubDerecha.setOpaque(true);
-            filaRadioclubDerecha.setBackground(TEMA_FONDO);
-            zonaDerecha.add(filaRadioclubDerecha, BorderLayout.SOUTH);
-            filaRadioclubDerecha.setVisible(!ConfigApp.get("RADIOCLUB_NOMBRE", "").trim().isEmpty());
+        JPanel zonaDerecha = cat.crearZonaDerecha(marcoMapa);
+        // 2.46 (dibujo de Javier): debajo del mapa, la cuadrícula de bandas y modos trabajados. En la pantalla mediana, también el
+        // radioclub; y en la pequeña, solo el radioclub (la cuadrícula va debajo de RIT / XIT, donde sobra sitio)
+        JPanel pieDerecha = new JPanel(new BorderLayout(0, 4));
+        pieDerecha.setOpaque(false);
+        pieDerecha.setBorder(BorderFactory.createEmptyBorder(PANTALLA_PEQUENA ? 4 : PANTALLA_MEDIA ? 8 : 16, 6, 0, 0));
+        if (PANTALLA_PEQUENA) {
+            pieDerecha.add(club, BorderLayout.CENTER);
+            cat.ponerEnBotonera(panelTrabajado, btnGenerarDiploma, btnRevisarCB);
+        } else {
+            pieDerecha.add(panelTrabajado, BorderLayout.NORTH);
+            if (PANTALLA_MEDIA) pieDerecha.add(club, BorderLayout.CENTER);
         }
-        final JPanel zonaDerechaF = zonaDerecha;
         JPanel envolturaDerecha = new JPanel(null) {
             @Override public Dimension getPreferredSize() {
                 // La misma altura en todas las actividades: la que tiene en el LOG (BANDA CIUDADANA es más baja a la izquierda)
-                Dimension d = zonaDerechaF.getPreferredSize();
-                int alto = Math.max(d.height, cat.alturaZonaDerecha);
+                Dimension d = zonaDerecha.getPreferredSize();
+                int alto = Math.max(d.height + pieDerecha.getPreferredSize().height, cat.alturaZonaDerecha);
                 if (PANTALLA_PEQUENA) alto = envolturaFrontal.getPreferredSize().height;   // pantalla pequeña: no estira la parte de la izquierda
                 // Cluster desplegado sin cascada: se hace sitio debajo del mapa
                 if (cluster.clusterDesplegado && !cluster.cascadaAbierta()) alto += cluster.ALTO_CLUSTER_MAPA + 6;
                 return new Dimension(d.width, alto);
             }
-            @Override public Dimension getMinimumSize() { return zonaDerechaF.getMinimumSize(); }
+            @Override public Dimension getMinimumSize() { return zonaDerecha.getMinimumSize(); }
             @Override public void doLayout() {
-                int h = getHeight();
+                int h = getHeight(), pie = pieDerecha.getPreferredSize().height;
                 if (cat.panelCascada != null && cat.panelCascada.isVisible()) h -= cat.panelCascada.getHeight() + 6;
                 else if (cluster.clusterDesplegado) h -= cluster.ALTO_CLUSTER_MAPA + 6;   // el hueco del cluster no cuenta como altura del mapa
-                if (!PANTALLA_PEQUENA && !esVistaBandaCiudadanaSeleccionada() && h > cat.alturaZonaDerecha && h > 150 && h < 600) {
+                if (!PANTALLA_PEQUENA && !esVistaBandaCiudadanaSeleccionada() && h > cat.alturaZonaDerecha && h > 150 && h < 650) {
                     cat.alturaZonaDerecha = h;   // se recuerda la altura del LOG
-                    ConfigApp.put("ALTURA_ZONA_DERECHA", String.valueOf(h));
+                    ConfigApp.put("ALTURA_ZONA_DERECHA_246", String.valueOf(h));
                     SwingUtilities.invokeLater(() -> { revalidate(); repaint(); });
                 }
-                h = Math.min(getHeight(), Math.max(h, Math.max(zonaDerechaF.getPreferredSize().height, PANTALLA_PEQUENA ? 0 : cat.alturaZonaDerecha)));
-                zonaDerechaF.setBounds(0, 0, getWidth(), Math.max(60, h));
+                h = Math.min(getHeight(), Math.max(h, Math.max(zonaDerecha.getPreferredSize().height + pie, PANTALLA_PEQUENA ? 0 : cat.alturaZonaDerecha)));
+                h = Math.max(60, h);
+                pie = Math.min(pie, Math.max(0, h - 60));
+                zonaDerecha.setBounds(0, 0, getWidth(), h - pie);
+                pieDerecha.setBounds(0, h - pie, getWidth(), pie);
                 // Cluster debajo del mapa: con la cascada abierta (en el hueco que queda) o si se ha desplegado
                 if (cluster.panelClusterMapa != null) {
-                    int y = Math.max(60, h) + 6, alto = getHeight() - y;
+                    int y = h + 6, alto = getHeight() - y;
                     boolean ver = (cluster.cascadaAbierta() || cluster.clusterDesplegado) && alto >= 60;
                     cluster.panelClusterMapa.setVisible(ver);
                     if (ver) cluster.panelClusterMapa.setBounds(0, y, getWidth(), alto);
@@ -10501,6 +10355,7 @@ public class LibroGuardiaUI extends JFrame {
         envolturaDerecha.add(cluster.panelClusterMapa);
         envolturaDerecha.setOpaque(false);
         envolturaDerecha.add(zonaDerecha);
+        envolturaDerecha.add(pieDerecha);
         panelPrincipal.add(envolturaDerecha, BorderLayout.EAST);
         SwingUtilities.invokeLater(() -> actualizarMapa("", "", ""));
         // Al arrancar ya se ven los indicativos del radioclub (sin tener que cambiar de LOG)
@@ -13792,7 +13647,7 @@ public class LibroGuardiaUI extends JFrame {
         private java.awt.Point arrastreDesde;
 
         MapaQso() {
-            setPreferredSize(PANTALLA_PEQUENA ? new Dimension(330, 200) : new Dimension(435, 285));
+            setPreferredSize(new Dimension(ANCHO_MAPA, PANTALLA_PEQUENA ? 200 : 325));   // 2.46: lo que necesitan los mandos de la TS-870 y la FT-891 (misma zona)
             setBorder(BorderFactory.createLineBorder(new Color(120, 120, 120)));
             // La sombra de la noche se mueve: se vuelve a dibujar cada minuto
             javax.swing.Timer relojNoche = new javax.swing.Timer(60_000, e -> repaint());

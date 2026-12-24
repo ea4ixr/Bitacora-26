@@ -9795,7 +9795,8 @@ class Radioclub {
         try {
             BufferedImage img = ImageIO.read(f);
             if (img == null) return;
-            double escala = Math.min((double) app.TAM_LOGO / img.getWidth(), (double) app.TAM_LOGO / img.getHeight());
+            Dimension caja = PantallaVfo.CAJA_LOGO;   // 2.46: apaisada (los logotipos ovalados o anchos se ven más grandes)
+            double escala = Math.min(caja.getWidth() / img.getWidth(), caja.getHeight() / img.getHeight());
             int an = Math.max(1, (int) Math.round(img.getWidth() * escala));
             int al = Math.max(1, (int) Math.round(img.getHeight() * escala));
             app.lblLogoRC.setIcon(new ImageIcon(img.getScaledInstance(an, al, Image.SCALE_SMOOTH)));

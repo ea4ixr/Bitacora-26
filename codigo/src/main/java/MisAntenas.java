@@ -211,21 +211,18 @@ final class MisAntenas {
         if (x == null) return null;
         String acop = a.acopladorNombre.isBlank() ? "ACOPLADOR" : a.acopladorNombre.trim();
         String valores = (x.tx.isBlank() ? "—" : x.tx) + " · " + (x.inductor.isBlank() ? "—" : x.inductor) + " · " + (x.antena.isBlank() ? "—" : x.antena);
-        String texto;
-        if (LibroGuardiaUI.PANTALLA_PEQUENA) {
-            String corto = acop.split("\\s+")[0];
-            if (corto.length() > 9) corto = corto.substring(0, 9);
-            texto = corto + ": " + valores;
-        } else {
-            texto = acop.split("\\s+")[0] + (x.selector.isBlank() ? "" : " · " + x.selector) + " · TX " + (x.tx.isBlank() ? "—" : x.tx)
-                    + " · IND " + (x.inductor.isBlank() ? "—" : x.inductor) + " · ANT " + (x.antena.isBlank() ? "—" : x.antena);
-        }
+        // 2.46: el texto entero y el corto; la pantalla pone el corto cuando el entero no cabe
+        String corto = acop.split("\\s+")[0];
+        if (corto.length() > 9) corto = corto.substring(0, 9);
+        corto += ": " + valores;
+        String texto = acop.split("\\s+")[0] + (x.selector.isBlank() ? "" : " · " + x.selector) + " · TX " + (x.tx.isBlank() ? "—" : x.tx)
+                + " · IND " + (x.inductor.isBlank() ? "—" : x.inductor) + " · ANT " + (x.antena.isBlank() ? "—" : x.antena);
         String ayuda = "<html><b>" + esc(a.nombre) + "</b> · acoplador " + esc(acop)
                 + "<br>Ajuste guardado más cercano: <b>" + mhz(x.hz) + " MHz</b>"
                 + (x.selector.isBlank() ? "" : "<br>Selector: " + esc(x.selector))
                 + "<br>Transmitter: " + esc(x.tx) + " · Inductor: " + esc(x.inductor) + " · Antenna: " + esc(x.antena)
                 + "<br><i>Pincha para abrir Mis antenas</i></html>";
-        return new String[]{texto, ayuda};
+        return new String[]{texto, ayuda, corto};
     }
 
     private static String esc(String s) { return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"); }
