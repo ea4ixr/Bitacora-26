@@ -51,6 +51,7 @@ final class RigDirecto implements RigCat {
         String clarYaesu = "RT";   // "RT" (RT/XT), "RT_SIN_XT" (FT-450), "CF710" (FT-710)
         int cifrasYaesu = 9;       // la primera vez; luego se saca de la longitud de la respuesta IF
         boolean sondeoSplit = true;
+        boolean dosReceptores = false;   // 2.48: FTX-1: MAIN (VFO A) y SUB (VFO B) pueden escuchar a la vez; sus órdenes dicen para cuál son
         // Icom
         int civ = 0x94;
         boolean frec4 = false;     // frecuencia de 4 bytes (IC-735, IC-820H, IC-821H)
@@ -169,7 +170,7 @@ final class RigDirecto implements RigCat {
             // VFO con VS. Su respuesta a IF tiene 30 caracteres (memoria de 5 cifras). Necesita el firmware 1.08 o posterior.
             // 2.26: el informe 8e0a767c (FTX-1 de EA7KWF) enseña que FT0/FT1 cambia también el VFO en uso (contesta VS1 y FT1 a la vez):
             // no es un split. El SPLIT de verdad de la FTX-1 es ST0/ST1 (RX en MAIN, TX en SUB).
-            if (m.contains("FTX-1")) { p.bitsParada = 1; p.clarYaesu = "CF710"; p.splitYaesu = "ST"; return p; }
+            if (m.contains("FTX-1")) { p.bitsParada = 1; p.clarYaesu = "CF710"; p.splitYaesu = "ST"; p.dosReceptores = true; return p; }
             if (m.contains("FTDX10") || m.contains("FTDX101")) return p;   // ST0/ST1
             if (m.contains("FT-450")) { p.splitYaesu = "FT01"; p.clarYaesu = "RT_SIN_XT"; p.cifrasYaesu = 8; return p; }
             if (m.contains("DX9000")) { p.splitYaesu = "FT01"; return p; }
@@ -672,6 +673,10 @@ final class RigDirecto implements RigCat {
                         }
                         // 2.25: las dos frecuencias (para enseñar el VFO B y el split como en la emisora)
                         if (pf.sondeoSplit && pf.tieneVs && v % 2 == 1) escribir("FA;FB;");
+                        if (pf.dosReceptores && (v % 4 == 3 || repasar)) {   // 2.48: si escuchan los dos y el modo de cada uno
+                            repasar = false;
+                            escribir(vfoB ? "VS;FR;MD0;MD1;CF100;CF101;" : "VS;FR;MD0;MD1;");
+                        }
                         // 2.46: el otro VFO (frecuencia y modo), cada segundo y medio. «OI;» solo lee, no cambia nada
                         if (!pf.tieneVs && !tx && v % 6 == 3) escribir("OI;");
                         if (avisando && v % 40 == 7) escribir("AI;");   // 2.47: por si se ha apagado y encendido (al apagarla deja de avisar)
@@ -771,10 +776,12 @@ final class RigDirecto implements RigCat {
             if (pf.txPorTq && r.length() == 4 && r.startsWith("TQ")) { tx = r.charAt(2) == '1'; continue; }
             if (yaesu && pf.sondeoSplit && r.length() == 4) {
                 char c = r.charAt(2);
-                if (r.startsWith("VS")) { vfoB = c == '1'; split = txEnB != vfoB && !pf.splitYaesu.equals("ST"); }
+                // 2.48: en las de ST0/ST1, VS no dice nada del split. Antes lo apagaba un instante cada segundo y, con SPLIT, la frecuencia de TX parpadeaba
+                if (r.startsWith("VS")) { vfoB = c == '1'; if (!pf.splitYaesu.equals("ST")) split = txEnB != vfoB; }
                 if (r.startsWith("ST") && pf.splitYaesu.equals("ST")) split = c != '0';
                 if (r.startsWith("FT") && !pf.splitYaesu.equals("ST")) { txEnB = c == '1'; split = txEnB != vfoB; }
             }
+            if (pf.dosReceptores) leerDosReceptores(r);   // 2.48
             if (r.startsWith("FB")) {
                 java.util.regex.Matcher mt = java.util.regex.Pattern.compile("^FB(\\d{8,11});$").matcher(r);
                 if (mt.find()) try { long f = Long.parseLong(mt.group(1)); if (avisando && f != freqB) pedirEstado(); freqB = f; } catch (NumberFormatException ignored) { }
@@ -808,8 +815,10 @@ final class RigDirecto implements RigCat {
     /** ¿Ha cambiado algo de lo que se ve (frecuencia, modo, VFO, SPLIT o RIT)? Si es así, despierta a quien lo enseña. */
     private void mirarNovedad() {
         synchronized (novedad) {
-            if (freq != ultimaFreq) { ultimaFreq = freq; movidoMs = System.currentTimeMillis(); }
+            long f = pf.dosReceptores ? freq + freqB : freq;   // 2.48: con dos receptores, también si se mueve el dial del otro
+            if (f != ultimaFreq) { ultimaFreq = f; movidoMs = System.currentTimeMillis(); }
             long h = java.util.Objects.hash(freq, modo, vfoB, split, rit, xit, ritOffset, split ? freqA + freqB : 0L);
+            if (pf.dosReceptores) h = java.util.Objects.hash(h, freqA, freqB, modoA, modoB, doble, ritB, xitB, ritOffsetB);   // 2.48
             if (h == huella) return;
             huella = h;
             hayNovedad = true;
@@ -931,6 +940,7 @@ final class RigDirecto implements RigCat {
                 xit = r.charAt(ini + 6 + n) == '1';
                 int m = modoYaesu(r.charAt(ini + 7 + n));
                 if (m != 0) modo = m;
+                if (pf.dosReceptores) modoA = m;   // 2.48
             } else {
                 // Kenwood: IF + frecuencia(11) + paso(5) + RIT/XIT(±4) + RIT + XIT + banco + memoria(2) + TX + modo + VFO + scan + split
                 if (r.length() < 34) return;
@@ -947,6 +957,28 @@ final class RigDirecto implements RigCat {
                 else if (!tx && vfoB) freqB = freq;
             }
         } catch (RuntimeException ignored) { }
+    }
+
+    // 2.48: emisora con dos receptores (FTX-1)
+    private volatile boolean doble = false, repasar = false;
+    private volatile int modoA = -1, modoB = -1;   // -1 = todavía no lo ha dicho; 0 = uno que el programa no conoce (C4FM…)
+    private volatile boolean ritB = false, xitB = false;   // el clarificador de SUB (el de MAIN viene en IF)
+    private volatile int ritOffsetB = 0;
+    boolean dosReceptores() { return pf.dosReceptores; }
+    /** ¿Están escuchando los dos receptores a la vez? La FTX-1 no puede con dos bandas de HF: ahí solo se oye el que se usa. */
+    boolean dobleEscucha() { return pf.dosReceptores && doble && !dosEnHf(); }
+    boolean dosEnHf() { return enHf(freqA) && enHf(freqB); }
+    private static boolean enHf(long hz) { return hz > 0 && hz < 30_000_000; }
+    private int modoDe(boolean b) { int m = b ? modoB : modoA; return m >= 0 ? m : modo; }
+    private boolean enSub() { return pf.dosReceptores && vfoB; }
+
+    /** Lo que solo dicen las emisoras con dos receptores: FR (escuchan los dos o uno), el modo de cada uno y el clarificador de SUB. */
+    private void leerDosReceptores(String r) {
+        if (r.length() == 5 && r.startsWith("FR0")) doble = r.charAt(3) == '0';   // FR00 = los dos, FR01 = uno solo
+        else if (r.length() == 5 && r.startsWith("MD1")) modoB = modoYaesu(r.charAt(3));
+        else if (r.length() == 5 && r.startsWith("MD0")) modoA = modoYaesu(r.charAt(3));
+        else if (r.length() == 11 && r.startsWith("CF100")) { ritB = r.charAt(5) == '1'; xitB = r.charAt(6) == '1'; }
+        else if (r.length() == 11 && r.startsWith("CF101")) try { ritOffsetB = Integer.parseInt(r.substring(5, 10).replace("+", "")); } catch (NumberFormatException ignored) { }
     }
 
     // 2.46: el otro VFO (el que no se está usando)
@@ -1127,15 +1159,15 @@ final class RigDirecto implements RigCat {
             case "FreqTx" -> (int) frecuenciaTxSplit();
             case "FreqB" -> (int) freqB;
             case "FreqOtro" -> (int) frecuenciaOtroVfo();   // 2.46
-            case "ModoOtro" -> fam == Familia.YAESU && !pf.tieneVs ? otroModo : 0;
-            case "Mode" -> modo;
+            case "ModoOtro" -> pf.dosReceptores ? Math.max(0, vfoB ? modoA : modoB) : fam == Familia.YAESU && !pf.tieneVs ? otroModo : 0;
+            case "Mode" -> pf.dosReceptores ? modoDe(vfoB) : modo;   // 2.48: el de su lado (IF da siempre el de MAIN)
             case "Tx" -> tx ? PM_TX : PM_RX;
             case "Vfo" -> fam == Familia.KENWOOD ? (split ? (vfoB ? PM_VFOBA : PM_VFOAB) : (vfoB ? PM_VFOBB : PM_VFOAA))
                     : fam == Familia.YAESU && pf.tieneVs && pf.sondeoSplit ? (vfoB ? PM_VFOBB : PM_VFOAA) : 0;
             case "Split" -> split ? PM_SPLITON : PM_SPLITOFF;
-            case "Rit" -> rit ? PM_RITON : PM_RITOFF;
-            case "Xit" -> xit ? PM_XITON : PM_XITOFF;
-            case "RitOffset" -> ritOffset;
+            case "Rit" -> (enSub() ? ritB : rit) ? PM_RITON : PM_RITOFF;
+            case "Xit" -> (enSub() ? xitB : xit) ? PM_XITON : PM_XITOFF;
+            case "RitOffset" -> enSub() ? ritOffsetB : ritOffset;
             case "Status" -> contesta() ? 4 : 3;   // 4 = en línea (como OmniRig)
             default -> throw new IllegalArgumentException("la conexión directa no tiene " + p);
         };
@@ -1167,6 +1199,7 @@ final class RigDirecto implements RigCat {
     }
 
     @Override public void put(String p, int v) {
+        if (pf.dosReceptores && !p.startsWith("Freq")) repasar = true;   // 2.48: que se vea enseguida
         switch (fam) {
             case ICOM -> putIcom(p, v);
             case YAESU_817 -> put817(p, v);
@@ -1216,13 +1249,16 @@ final class RigDirecto implements RigCat {
             case "Freq" -> escribir(ordenFrecuencia(es891 || !vfoB ? "FA" : "FB", v));
             case "FreqA" -> escribir(ordenFrecuencia("FA", v));
             case "FreqB" -> escribir(ordenFrecuencia("FB", v));
-            case "Mode" -> { String o = ordenModo(v); if (o != null) escribir(o); }
+            case "Mode" -> {
+                String o = ordenModo(v);
+                if (o != null) escribir(pf.dosReceptores && vfoB ? "MD1" + o.substring(3) : o);   // 2.48: al lado que se está usando
+            }
             case "Tx" -> escribir(v == PM_TX ? "TX1;" : "TX0;");
             case "Rit", "Xit" -> {
                 boolean on = v == PM_RITON || v == PM_XITON;
                 if (pf.clarYaesu.equals("CF710")) {   // FT-710: CF000 + RX + TX + 000
-                    boolean r = p.equals("Rit") ? on : rit, x = p.equals("Xit") ? on : xit;
-                    escribir("CF000" + (r ? 1 : 0) + (x ? 1 : 0) + "000;");
+                    boolean r = p.equals("Rit") ? on : enSub() ? ritB : rit, x = p.equals("Xit") ? on : enSub() ? xitB : xit;
+                    escribir((enSub() ? "CF100" : "CF000") + (r ? 1 : 0) + (x ? 1 : 0) + "000;");   // 2.48: FTX-1: el del VFO en uso
                 } else if (p.equals("Xit") && pf.clarYaesu.equals("RT_SIN_XT")) {
                     throw noTiene("poner el XIT");
                 } else {
@@ -1397,6 +1433,7 @@ final class RigDirecto implements RigCat {
     @Override public void orden(String comando) {
         if (binario) { ControlEmisora.registroCat("CAT directo: la " + tipo + " no entiende órdenes de texto (" + comando + "): no se manda"); return; }
         escribir(comando);
+        if (pf.dosReceptores) repasar = true;   // 2.48: DOBLE ESCUCHA, A↔B… que se vea enseguida
         // 2.46: al cambiar de VFO la pantalla lo enseña ya, sin esperar a que la emisora vuelva a contestar (enseguida lo confirma ella)
         if (fam == Familia.YAESU && !pf.tieneVs && otraHz > 0) {
             if (comando.equals("SV;")) {

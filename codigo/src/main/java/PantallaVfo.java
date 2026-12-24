@@ -13,6 +13,8 @@ class PantallaVfo extends JPanel {
     private static final int ALTO_LCD = PEQ ? 56 : 66, HUECO = PEQ ? 4 : 5, ENTRE = PEQ ? 8 : 22, BLOQUE_MAX = 585;
     private static final int ANCHO_DERECHA = 278, ANCHO_DERECHA_BAJA = 400, HUECO_DERECHA = 10;   // con medidores (alto) y sin ellos (bajo: a lo ancho)
 
+    static final Color CIFRAS_GRIS = new Color(126, 132, 143);
+
     /** Aspecto de un distintivo: fondo, borde y letra. */
     enum Estilo {
         ROJO(new Color(46, 14, 16), new Color(255, 59, 48), Color.WHITE),   // VFO y modo en uso: encendidos, con su resplandor
@@ -143,7 +145,7 @@ class PantallaVfo extends JPanel {
         final JComponent onAir, canal, freqTx, freqRx;
         final LineaAcoplador acoplador;
         final MedidoresEmisora medidores = new MedidoresEmisora();
-        private final boolean gris;
+        private boolean gris;
         private boolean conMedidores = false;
         Lcd(boolean gris, JComponent onAir, JComponent canal, LineaAcoplador acoplador, JComponent freqTx, JComponent freqRx) {
             super(null);
@@ -160,6 +162,16 @@ class PantallaVfo extends JPanel {
             this.freqRx = freqRx;
             setOpaque(false);
             for (JComponent c : new JComponent[]{medidores, vfo, modo, onAir, canal, acoplador, tx, freqTx, rx, freqRx}) if (c != null) add(c);
+        }
+
+        /** 2.48: el otro VFO, encendido porque la emisora escucha los dos a la vez (FTX-1). Sus cifras de TX siguen en gris: por ahí no transmite. */
+        void escuchando(boolean si) {
+            if (si == !gris) return;
+            gris = !si;
+            freqRx.setForeground(si ? LibroGuardiaUI.TEMA_AMBAR : CIFRAS_GRIS);
+            medidores.setEncendido(si);
+            medidores.setToolTipText(si ? "La señal de este receptor (los demás medidores son del que transmite)" : "El otro VFO: la emisora solo mide el que está en uso");
+            repaint();
         }
 
         void verMedidores(boolean si, boolean enTantoPorCiento) {
@@ -299,11 +311,13 @@ class PantallaVfo extends JPanel {
         lcd.tx.poner("TX", tx ? Estilo.TRANSMITE : Estilo.AMBAR);
         lcd.rx.poner("RX", tx ? Estilo.APAGADO : Estilo.VERDE);
         long hz = con ? cat.otraHz : 0;
+        boolean doble = hz > 0 && cat.dobleEscucha;   // 2.48: FTX-1 con los dos receptores escuchando
+        lcdOtro.escuchando(doble);
         Estilo gris = hz > 0 ? Estilo.GRIS : Estilo.APAGADO;
-        lcdOtro.vfo.poner(!sabido ? "VFO" : b ? "VFO-A" : "VFO-B", gris);
-        lcdOtro.modo.poner(hz > 0 ? cat.otroModo : "", gris);
+        lcdOtro.vfo.poner(!sabido ? "VFO" : b ? "VFO-A" : "VFO-B", doble ? Estilo.AMBAR : gris);
+        lcdOtro.modo.poner(hz > 0 ? cat.otroModo : "", doble ? Estilo.AMBAR : gris);
         lcdOtro.tx.poner("TX", gris);
-        lcdOtro.rx.poner("RX", gris);
+        lcdOtro.rx.poner("RX", doble && !tx ? Estilo.VERDE : gris);
         ((Cifras) lcdOtro.freqTx).poner(hz);
         ((Cifras) lcdOtro.freqRx).poner(hz);
         if (b != enB || habia != conMedidores) {
