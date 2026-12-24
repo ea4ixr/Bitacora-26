@@ -175,7 +175,7 @@ final class VisorAudio extends JPanel {
             g.dispose();
         }
 
-        /** El aviso, en el centro y en las líneas que haga falta (en ámbar si se puede pulsar). */
+        /** El aviso, en el centro y en las líneas que haga falta (más claro si se puede pulsar; sin llamar la atención: hay quien no usa el sonido). */
         private void texto(Graphics2D g, int w, int h) {
             g.setFont(new Font("Arial", Font.BOLD, w < 200 ? 10 : 11));
             FontMetrics fm = g.getFontMetrics();
@@ -187,7 +187,7 @@ final class VisorAudio extends JPanel {
             }
             lineas.add(l.toString());
             int y = (h - lineas.size() * fm.getHeight()) / 2 + fm.getAscent();
-            g.setColor(alPulsar != null ? LibroGuardiaUI.TEMA_AMBAR : new Color(110, 122, 142));
+            g.setColor(alPulsar != null ? new Color(170, 185, 210) : new Color(110, 122, 142));
             for (String t : lineas) { g.drawString(t, (w - fm.stringWidth(t)) / 2, y); y += fm.getHeight(); }
         }
     }
