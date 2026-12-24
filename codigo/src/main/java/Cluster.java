@@ -74,7 +74,6 @@ class Cluster {
     // ===================== CLUSTER Y ON AIR =====================
     // El servidor de bitacora26.es guarda quién está en el aire. Solo con cuenta de Bitácora 26: todo va firmado
     // con la llave de este ordenador, y el nombre, el QTH y el locator los pone el servidor desde la ficha de la cuenta.
-    static final int ALTO_CLUSTER_MAPA = 230;
     CartelOnAir cartelOnAir;
     volatile boolean onAir = false;
     private javax.swing.Timer latidoOnAir, vigiaOnAir, sondeoCluster;
@@ -82,8 +81,6 @@ class Cluster {
     private long ultimoEnvioOnAirMs = 0;
     PanelCluster panelClusterMapa;
     JComponent envolturaDerechaRef;
-    JToggleButton btnClusterMapa;
-    boolean clusterDesplegado = false;
     private JFrame ventanaCluster;
     private final java.util.List<OpCluster> operadoresCluster = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final java.util.List<PanelCluster> panelesCluster = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -541,16 +538,10 @@ class Cluster {
         sondeoCluster.start();
     }
 
-    /** Cluster debajo del mapa: con la cascada abierta siempre; sin ella, solo si se ha desplegado con el botón CLUSTER. */
+    /** Cluster debajo del mapa: solo con la cascada abierta (2.46: el botón Cluster abre la ventana). */
     void actualizarClusterIncrustado() {
-        if (btnClusterMapa != null) {   // 2.46: está en la cabecera: no desaparece (se movería la fila), solo deja de poder pulsarse
-            boolean cascada = cascadaAbierta();
-            btnClusterMapa.setEnabled(!cascada);
-            btnClusterMapa.setToolTipText(cascada ? "Con la cascada abierta, el Cluster ya se ve debajo del mapa"
-                    : "Mostrar u ocultar debajo del mapa el Cluster: usuarios de Bitácora 26 y avisos de los clústeres DX");
-        }
         if (envolturaDerechaRef != null) { envolturaDerechaRef.revalidate(); envolturaDerechaRef.repaint(); }
-        if (cascadaAbierta() || clusterDesplegado) app.cat.hiloCluster.submit(this::leerCluster);
+        if (cascadaAbierta()) app.cat.hiloCluster.submit(this::leerCluster);
         app.revalidate();
         app.repaint();
     }

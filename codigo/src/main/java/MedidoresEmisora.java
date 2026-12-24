@@ -18,14 +18,19 @@ class MedidoresEmisora extends JComponent {
     private static final String[] NOMBRES = {"S", "PO", "ROE", "ALC", "COMP"};
     private static final Color ROJO = new Color(255, 84, 66), NARANJA = new Color(255, 140, 40);
 
-    /** Los colores de un medidor encendido y de uno apagado. */
-    private record Paleta(Color luz1, Color luz2, Color fondo, Color marca, Color fuerte, Color segOn, Color segOff, Color rotulo, Color valor, Color aguja) { }
-    private static final Paleta ENCENDIDO = new Paleta(new Color(168, 124, 30), new Color(74, 55, 16), new Color(17, 14, 8),
-            new Color(236, 226, 202), new Color(255, 190, 60), new Color(255, 190, 60), new Color(52, 43, 24),
-            new Color(222, 212, 188), new Color(250, 246, 236), new Color(255, 196, 70));
-    private static final Paleta APAGADO = new Paleta(new Color(104, 107, 113), new Color(48, 51, 57), new Color(16, 18, 22),
-            new Color(158, 163, 172), new Color(158, 163, 172), new Color(190, 194, 201), new Color(38, 42, 50),
-            new Color(132, 138, 149), new Color(132, 138, 149), new Color(150, 154, 162));
+    /** Los colores de un medidor encendido y de uno apagado. Sin fondo propio: se dibuja sobre la pantalla del VFO, como las cifras. */
+    private record Paleta(Color marca, Color fuerte, Color rotulo, Color valor, Color segOn, Color segOff, Color aguja) { }
+    private static final Color AMB = LibroGuardiaUI.TEMA_AMBAR;
+    private static Color alfa(Color c, int a) { return new Color(c.getRed(), c.getGreen(), c.getBlue(), a); }
+    /** Propuesta 1: todo en ámbar, como las cifras de la frecuencia. */
+    private static final Paleta AMBAR = new Paleta(new Color(226, 172, 66), AMB, new Color(196, 150, 60), AMB, AMB, alfa(AMB, 34), AMB);
+    /** Propuesta 2: escalas en claro y lo que se mueve, en ámbar. */
+    private static final Paleta CLARO = new Paleta(new Color(188, 204, 230), AMB, new Color(143, 166, 200), AMB, AMB, new Color(38, 50, 72), AMB);
+    // PROVISIONAL (24-dic-2026, versión de prueba): un clic en el medidor cambia entre las dos propuestas. QUITAR al elegir Javier.
+    static boolean propuesta2 = false;
+    private Paleta paleta() { return !encendido ? APAGADO : propuesta2 ? CLARO : AMBAR; }
+    private static final Paleta APAGADO = new Paleta(new Color(118, 126, 140), new Color(118, 126, 140), new Color(96, 106, 122), new Color(118, 126, 140),
+            new Color(150, 156, 166), new Color(30, 37, 49), new Color(112, 119, 132));
 
     private final double[] quiere = new double[5], muestra = new double[5];   // 0..1
     private final String[] texto = {"–", "–", "–", "–", "–"};
@@ -154,7 +159,7 @@ class MedidoresEmisora extends JComponent {
     // ---------------- medidas
     private int anchoAguja() { return Math.max(110, Math.min(PEQ ? 160 : 220, (int) (getWidth() * .39))); }
 
-    private static final int ROTULO = PEQ ? 38 : 43, VALOR = PEQ ? 36 : 44;   // sitio para el nombre y para el valor de cada barra
+    private static final int ROTULO = PEQ ? 38 : 46, VALOR = PEQ ? 36 : 44;   // sitio para el nombre y para el valor de cada barra
 
     /** Dónde va la barra i (sin su rótulo ni su valor). */
     private Rectangle barra(int i) {
@@ -214,14 +219,14 @@ class MedidoresEmisora extends JComponent {
         if (w < 60 || h < 20) return;
         Graphics2D g = (Graphics2D) g0.create();
         double esc = Math.max(1, g.getTransform().getScaleX());
-        String firma = w + "x" + h + "@" + esc + encendido + enTantoPorCiento;
+        String firma = w + "x" + h + "@" + esc + encendido + enTantoPorCiento + propuesta2;
         if (fijo == null || !firma.equals(firmaFijo)) { fijo = dibujarFijo(w, h, esc); firmaFijo = firma; }
         AffineTransform antes = g.getTransform();
         g.scale(1 / esc, 1 / esc);
         g.drawImage(fijo, 0, 0, null);
         g.setTransform(antes);
         suave(g);
-        Paleta p = encendido ? ENCENDIDO : APAGADO;
+        Paleta p = paleta();
         // Barras: segmentos encendidos y valor
         g.setFont(new Font("Arial", Font.BOLD, PEQ ? 10 : 11));
         FontMetrics fm = g.getFontMetrics();
@@ -236,28 +241,29 @@ class MedidoresEmisora extends JComponent {
         double[] a = arco();
         int wa = anchoAguja();
         double px = a[0], py = h + (PEQ ? 18 : 24);   // el eje queda por debajo del cristal
-        g.clipRect(1, 1, wa - 2, h - 2);
-        if (encendido && pico > aguja + .004) linea(g, px, py, punto(a, a[2] + 2, pico), new Color(255, 226, 160, 120), 1.1f);
-        linea(g, px + 1.2, py + 1, punto(a, a[2] + 2, aguja), new Color(0, 0, 0, 90), 2.4f);
-        linea(g, px, py, punto(a, a[2] + 2, aguja), p.aguja(), 2.2f);
-        if (encendido && wa >= 190) {   // en la pequeña no cabe (y el valor ya está al lado, en su barra)
-            g.setFont(new Font("Arial", Font.BOLD, 10));
-            fm = g.getFontMetrics();
+        g.clipRect(0, 0, wa, h);
+        if (encendido && pico > aguja + .004) linea(g, px, py, punto(a, a[2] + 2, pico), alfa(p.aguja(), 90), 1.1f, h);
+        linea(g, px, py, punto(a, a[2] + 2, aguja), p.aguja(), 2.2f, h);
+        if (encendido) {   // el valor, en grande: se lee de un vistazo
             String t = texto[tx ? 1 : 0];
-            if (!t.equals("–")) { g.setColor(p.valor()); g.drawString(t, wa - 6 - fm.stringWidth(t), h - 5); }
-            if (!textoPico.isEmpty() && !textoPico.equals("–")) {
+            if (!t.equals("–")) {
+                g.setFont(new Font("Arial", Font.BOLD, PEQ ? 11 : 15));
+                g.setColor(p.valor());
+                g.drawString(t, wa - 4 - g.getFontMetrics().stringWidth(t), h - (PEQ ? 2 : 4));
+            }
+            if (wa >= 190 && !textoPico.isEmpty() && !textoPico.equals("–")) {
                 g.setFont(new Font("Arial", Font.PLAIN, 8));
-                fm = g.getFontMetrics();
                 String k = "PICO " + textoPico;
                 g.setColor(p.rotulo());
-                g.drawString(k, wa - 6 - fm.stringWidth(k), 9);
+                g.drawString(k, wa - 4 - g.getFontMetrics().stringWidth(k), 9);
             }
         }
         g.dispose();
     }
 
-    private static void linea(Graphics2D g, double x, double y, Point2D fin, Color c, float gordo) {
-        g.setColor(c);
+    /** La aguja nace de la nada: arriba se ve entera y hacia abajo se desvanece (así no la corta ningún borde). */
+    private static void linea(Graphics2D g, double x, double y, Point2D fin, Color c, float gordo, int h) {
+        g.setPaint(new GradientPaint(0, h * .68f, c, 0, h, alfa(c, 0)));
         g.setStroke(new BasicStroke(gordo, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
         g.draw(new Line2D.Double(x, y, fin.getX(), fin.getY()));
     }
@@ -274,12 +280,8 @@ class MedidoresEmisora extends JComponent {
         Graphics2D g = im.createGraphics();
         g.scale(esc, esc);
         suave(g);
-        Paleta p = encendido ? ENCENDIDO : APAGADO;
+        Paleta p = paleta();
         int wa = anchoAguja();
-        // ---- Cristal de la aguja, con la luz desde abajo
-        g.setPaint(new RadialGradientPaint(new Point2D.Double(wa / 2.0, h * 1.12), (float) (wa * .62), new float[]{0f, .42f, 1f},
-                new Color[]{p.luz1(), p.luz2(), p.fondo()}));
-        g.fillRoundRect(0, 0, wa, h, 6, 6);
         double[] a = arco();
         double r = a[2], r2 = r - 6;
         g.setStroke(new BasicStroke(1.5f));
@@ -323,13 +325,7 @@ class MedidoresEmisora extends JComponent {
         Point2D ini = punto(a, r, 0), ini2 = punto(a, r2, 0);
         g.drawString("S", (float) (ini.getX() - 4 - fm.stringWidth("S")), (float) ini.getY() + 1);
         g.drawString("PO", (float) (ini2.getX() - 5 - fm.stringWidth("PO")), (float) ini2.getY() + 6);
-        g.setColor(new Color(0, 0, 0, 120));
-        g.setStroke(new BasicStroke(1f));
-        g.drawRoundRect(0, 0, wa - 1, h - 1, 6, 6);
         // ---- Barras: rótulo, escala y rayitas apagadas
-        int x0 = wa + 4;
-        g.setColor(p.fondo());
-        g.fillRoundRect(x0, 0, w - x0, h, 6, 6);
         for (int i = 0; i < 5; i++) {
             Rectangle b = barra(i);
             segmentos(g, b, 1, p.segOff());

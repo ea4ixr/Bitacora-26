@@ -16,6 +16,7 @@ class PantallaVfo extends JPanel {
     /** Aspecto de un distintivo: fondo, borde y letra. */
     enum Estilo {
         ROJO(new Color(52, 14, 18), new Color(214, 58, 62), Color.WHITE),
+        ELEGIDO(new Color(30, 30, 32), LibroGuardiaUI.TEMA_AMBAR, LibroGuardiaUI.TEMA_AMBAR),   // como los botones elegidos (VFO A, LSB…)
         AMBAR(new Color(44, 33, 10), new Color(190, 146, 50), new Color(255, 214, 122)),
         VERDE(new Color(9, 42, 31), new Color(36, 132, 97), new Color(86, 224, 166)),
         TRANSMITE(new Color(206, 28, 34), new Color(255, 120, 120), Color.WHITE),
@@ -116,8 +117,10 @@ class PantallaVfo extends JPanel {
                 tam = BASE;
                 while (tam > MINIMA && letra(tam).stringWidth(t) > w - 10) tam--;
             }
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 150));
+            g.drawRoundRect(0, 0, w - 1, h - 1, 8, 8);
             g.setColor(color);
-            g.drawRect(0, 0, w - 1, h - 1);
             FontMetrics fm = letra(tam);
             g.setFont(fm.getFont());
             g.clipRect(2, 0, w - 4, h);
@@ -131,8 +134,12 @@ class PantallaVfo extends JPanel {
         final Distintivo vfo, modo, tx, rx;
         final JComponent onAir, canal, freqTx, freqRx;
         final LineaAcoplador acoplador;
+        final MedidoresEmisora medidores = new MedidoresEmisora();
+        private final boolean gris;
+        private boolean conMedidores = false;
         Lcd(boolean gris, JComponent onAir, JComponent canal, LineaAcoplador acoplador, JComponent freqTx, JComponent freqRx) {
             super(null);
+            this.gris = gris;
             int t = PEQ ? 10 : 11;
             vfo = new Distintivo("VFO", Estilo.APAGADO, t, PEQ ? 46 : 54);
             modo = new Distintivo("", Estilo.APAGADO, t, PEQ ? 34 : 44);
@@ -143,9 +150,33 @@ class PantallaVfo extends JPanel {
             this.acoplador = acoplador;
             this.freqTx = freqTx;
             this.freqRx = freqRx;
-            setBackground(gris ? new Color(20, 24, 32) : LibroGuardiaUI.TEMA_CAMPO);
-            setBorder(BorderFactory.createLineBorder(gris ? new Color(78, 86, 100) : LibroGuardiaUI.TEMA_LINEA, 1, true));
-            for (JComponent c : new JComponent[]{vfo, modo, onAir, canal, acoplador, tx, freqTx, rx, freqRx}) if (c != null) add(c);
+            setOpaque(false);
+            for (JComponent c : new JComponent[]{medidores, vfo, modo, onAir, canal, acoplador, tx, freqTx, rx, freqRx}) if (c != null) add(c);
+        }
+
+        void verMedidores(boolean si, boolean enTantoPorCiento) {
+            conMedidores = si;
+            medidores.setVisible(si);
+            medidores.setEnTantoPorCiento(enTantoPorCiento);
+        }
+
+        /** Un solo marco para todo: medidores arriba, una raya fina y las cifras debajo. */
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = (Graphics2D) g0.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int w = getWidth(), h = getHeight();
+            g.setPaint(gris ? new GradientPaint(0, 0, new Color(20, 28, 41), 0, h, new Color(15, 21, 32))
+                    : new GradientPaint(0, 0, new Color(15, 23, 36), 0, h, new Color(9, 15, 25)));
+            g.fillRoundRect(0, 0, w - 1, h - 1, 10, 10);
+            g.setColor(gris ? new Color(52, 66, 90) : LibroGuardiaUI.TEMA_LINEA);
+            g.drawRoundRect(0, 0, w - 1, h - 1, 10, 10);
+            if (conMedidores) {
+                int y = h - ALTO_LCD - 1;
+                Color c = gris ? new Color(52, 66, 90) : LibroGuardiaUI.TEMA_LINEA, nada = new Color(c.getRed(), c.getGreen(), c.getBlue(), 0);
+                g.setPaint(new LinearGradientPaint(8, 0, w - 8, 0, new float[]{0f, .12f, .88f, 1f}, new Color[]{nada, c, c, nada}));
+                g.drawLine(8, y, w - 9, y);
+            }
+            g.dispose();
         }
 
         private Font fuente = new Font("Monospaced", Font.BOLD, 31);
@@ -160,7 +191,8 @@ class PantallaVfo extends JPanel {
         }
 
         @Override public void doLayout() {
-            int w = getWidth(), h = getHeight(), m = PEQ ? 5 : 7, alto1 = PEQ ? 16 : 19, y1 = PEQ ? 4 : 5;
+            int w = getWidth(), h = getHeight(), m = PEQ ? 5 : 7, alto1 = PEQ ? 16 : 19, arriba = Math.max(0, h - ALTO_LCD), y1 = arriba + (PEQ ? 4 : 5);
+            medidores.setBounds(m - 1, 3, w - 2 * m + 2, MedidoresEmisora.ALTO);
             // ---- abajo: TX y RX
             int et = tx.getPreferredSize().width, altoEt = tx.getPreferredSize().height;
             int casilla = (w - 2 * m - 2 * (et + 3) - (PEQ ? 6 : 12)) / 22;
@@ -283,7 +315,7 @@ class PantallaVfo extends JPanel {
     static final Dimension CAJA_LOGO = PEQ ? LibroGuardiaUI.ANCHO_MAPA < 300 ? new Dimension(56, 50) : new Dimension(72, 58) : LibroGuardiaUI.PANTALLA_MEDIA ? new Dimension(88, 70) : new Dimension(96, 70);
 
     private final ControlEmisora cat;
-    final MedidoresEmisora medidores = new MedidoresEmisora(), medidoresOtro = new MedidoresEmisora();
+    final MedidoresEmisora medidores;   // los del VFO en uso
     final Lcd lcd, lcdOtro;
     private JComponent derecha;
     private boolean enB = false, conMedidores = false;
@@ -293,9 +325,20 @@ class PantallaVfo extends JPanel {
         this.cat = cat;
         this.lcd = lcd;
         this.lcdOtro = lcdOtro;
+        this.medidores = lcd.medidores;
         setOpaque(false);
-        for (JComponent c : new JComponent[]{medidores, lcd, medidoresOtro, lcdOtro}) add(c);
-        medidoresOtro.setToolTipText("El otro VFO: la emisora solo mide el que está en uso");
+        add(lcd);
+        add(lcdOtro);
+        lcdOtro.medidores.setToolTipText("El otro VFO: la emisora solo mide el que está en uso");
+        // PROVISIONAL (24-dic-2026, versión de prueba): un clic en el medidor cambia entre las dos propuestas. QUITAR al elegir Javier.
+        java.awt.event.MouseAdapter cambiarPropuesta = new java.awt.event.MouseAdapter() {
+            @Override public void mousePressed(java.awt.event.MouseEvent e) {
+                MedidoresEmisora.propuesta2 = !MedidoresEmisora.propuesta2;
+                refrescar();
+                repaint();
+            }
+        };
+        for (Lcd l : new Lcd[]{lcd, lcdOtro}) l.medidores.addMouseListener(cambiarPropuesta);
         verMedidores();
     }
 
@@ -309,10 +352,8 @@ class PantallaVfo extends JPanel {
         ControlEmisora.EmisoraConfig e = ControlEmisora.emisoraActiva();
         int tipo = ControlEmisora.tipoMedidores(e);
         conMedidores = tipo > 0;
-        medidores.setVisible(conMedidores);
-        medidoresOtro.setVisible(conMedidores);
-        medidores.setEnTantoPorCiento(tipo == 2);
-        medidoresOtro.setEnTantoPorCiento(tipo == 2);
+        lcd.verMedidores(conMedidores, tipo == 2);
+        lcdOtro.verMedidores(conMedidores, tipo == 2);
     }
 
     /** Pone al día lo que se ve (cada 0,3 s y al cambiar de VFO). */
@@ -325,8 +366,9 @@ class PantallaVfo extends JPanel {
         if (modo.equals("null")) modo = "";
         if (modo.equals("DIGITALVOICE")) modo = "DIG. VOICE";
         if (modo.equals("DSTAR")) modo = "D-STAR";
-        lcd.vfo.poner(!sabido ? "VFO" : b ? "VFO-B" : "VFO-A", con ? Estilo.ROJO : Estilo.APAGADO);
-        lcd.modo.poner(modo, con ? Estilo.ROJO : Estilo.APAGADO);
+        Estilo distintivo = MedidoresEmisora.propuesta2 ? Estilo.ROJO : Estilo.ELEGIDO;
+        lcd.vfo.poner(!sabido ? "VFO" : b ? "VFO-B" : "VFO-A", con ? distintivo : Estilo.APAGADO);
+        lcd.modo.poner(modo, con ? distintivo : Estilo.APAGADO);
         boolean tx = con && cat.transmiteEnPantalla();
         lcd.tx.poner("TX", tx ? Estilo.TRANSMITE : Estilo.AMBAR);
         lcd.rx.poner("RX", tx ? Estilo.APAGADO : Estilo.VERDE);
@@ -355,17 +397,12 @@ class PantallaVfo extends JPanel {
         int w = getWidth(), der = derecha == null ? 0 : (conMedidores ? ANCHO_DERECHA : ANCHO_DERECHA_BAJA) + 16;
         int bloque = Math.min(BLOQUE_MAX, (w - der - ENTRE) / 2);
         int xA = 0, xB = bloque + ENTRE;
-        colocar(medidores, lcd, enB ? xB : xA, bloque);
-        colocar(medidoresOtro, lcdOtro, enB ? xA : xB, bloque);
+        int y = Math.max(0, (getHeight() - alto()) / 2);
+        lcd.setBounds(enB ? xB : xA, y, bloque, alto());
+        lcdOtro.setBounds(enB ? xA : xB, y, bloque, alto());
         if (der > 0) {
             int x = xB + bloque + 16;
             derecha.setBounds(x, 0, Math.max(0, w - x), getHeight());
         }
-    }
-
-    private void colocar(JComponent med, JComponent pantalla, int x, int ancho) {
-        int y = Math.max(0, (getHeight() - alto()) / 2);
-        if (conMedidores) { med.setBounds(x, y, ancho, MedidoresEmisora.ALTO); y += MedidoresEmisora.ALTO + HUECO; }
-        pantalla.setBounds(x, y, ancho, ALTO_LCD);
     }
 }

@@ -5048,7 +5048,13 @@ public class ControlEmisora {
     void ponerEnBotonera(JComponent cuadricula, JComponent... botones) {
         huecoCuadriculaPeq.add(cuadricula, BorderLayout.CENTER);
         huecoCuadriculaPeq.setMaximumSize(new Dimension(Integer.MAX_VALUE, cuadricula.getPreferredSize().height));
-        for (JComponent b : botones) { b.setPreferredSize(new Dimension(b.getPreferredSize().width, 26)); huecoBotonPeq.add(b); }
+        int ancho = 0;
+        for (JComponent b : botones) {
+            ancho = Math.max(ancho, b.getPreferredSize().width);
+            b.setPreferredSize(new Dimension(b.getPreferredSize().width, 26));
+            huecoBotonPeq.add(b);
+        }
+        if (ancho > 0) filaRitPeq.setPreferredSize(new Dimension(grupoRit.getPreferredSize().width + 8 + ancho, 27));   // que quepan los dos
     }
 
     /** Una fila de botones: todos iguales si caben; si no, cada uno con lo que necesita y el resto repartido. */

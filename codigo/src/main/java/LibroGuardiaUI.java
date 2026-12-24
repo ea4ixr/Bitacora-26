@@ -3800,7 +3800,7 @@ public class LibroGuardiaUI extends JFrame {
         };
         barraMenu.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, TEMA_LINEA));
 
-        // Menús: Archivo · Mi Estación · Actividades · QSL · Cluster · Ayuda
+        // Menús: Archivo · Mi Estación · Actividades · QSL · Utilidades · Ayuda (2.46: el Cluster es un botón, al lado de Cascada)
         JMenuItem itemEditarOperador = new JMenuItem("Operador (mis datos y mi cuenta)");
         itemEditarOperador.addActionListener(e -> abrirDialogoEditarOperadores());
 
@@ -3882,19 +3882,6 @@ public class LibroGuardiaUI extends JFrame {
         cuentaB26.itemDiplomasRecibidos = itemDiplomasRecibidos;
 
         barraMenu.add(cuentaB26.crearMenuQsl());   // cuenta Bitácora 26, confirmaciones y QSL
-
-        // ---- Cluster: se abre solo al hacer clic (no al pasar el ratón con otro menú abierto); no tiene submenú
-        JMenu menuCluster = new JMenu("Cluster");
-        menuCluster.addMouseListener(new java.awt.event.MouseAdapter() {
-            @Override public void mousePressed(java.awt.event.MouseEvent e) {
-                if (!SwingUtilities.isLeftMouseButton(e)) return;
-                SwingUtilities.invokeLater(() -> {
-                    MenuSelectionManager.defaultManager().clearSelectedPath();
-                    cluster.abrirVentanaCluster();
-                });
-            }
-        });
-        barraMenu.add(menuCluster);
 
         barraMenu.add(Utilidades.crearMenu(this));   // canales de CB, bandas, código Q, alfabeto, dipolo, hora, unidades
 
@@ -10029,15 +10016,18 @@ public class LibroGuardiaUI extends JFrame {
         cat.btnCascada.setFocusable(false);
         cat.btnCascada.setToolTipText("Ver u ocultar la cascada (espectro de la emisora, RTL-SDR o audio). Necesita la emisora conectada (CAT)");
         cat.btnCascada.addActionListener(e -> cat.alternarCascada(cat.btnCascada.isSelected()));
-        cluster.btnClusterMapa = new JToggleButton("Cluster");   // 2.46: antes estaba encima de la tabla, en la fila que se ha quitado
-        cluster.btnClusterMapa.setFont(btnOperador.getFont());
-        cluster.btnClusterMapa.setFocusable(false);
-        cluster.btnClusterMapa.addActionListener(e -> {
-            cluster.clusterDesplegado = cluster.btnClusterMapa.isSelected();
-            cluster.actualizarClusterIncrustado();
-        });
-        for (JComponent c : new JComponent[]{btnCatToggle, cat.btnCascada, PANTALLA_PEQUENA ? null : cluster.btnClusterMapa, btnOperador, cat.lblActividadCab})
-            if (c != null) cabIzq.add(c, gcab);   // pantalla pequeña: sin el Cluster incrustado, como hasta ahora
+        // 2.46 (Javier): el Cluster, con un botón (antes, en el menú); abre su ventana
+        JButton btnCluster = new JButton("Cluster");
+        btnCluster.setFont(btnOperador.getFont());
+        btnCluster.setFocusable(false);
+        btnCluster.setToolTipText("Quién está en el aire en Bitácora 26, avisos de los clústeres DX y próximas actividades");
+        btnCluster.addActionListener(e -> cluster.abrirVentanaCluster());
+        if (PANTALLA_PEQUENA) {   // para que quepa el botón Cluster sin empujar al mapa
+            gcab.insets = new Insets(2, 0, 2, 5);
+            for (AbstractButton b : new AbstractButton[]{btnCatToggle, cat.btnCascada, btnCluster, btnOperador}) b.setMargin(new Insets(2, 7, 2, 7));
+            cbSelectorActividad.setPreferredSize(new Dimension(120, cbSelectorActividad.getPreferredSize().height));
+        }
+        for (JComponent c : new JComponent[]{btnCatToggle, cat.btnCascada, btnCluster, btnOperador, cat.lblActividadCab}) cabIzq.add(c, gcab);
         if ("1".equals(ConfigApp.get("CASCADA_VISIBLE", "0"))) {
             SwingUtilities.invokeLater(() -> { cat.btnCascada.setSelected(true); cat.alternarCascada(true); });
         }
@@ -10288,19 +10278,7 @@ public class LibroGuardiaUI extends JFrame {
         marcoMapa.add(mapaQso, BorderLayout.CENTER);
 
         marcoMapa.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
-        // Con el cluster desplegado debajo del mapa (sin cascada), la parte izquierda no se estira: el hueco queda debajo
-        JPanel envolturaFrontal = new JPanel(null) {
-            @Override public Dimension getPreferredSize() { return frontal.getPreferredSize(); }
-            @Override public Dimension getMinimumSize() { return frontal.getMinimumSize(); }
-            @Override public void doLayout() {
-                int alto = getHeight();
-                if (cluster.clusterDesplegado && !cluster.cascadaAbierta()) alto = Math.min(alto, frontal.getPreferredSize().height);
-                frontal.setBounds(0, 0, getWidth(), alto);
-            }
-        };
-        envolturaFrontal.setOpaque(false);
-        envolturaFrontal.add(frontal);
-        panelPrincipal.add(envolturaFrontal, BorderLayout.CENTER);
+        panelPrincipal.add(frontal, BorderLayout.CENTER);
         // La zona de la derecha (MAPA, emisoras, CANALES CB) no cambia de tamaño al abrir la cascada:
         // mide lo mismo que sin ella y se queda arriba (el hueco que sobra queda debajo)
         JPanel zonaDerecha = cat.crearZonaDerecha(marcoMapa);
@@ -10321,16 +10299,13 @@ public class LibroGuardiaUI extends JFrame {
                 // La misma altura en todas las actividades: la que tiene en el LOG (BANDA CIUDADANA es más baja a la izquierda)
                 Dimension d = zonaDerecha.getPreferredSize();
                 int alto = Math.max(d.height + pieDerecha.getPreferredSize().height, cat.alturaZonaDerecha);
-                if (PANTALLA_PEQUENA) alto = envolturaFrontal.getPreferredSize().height;   // pantalla pequeña: no estira la parte de la izquierda
-                // Cluster desplegado sin cascada: se hace sitio debajo del mapa
-                if (cluster.clusterDesplegado && !cluster.cascadaAbierta()) alto += cluster.ALTO_CLUSTER_MAPA + 6;
+                if (PANTALLA_PEQUENA) alto = frontal.getPreferredSize().height;   // pantalla pequeña: no estira la parte de la izquierda
                 return new Dimension(d.width, alto);
             }
             @Override public Dimension getMinimumSize() { return zonaDerecha.getMinimumSize(); }
             @Override public void doLayout() {
                 int h = getHeight(), pie = pieDerecha.getPreferredSize().height;
                 if (cat.panelCascada != null && cat.panelCascada.isVisible()) h -= cat.panelCascada.getHeight() + 6;
-                else if (cluster.clusterDesplegado) h -= cluster.ALTO_CLUSTER_MAPA + 6;   // el hueco del cluster no cuenta como altura del mapa
                 if (!PANTALLA_PEQUENA && !esVistaBandaCiudadanaSeleccionada() && h > cat.alturaZonaDerecha && h > 150 && h < 650) {
                     cat.alturaZonaDerecha = h;   // se recuerda la altura del LOG
                     ConfigApp.put("ALTURA_ZONA_DERECHA_246", String.valueOf(h));
@@ -10341,10 +10316,10 @@ public class LibroGuardiaUI extends JFrame {
                 pie = Math.min(pie, Math.max(0, h - 60));
                 zonaDerecha.setBounds(0, 0, getWidth(), h - pie);
                 pieDerecha.setBounds(0, h - pie, getWidth(), pie);
-                // Cluster debajo del mapa: con la cascada abierta (en el hueco que queda) o si se ha desplegado
+                // Cluster debajo del mapa: con la cascada abierta, en el hueco que queda
                 if (cluster.panelClusterMapa != null) {
                     int y = h + 6, alto = getHeight() - y;
-                    boolean ver = (cluster.cascadaAbierta() || cluster.clusterDesplegado) && alto >= 60;
+                    boolean ver = cluster.cascadaAbierta() && alto >= 60;
                     cluster.panelClusterMapa.setVisible(ver);
                     if (ver) cluster.panelClusterMapa.setBounds(0, y, getWidth(), alto);
                 }
