@@ -1209,6 +1209,7 @@ public class LibroGuardiaUI extends JFrame {
         // Cuadrícula de bandas y modos ya trabajados con el indicativo escrito o seleccionado
         filaBuscar.add(Box.createHorizontalStrut(24));
         filaBuscar.add(panelTrabajado);
+        filaBuscar.add(cat.medidores = new MedidoresEmisora(cat));   // 2.46
         zonaTabla = new JPanel(new BorderLayout());
         // Fila de encima de la tabla: buscador a la izquierda y, debajo del mapa, el botón CLUSTER
         cluster.filaSobreTabla = new JPanel(new BorderLayout());
@@ -2809,7 +2810,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.45";
+    static final String VERSION_APP = "2.46";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,

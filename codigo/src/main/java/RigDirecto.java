@@ -1222,6 +1222,11 @@ final class RigDirecto implements RigCat {
         escribir(comando);
     }
     @Override public void pregunta(String comando) { if (!binario) escribir(comando); }
+    /** 2.46: pregunta de un medidor. Va muchas veces por segundo: no cuenta como «acabo de mandar algo», para no retrasar la frecuencia. */
+    void preguntaMedidor(String comando) {
+        if (binario) return;
+        try { puerto.escribir(comando); } catch (Exception e) { throw new IllegalStateException("no se puede escribir en el puerto de la emisora: " + e.getMessage()); }
+    }
     @Override public void ordenBytes(byte[] trama) {
         if (fam != Familia.ICOM) { ControlEmisora.registroCat("CAT directo: la " + tipo + " no usa órdenes CI-V: no se manda"); return; }
         escribirBytes(trama);

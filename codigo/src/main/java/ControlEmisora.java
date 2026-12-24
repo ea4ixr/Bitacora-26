@@ -2359,6 +2359,75 @@ public class ControlEmisora {
         }
     }
 
+    // ------------------------------------------------------------------ 2.46: S-meter de aguja y medidores a la vez
+    /** Lo pone LibroGuardiaUI en la fila de encima de la tabla. */
+    volatile MedidoresEmisora medidores;
+
+    /** Medidores que se pueden leer (solo con conexión directa): 0 ninguno, 1 Yaesu de órdenes de texto, 2 Kenwood TS-870. */
+    static int tipoMedidores(EmisoraConfig e) {
+        if (e == null || !e.directa() || e.red()) return 0;
+        if (e.modelo.contains("TS-870")) return 2;
+        for (String m : new String[]{"FT-891", "991", "FT-710", "FTDX10", "FTX-1"}) if (e.modelo.contains(m)) return 1;   // FTDX10 incluye FTDX101
+        return 0;
+    }
+
+    /** Qué se pregunta en cada turno. Yaesu: «TX;» solo LEE si transmite (como el sondeo de siempre). A una Kenwood nunca: ahí transmite. */
+    static String preguntaMedidor(int tipo, boolean tx, int turno) {
+        if (tipo == 2) return !tx || turno % 2 == 0 ? "SM;" : "RM;";
+        String[] q = tx ? new String[]{"RM5;", "RM6;", "RM4;", "TX;", "RM5;", "RM6;", "RM3;", "TX;"} : new String[]{"SM0;", "SM0;", "TX;"};
+        return q[turno % q.length];
+    }
+
+    private static final double[][] SM_YAESU = {{0, 0}, {12, 1}, {27, 2}, {40, 3}, {55, 4}, {65, 5}, {80, 6}, {95, 7}, {112, 8}, {130, 9},
+            {150, 10}, {172, 11}, {190, 12}, {220, 13}, {240, 14}, {255, 15}};   // S0..S9 y de 10 en 10 dB (tabla de Hamlib, FT-891)
+    private static final double[][] PO_YAESU = {{0, 0}, {10, .8}, {50, 8}, {100, 26}, {150, 54}, {200, 92}, {250, 140}};
+    private static final double[][] ROE_YAESU = {{12, 1}, {39, 1.35}, {65, 1.5}, {89, 2}, {242, 5}};
+    private static final double[][] COMP_YAESU = {{0, 0}, {40, 2.5}, {60, 5}, {85, 7.5}, {135, 10}, {150, 12.5}, {175, 15}, {195, 17.5}, {220, 20}};
+
+    static double tabla(double[][] t, double v) {
+        if (v <= t[0][0]) return t[0][1];
+        for (int i = 1; i < t.length; i++) if (v <= t[i][0]) return t[i - 1][1] + (t[i][1] - t[i - 1][1]) * (v - t[i - 1][0]) / (t[i][0] - t[i - 1][0]);
+        return t[t.length - 1][1];
+    }
+
+    /** Respuesta de un medidor. Devuelve true si ya está atendida. */
+    private boolean leerMedidor(String prefijo, String carga) {
+        int tipo = tipoMedidores(emisoraActiva());
+        if (tipo == 0) return false;
+        String d = carga.replaceAll("[^0-9]", "");
+        MedidoresEmisora m = medidores;
+        if (prefijo.equals("SM") && d.length() >= 4) {
+            if (tipo == 1) {
+                if (!emisoraTransmitiendo) m.senal(tabla(SM_YAESU, Integer.parseInt(d.substring(1, 4))));
+                return true;
+            }
+            int v = Integer.parseInt(d.substring(0, 4));   // TS-870: 0..30 (15 = S9); al transmitir, la potencia
+            if (emisoraTransmitiendo) m.potencia(v / 30.0, Math.round(v * 100 / 30.0) + " %");
+            else m.senal(v <= 15 ? v * 9 / 15.0 : 9 + (v - 15) * 6 / 15.0);
+            return false;
+        }
+        if (!prefijo.equals("RM") || d.length() < 4) return false;
+        int cual = d.charAt(0) - '0';
+        if (tipo == 2) {   // la TS-870 solo da el medidor que tenga elegido con METER
+            if (emisoraTransmitiendo && d.length() >= 5) {
+                int v = Math.min(30, Integer.parseInt(d.substring(1, 5)));
+                if (cual == 1) m.roe(v / 30.0, textoRoe(v).replace('.', ','), v >= 18 ? 2 : v >= 12 ? 1 : 0);
+                else if (cual == 2) m.comp(v / 30.0, Math.round(v * 100 / 30.0) + " %");
+                else if (cual == 3) m.alc(v / 30.0, Math.round(v * 100 / 30.0) + " %");
+            }
+            return false;
+        }
+        int v = Integer.parseInt(d.substring(1, 4));
+        if (emisoraTransmitiendo) switch (cual) {
+            case 3 -> { double x = tabla(COMP_YAESU, v); m.comp(x / 20, Math.round(x) + " dB"); }
+            case 4 -> m.alc(v / 255.0, Math.round(v * 100 / 255.0) + " %");
+            case 5 -> { double w = tabla(PO_YAESU, v); m.potencia(w / 100, (w < 10 ? String.format(java.util.Locale.GERMANY, "%.1f", w) : "" + Math.round(w)) + " W"); }
+            case 6 -> { double x = tabla(ROE_YAESU, v); m.roe((x - 1) / 4, x >= 5 ? "> 5" : String.format(java.util.Locale.GERMANY, "%.1f", x), x >= 3 ? 2 : x >= 2 ? 1 : 0); }
+            default -> { }
+        }
+        return !panelFtx1;   // la FTX-1 sigue enseñando además la ROE en su pestaña
+    }
+
     private MedidorS medidorS;
     private JLabel lblMedidorS;
     private volatile boolean emisoraTransmitiendo = false;
@@ -2487,6 +2556,7 @@ public class ControlEmisora {
                 String d = carga.replaceAll("[^0-9]", "");
                 if (!d.isEmpty() && d.length() <= 3) { ultimaPotencia = Integer.parseInt(d); ultimaPotenciaMs = System.currentTimeMillis(); }
             }
+            if (medidores != null && leerMedidor(prefijo, carga)) continue;   // 2.46
             if (prefijo.equals("SM")) {   // en recepción: señal S; al transmitir: potencia de salida
                 String d = carga.replaceAll("[^0-9]", "");
                 if (d.isEmpty()) continue;
@@ -2599,6 +2669,12 @@ public class ControlEmisora {
                 // tardasen en reflejar lo que se toca en la emisora).
                 long ultimoEnvio = 0, ultimoTx = 0, ultimoEstado = 0;
                 int turno = 0, idxMandos = 0, idxResto = 0, informes = 0;
+                // 2.46: los medidores tienen su propio turno, muchas veces por segundo (antes el S-meter era un mando más de la
+                // cola: le tocaba cada varios segundos, y al transmitir no se preguntaba nada; por eso iba a tirones)
+                final int tipoMed = directo == null ? 0 : tipoMedidores(emisoraActiva());
+                final int cadaMed = directo != null && emisoraActiva() != null && emisoraActiva().baudios >= 19200 ? 70 : 110;
+                long ultimoMedidor = 0, esperaMax = 1500;
+                int turnoMed = 0;
                 boolean tx = false;
                 boolean primeraRonda = directo != null;   // conexión directa: al conectar se preguntan todos los mandos de golpe
                 while (app.catConectado && miSesion == sesionCat) {
@@ -2617,7 +2693,7 @@ public class ControlEmisora {
                         ultimoGrupoPotenciaMs = ahora;
                         try { revisarGrupoPotencia(rig.getDouble("Freq"), rig.getInt("Mode")); } catch (Exception ignored) { }
                     }
-                    if (ahora - ultimoTx > 250) {
+                    if (ahora - ultimoTx > (tipoMed > 0 ? 60 : 250)) {   // con conexión directa el dato ya está leído: no cuesta nada
                         ultimoTx = ahora;
                         try { tx = rig.getInt("Tx") == PM_TX; } catch (Exception ignored) { tx = false; }
                         if (tx != emisoraTransmitiendo && !tx) {
@@ -2627,6 +2703,7 @@ public class ControlEmisora {
                             });
                         }
                         emisoraTransmitiendo = tx;
+                        if (tipoMed > 0) medidores.transmite(tx);
                     }
                     // Conexión directa, al conectar: todos los mandos de una vez (en tandas de 4), así la pestaña
                     // EMISORA se rellena en un momento en vez de ir mando a mando
@@ -2649,14 +2726,23 @@ public class ControlEmisora {
                         continue;
                     }
                     // Esperar la respuesta anterior (como mucho 1,5 s, por si la emisora no contesta)
-                    if (consultasPendientes > 0 && ahora - ultimoEnvio < 1500) { Thread.sleep(15); continue; }
-                    if (ahora - ultimoEnvio < 50) { Thread.sleep(15); continue; }   // sin saturar el cable
+                    if (consultasPendientes > 0 && ahora - ultimoEnvio < esperaMax) { Thread.sleep(tipoMed > 0 ? 5 : 15); continue; }
+                    if (tipoMed > 0 && consultaExtra == null && medidores.isShowing()
+                            && ahora - ultimoMedidor >= (panelCascada != null && panelCascada.isShowing() ? cadaMed * 2 : cadaMed)) {
+                        ultimoMedidor = ultimoEnvio = ahora;
+                        esperaMax = 400;   // si una respuesta se pierde, el medidor no se queda parado
+                        consultasPendientes = 1;
+                        directo.preguntaMedidor(preguntaMedidor(tipoMed, tx, turnoMed++));
+                        continue;
+                    }
+                    esperaMax = 1500;
+                    if (ahora - ultimoEnvio < 50) { Thread.sleep(tipoMed > 0 ? 5 : 15); continue; }   // sin saturar el cable
                     // Los mandos (AF, RF, PWR...) solo se leen mientras se ve la pestaña de la emisora. Y con la cascada
                     // abierta, despacio: si no, el cable va lleno y OmniRig tarda en leer la frecuencia (la cascada iba a tirones).
                     boolean seVenMandos = panelEmisoraActual != null && panelEmisoraActual.isShowing();
                     boolean conCascada = panelCascada != null && panelCascada.isShowing();
                     if (consultaExtra == null && !tx) {
-                        if (!seVenMandos) { Thread.sleep(200); continue; }
+                        if (!seVenMandos) { Thread.sleep(tipoMed > 0 ? 10 : 200); continue; }
                         if (conCascada && ahora - ultimoEnvio < 500) { Thread.sleep(20); continue; }
                     }
                     String orden;
@@ -2669,7 +2755,7 @@ public class ControlEmisora {
                             ultimoEnvio = ahora;
                             consultarEmisora(rig, "RM6;");
                         }
-                        Thread.sleep(100);   // al transmitir no se pregunta nada más
+                        Thread.sleep(tipoMed > 0 ? 10 : 100);   // al transmitir no se pregunta nada más
                         continue;
                     } else {
                         // Recepción: dos mandos (AF, PWR...), una tecla; y vuelta a empezar
@@ -2706,6 +2792,7 @@ public class ControlEmisora {
                 SwingUtilities.invokeLater(() -> {
                     if (medidorS != null) medidorS.setNivel(-1);
                     if (lblMedidorS != null) lblMedidorS.setText("—");
+                    if (medidores != null && miSesion == sesionCat) medidores.vaciar();
                 });
             }
         }, "LecturaEmisora");
