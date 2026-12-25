@@ -5526,7 +5526,7 @@ class Radioclub {
         }
         // El indicativo CB del socio va SIEMPRE a la lista BANDA CIUDADANA, no solo la primera vez
         // (antes, si el operador ya estaba, su CB nunca llegaba a la lista)
-        app.anadirOperadorCBAlDirectorio(d);
+        app.anadirOperadorCBAlDirectorio(conn, d);
         LibroGuardiaUI.ConfigApp.put("OPERADOR_FICHA_" + id + "_SOCIO", "1");
         try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM socios WHERE (? <> '' AND UPPER(ind_hf) = ?) OR (? <> '' AND UPPER(ind_cb) = ?)")) {
             ps.setString(1, d[0]); ps.setString(2, d[0]); ps.setString(3, d[1]); ps.setString(4, d[1]);

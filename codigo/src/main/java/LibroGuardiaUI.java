@@ -1558,13 +1558,21 @@ public class LibroGuardiaUI extends JFrame {
 
     /** Si el operador tiene indicativo de CB, se apunta en la lista BANDA CIUDADANA (sin borrar lo que ya hubiera). */
     void anadirOperadorCBAlDirectorio(String[] datos) {
+        try (Connection conn = DatabaseManager.conectar()) {
+            anadirOperadorCBAlDirectorio(conn, datos);
+        } catch (Exception ex) {
+            System.err.println("No se pudo añadir el indicativo CB del operador: " + ex.getMessage());
+        }
+    }
+
+    /** 2.50: con la conexión de quien llama (al sincronizar el radioclub, con otra conexión se esperaba a sí mismo 30 segundos y no se apuntaba). */
+    void anadirOperadorCBAlDirectorio(Connection conn, String[] datos) {
         if (datos == null || datos.length < 4) return;
         String cb = datos[1] == null ? "" : datos[1].trim().toUpperCase();
         if (cb.isEmpty()) return;
         String nombre = datos[2] == null ? "" : datos[2].trim().toUpperCase();
         String qth = datos[3] == null ? "" : datos[3].trim().toUpperCase();
-        try (Connection conn = DatabaseManager.conectar();
-             PreparedStatement ps = conn.prepareStatement(
+        try (PreparedStatement ps = conn.prepareStatement(
                      "INSERT INTO cb_directorio (indicativo, nombre, qth, eliminado, corte) VALUES (?, ?, ?, 0, 0) "
                              + "ON CONFLICT(indicativo, nombre, qth) DO UPDATE SET eliminado = 0")) {
             ps.setString(1, cb);
@@ -2815,7 +2823,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.49";
+    static final String VERSION_APP = "2.50";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -14358,6 +14366,7 @@ public class LibroGuardiaUI extends JFrame {
             synchronized (CANDADO) {   // leer y guardar de una vez: nadie se mete en medio
                 java.util.Properties props = cargar();
                 antes = props.getProperty(clave);
+                if (antes != null && antes.equals(valor == null ? "" : valor)) return;   // 2.50: si es lo que ya hay, no se vuelve a escribir el archivo entero
                 props.setProperty(clave, valor == null ? "" : valor);
                 guardar(props);
             }
@@ -14417,6 +14426,7 @@ public class LibroGuardiaUI extends JFrame {
             synchronized (CANDADO) {
                 java.util.Properties props = cargar();
                 antes = props.getProperty(clave);
+                if (String.valueOf(valor).equals(antes)) return;   // 2.50
                 props.setProperty(clave, String.valueOf(valor));
                 guardar(props);
             }
