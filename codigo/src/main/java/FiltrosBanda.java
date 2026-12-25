@@ -60,7 +60,7 @@ final class FiltrosBanda {
     private static long digitalesMs;
     private static boolean digitales;
     /** ¿Hay alguna ventana de FT8, WSPR o RTTY abierta? (se mira una vez por segundo) */
-    private static boolean conDigitales() {
+    static boolean conDigitales() {
         long ya = System.currentTimeMillis();
         if (ya - digitalesMs > 1000) {
             digitalesMs = ya;

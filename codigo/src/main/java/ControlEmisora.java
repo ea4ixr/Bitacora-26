@@ -2303,6 +2303,7 @@ public class ControlEmisora {
     private JLabel lblCtrlEstado;
 
     void procesarOrdenesCat(RigCat rig) {
+        if (barrido.enMarcha() && !ordenesCat.isEmpty() && !barrido.pararYEsperar()) return;   // 2.49: primero, que vuelva a su frecuencia
         java.util.function.Consumer<RigCat> orden;
         while ((orden = ordenesCat.poll()) != null) {
             try {
@@ -3444,6 +3445,7 @@ public class ControlEmisora {
 
     private static final double[][] SM_YAESU = {{0, 0}, {12, 1}, {27, 2}, {40, 3}, {55, 4}, {65, 5}, {80, 6}, {95, 7}, {112, 8}, {130, 9},
             {150, 10}, {172, 11}, {190, 12}, {220, 13}, {240, 14}, {255, 15}};   // S0..S9 y de 10 en 10 dB (tabla de Hamlib, FT-891)
+    static double senalYaesu(int v) { return tabla(SM_YAESU, v); }
     private static final double[][] PO_YAESU = {{0, 0}, {10, .8}, {50, 8}, {100, 26}, {150, 54}, {200, 92}, {250, 140}};
     private static final double[][] ROE_YAESU = {{12, 1}, {39, 1.35}, {65, 1.5}, {89, 2}, {242, 5}, {255, 5.1}};
     private static final double[][] COMP_YAESU = {{0, 0}, {40, 2.5}, {60, 5}, {85, 7.5}, {135, 10}, {150, 12.5}, {175, 15}, {195, 17.5}, {220, 20}};
@@ -3771,6 +3773,7 @@ public class ControlEmisora {
                         try { f = String.valueOf(rig.getDouble("Freq")); } catch (Exception ignored) { }
                         registroCat("Rig " + numeroRig + " según OmniRig: modelo=" + t + " · estado=" + e + " · frecuencia=" + f);
                     }
+                    if (directo != null && directo.barriendo()) { consultasPendientes = 0; Thread.sleep(30); continue; }   // 2.49
                     if (!leerMandosDeEmisora()) { Thread.sleep(300); continue; }
                     if ((slPotencias891 != null || lblPwr991 != null) && ahora - ultimoGrupoPotenciaMs > 1000) {   // 2.33
                         ultimoGrupoPotenciaMs = ahora;
@@ -6627,6 +6630,8 @@ public class ControlEmisora {
     private boolean estabaEnCB = false;
 
     /** Número de canal (1..40) de una frecuencia, o 0 si no es de ningún canal. */
+    static int canalCb(long hz) { return canalDeFrecuencia(hz); }
+    static long[] canalesCb() { return java.util.Arrays.stream(CANALES_CB_HZ).asLongStream().toArray(); }
     private static int canalDeFrecuencia(long hz) {
         for (int k = 0; k < CANALES_CB_HZ.length; k++) if (Math.abs(CANALES_CB_HZ[k] - hz) <= 1000) return k + 1;
         return 0;
@@ -6947,8 +6952,11 @@ public class ControlEmisora {
     }
 
     /** Crea el panel de la cascada (oculto hasta que se pulsa el botón "Cascada"). */
+    final Barrido barrido = new Barrido(this);   // 2.49
     LibroGuardiaUI.PanelCascada crearCascada() {
         panelCascada = new LibroGuardiaUI.PanelCascada();
+        panelCascada.barrido = barrido;
+        new javax.swing.Timer(200, e -> { if (panelCascada.isShowing()) barrido.alDia(); }).start();
         panelCascada.setAncho(LibroGuardiaUI.ConfigApp.getInt("CASCADA_ANCHO", 20) * 1000.0);
         panelCascada.alPinchar = this::irAFrecuenciaDesdeCascada;
         panelCascada.alDerecho = this::menuCalibrarCascada;
@@ -8413,26 +8421,28 @@ public class ControlEmisora {
 
     /** Pestaña con los 40 canales (8 x 5). */
     private JPanel crearPanelCanales() {
+        final boolean estrecho = LibroGuardiaUI.ANCHO_MAPA < 300;   // 2.49: en las pantallas cuadradas la frecuencia salía cortada
         JPanel p = new JPanel(new BorderLayout(0, 6));
         p.setBackground(new Color(15, 24, 38));
         p.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(app.TEMA_LINEA),
-                BorderFactory.createEmptyBorder(8, 8, 8, 8)));
+                estrecho ? BorderFactory.createEmptyBorder(8, 4, 8, 4) : BorderFactory.createEmptyBorder(8, 8, 8, 8)));
         JLabel tit = rotuloSeccion("40 CANALES  ·  pulsa uno para ir a esa frecuencia");
-        JPanel rejilla = new JPanel(new GridLayout(5, 8, 3, 3));
+        JPanel rejilla = new JPanel(new GridLayout(5, 8, estrecho ? 2 : 3, 3));
         rejilla.setOpaque(false);
         for (int k = 0; k < 40; k++) {
             int canal = k + 1;
             JButton b = new JButton("<html><center><b style='font-size:11px'>" + canal + "</b><br>"
-                    + "<span style='font-size:8px'>" + String.format(java.util.Locale.US, "%.3f", CANALES_CB_HZ[k] / 1e6)
+                    + "<span style='font-size:" + (estrecho ? 7 : 8) + "px'>" + String.format(java.util.Locale.US, "%.3f", CANALES_CB_HZ[k] / 1e6)
                     + "</span></center></html>");
             b.setUI(new BotonEmisoraUI());   // mismo estilo que bandas y modos: texto blanco, naranja el canal en uso
             b.setForeground(Color.WHITE);
             b.setFocusable(false);
             b.setMargin(new Insets(2, 0, 2, 0));
+            if (LibroGuardiaUI.PANTALLA_PEQUENA) b.setBorder(BorderFactory.createEmptyBorder());   // 2.49: todo el ancho para la frecuencia
             b.setToolTipText("Canal " + canal + ": " + String.format(java.util.Locale.US, "%.3f MHz", CANALES_CB_HZ[k] / 1e6)
                     + (canal == 9 ? " (emergencias)" : canal == 19 ? " (carretera)" : ""));
             if (canal == 9 || canal == 19) {
-                b.setBorder(BorderFactory.createLineBorder(new Color(216, 160, 48), 2));
+                b.setBorder(BorderFactory.createLineBorder(new Color(216, 160, 48), LibroGuardiaUI.PANTALLA_PEQUENA ? 1 : 2));
                 b.setBorderPainted(true);
             }
             b.addActionListener(e -> irACanal(canal));

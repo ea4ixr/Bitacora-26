@@ -648,6 +648,7 @@ final class RigDirecto implements RigCat {
 
     /** Cierra el puerto (al desconectar el CAT). */
     void cerrar() {
+        if (barriendo) { pararBarrido(); try { for (int i = 0; i < 40 && barriendo; i++) Thread.sleep(20); } catch (InterruptedException ignored) { } }   // 2.49: que vuelva a su frecuencia
         parar = true;
         if (actual == this) actual = null;
         if (avisando) try { avisando = false; puerto.escribir("AI0;"); Thread.sleep(80); } catch (Exception ignored) { }   // 2.47: la emisora se queda como estaba
@@ -660,6 +661,7 @@ final class RigDirecto implements RigCat {
         int vuelta = 0;
         while (!parar && puerto.vivo()) {
             try {
+                if (barriendo) { Thread.sleep(30); continue; }   // 2.49: el cable, entero para el barrido
                 // Si se acaba de mandar algo, se espera un poco: así no se pisan las órdenes
                 if (System.currentTimeMillis() - ultimaEscrituraMs < 60) { Thread.sleep(20); continue; }
                 int v = vuelta++;
@@ -785,6 +787,7 @@ final class RigDirecto implements RigCat {
             if (yaesu && r.startsWith("OI")) { leerOi(r); continue; }   // 2.46
             if (yaesu && r.startsWith("AI")) { if (avisando && r.equals("AI0;")) escribir("AI1;"); continue; }   // 2.47
             if (yaesu && r.length() == 4 && r.startsWith("TX")) tx = r.charAt(2) != '0';
+            if (barriendo) medidaDelBarrido(r);   // 2.49
             if (pf.txPorTq && r.length() == 4 && r.startsWith("TQ")) { tx = r.charAt(2) == '1'; continue; }
             if (yaesu && pf.sondeoSplit && r.length() == 4) {
                 char c = r.charAt(2);
@@ -806,6 +809,134 @@ final class RigDirecto implements RigCat {
             try { oyente.accept(r); } catch (Throwable ex) { System.err.println("[CAT directo] " + ex); }
         }
         mirarNovedad();
+    }
+
+    // ---------------- 2.49: barrer la banda con el medidor S ----------------
+    /** Mientras barre, nadie más le pregunta ni le manda nada a la emisora. */
+    private volatile boolean barriendo = false, dejarBarrido = false;
+    private final Object medida = new Object();
+    private int medidaS = -1;
+    private String medidaAgc;
+
+    boolean barriendo() { return barriendo; }
+    void pararBarrido() { dejarBarrido = true; }
+    /** ¿Dice la señal por el cable? (las Yaesu de estado, no) */
+    boolean puedeBarrer() { return fam != Familia.YAESU_ESTADO && !pf.ft847; }
+
+    private void medido(int v) { synchronized (medida) { medidaS = v; medida.notifyAll(); } }
+    private void medidaDelBarrido(String r) {
+        if (r.startsWith("SM")) {
+            String d = r.replaceAll("[^0-9]", "");
+            if (yaesu && d.length() == 4) d = d.substring(1);   // SM0nnn
+            else if (!yaesu && d.length() == 5) d = d.substring(1);   // SM0nnnn (TS-480, TS-590, TS-2000…)
+            if (!d.isEmpty()) medido(Integer.parseInt(d));
+        } else if (yaesu && r.startsWith("GT")) synchronized (medida) { medidaAgc = r; medida.notifyAll(); }
+    }
+
+    /** Lo que ha contestado, en unidades S: 0 a 9 y, de ahí para arriba, 1 por cada 10 dB. */
+    private double unidadesS(int v) {
+        return switch (fam) {
+            case YAESU -> ControlEmisora.senalYaesu(v);
+            case ICOM -> v <= 120 ? v * 9 / 120.0 : 9 + (v - 120) * 6 / 121.0;      // 0120 = S9, 0241 = S9+60
+            case YAESU_817 -> v & 15;
+            default -> {
+                int tope = tipo.contains("TS-480") ? 20 : tipo.contains("TS-890") ? 70 : 30;
+                double x = v * 30.0 / tope;
+                yield x <= 15 ? x * 9 / 15 : 9 + (x - 15) * 6 / 15;
+            }
+        };
+    }
+
+    interface PuntoBarrido { void es(int i, double s); }
+
+    /**
+     * Pasa por esas frecuencias apuntando la señal de cada una y vuelve a la de antes. Corre en el hilo que la llama.
+     * Devuelve null si ha llegado al final o, si no, por qué se ha parado. Con el PTT pulsado se para y vuelve al soltarlo.
+     */
+    String barrer(long[] lista, PuntoBarrido punto) throws InterruptedException {
+        if (tx) return "Está transmitiendo";
+        final long antes = getInt("Freq");
+        if (barriendo || antes <= 0) return "Ahora no se puede";
+        dejarBarrido = false;
+        barriendo = true;
+        String agc = null;
+        int fallos = 0;
+        try {
+            Thread.sleep(120);      // que acabe de contestar a lo de antes
+            if (yaesu) agc = agcRapido();
+            for (int i = 0; i < lista.length; i++) {
+                if (dejarBarrido || parar) return "Parado";
+                irPara(lista[i]);
+                Thread.sleep(i == 0 ? 150 : switch (fam) { case YAESU, KENWOOD -> 32; case ICOM -> 45; default -> 20; });
+                int v = medirS(i);
+                if (tx) return "Has pulsado el PTT";
+                if (v < 0) { if (++fallos >= 4) return "La emisora no dice la señal"; } else fallos = 0;
+                punto.es(i, v < 0 ? Double.NaN : unidadesS(v));
+            }
+            return null;
+        } finally {
+            if (tx) {      // con el PTT pulsado no se mueve nada: al soltarlo
+                final String a = agc;
+                Thread t = new Thread(() -> { try { while (tx && !parar) Thread.sleep(60); Thread.sleep(80); volver(antes, a); } catch (Exception ignored) { } }, "VolverBarrido");
+                t.setDaemon(true);
+                t.start();
+            } else volver(antes, agc);
+            barriendo = false;
+        }
+    }
+
+    private void volver(long hz, String agc) throws InterruptedException {
+        for (int k = 0; k < 2; k++) { irPara(hz); Thread.sleep(40); }      // dos veces: que no se quede en otra
+        if (agc != null) escribir(agc);
+        if (!binario) escribir(yaesu ? "IF;TX;" : "IF;");
+        Thread.sleep(60);
+    }
+    private void irPara(long hz) {
+        if (binario) { put("Freq", (int) hz); return; }
+        try { puerto.escribir(ordenFrecuencia(fam == Familia.KENWOOD ? vfoB ? "FB" : "FA" : !pf.sondeoSplit || !vfoB ? "FA" : "FB", hz)); }
+        catch (Exception e) { throw new IllegalStateException("no se puede escribir en el puerto de la emisora: " + e.getMessage()); }
+    }
+
+    /** El AGC, rápido mientras barre (con el lento, una señal fuerte tapa a las de al lado). Devuelve la orden para dejarlo como estaba. */
+    private String agcRapido() throws InterruptedException {
+        synchronized (medida) {
+            medidaAgc = null;
+            preguntaMedidor("GT0;");
+            if (medidaAgc == null) medida.wait(250);
+            if (medidaAgc == null || !medidaAgc.matches("GT0[2-6];")) return null;      // apagado, ya rápido o no se sabe: no se toca
+            preguntaMedidor("GT01;");
+            return medidaAgc.charAt(3) >= '4' ? "GT04;" : medidaAgc;      // 4, 5 y 6 = automático
+        }
+    }
+
+    /** La señal en la frecuencia en la que está (-1 = no contesta). De paso mira si transmite. */
+    private int medirS(int turno) throws InterruptedException {
+        if (fam == Familia.YAESU_817) synchronized (cerrojoViejo) {
+            if (turno % 6 == 5) {
+                synchronized (bytes) { bytes.reset(); }
+                escribirBytes(new byte[]{0, 0, 0, 0, (byte) 0xF7});
+                byte[] t = esperarBytes(1, 200);
+                if (t.length >= 1) tx = pf.txLectura == 1 ? (t[t.length - 1] & 0xFF) != 0xFF : (t[t.length - 1] & 0x80) == 0;
+            }
+            synchronized (bytes) { bytes.reset(); }
+            escribirBytes(new byte[]{0, 0, 0, 0, (byte) 0xE7});
+            byte[] r = esperarBytes(1, 200);
+            return r.length < 1 ? -1 : r[r.length - 1] & 15;
+        }
+        for (int k = 0; k < 2; k++) synchronized (medida) {
+            medidaS = -1;
+            if (fam == Familia.ICOM) { civ(0x15, 0x02); if (pf.leeTxIcom && turno % 5 == 4) civ(0x1C, 0x00); }
+            else if (yaesu) preguntaMedidor((pf.dosReceptores && vfoB ? "SM1;" : "SM0;") + "TX;");
+            else preguntaMedidor((tipo.contains("TS-870") || tipo.contains("TS-570") || tipo.contains("TS-850") || tipo.contains("TS-450") || tipo.contains("TS-690") || tipo.contains("TS-50") ? "SM;" : "SM0;")
+                    + (turno % 4 == 3 ? pf.txPorTq ? "TQ;" : "IF;" : ""));
+            for (long fin = System.currentTimeMillis() + 220; medidaS < 0; ) {
+                long q = fin - System.currentTimeMillis();
+                if (q <= 0) break;
+                medida.wait(q);
+            }
+            if (medidaS >= 0) return medidaS;
+        }
+        return -1;
     }
 
     // ---------------- 2.47: el dial, al instante ----------------
@@ -842,6 +973,7 @@ final class RigDirecto implements RigCat {
     private volatile long estadoPedidoMs = 0;
     private void pedirEstado() {
         long t = System.currentTimeMillis();
+        if (barriendo) return;   // 2.49: la frecuencia la está moviendo el barrido
         movidoMs = t;
         if (t - estadoPedidoMs < 40) return;
         estadoPedidoMs = t;
@@ -932,6 +1064,8 @@ final class RigDirecto implements RigCat {
             } else if (cmd == 0x1C && datos >= 2 && (t[5] & 0xFF) == 0x00) {
                 tx = (t[6] & 0xFF) != 0;
             }
+            else if (cmd == 0x15 && datos >= 3 && (t[5] & 0xFF) == 0x02 && barriendo)   // 2.49: medidor S (0000 a 0255)
+                medido(((t[6] >> 4 & 15) * 10 + (t[6] & 15)) * 100 + (t[7] >> 4 & 15) * 10 + (t[7] & 15));
             else if (cmd == 0x27 && datos >= 4 && (t[5] & 0xFF) == 0x00) EspectroIcom.trama(t);   // 2.24: espectro para la cascada
         } catch (RuntimeException ignored) { }
     }

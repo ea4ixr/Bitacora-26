@@ -4347,6 +4347,7 @@ public class LibroGuardiaUI extends JFrame {
     private void leerEmisoraUnaVez(RigCat rigVivo) throws InterruptedException {
         // CONTROL: primero se envían las órdenes pendientes (botones de "Control emisora")
         cat.procesarOrdenesCat(rigVivo);
+        if (cat.barrido.enMarcha()) { Thread.sleep(50); return; }   // 2.49: mientras barre la banda, la pantalla se queda en su frecuencia
 
         double freqHz = rigVivo.getDouble("Freq");
         cat.ultimaFreqCatHz = Math.round(freqHz);
@@ -12798,6 +12799,7 @@ public class LibroGuardiaUI extends JFrame {
         private volatile String pie = "";
         private Point raton;
         java.util.function.LongConsumer alPinchar;
+        Barrido barrido;                            // 2.49: toda la banda en una pasada, en el sitio de la cascada
         java.util.function.IntConsumer alRueda;     // rueda: mover la frecuencia (como el dial)
         java.util.function.IntConsumer alZoom;      // Ctrl + rueda: acercar / alejar
 
@@ -12816,6 +12818,7 @@ public class LibroGuardiaUI extends JFrame {
                 }
                 @Override public void mousePressed(MouseEvent e) {
                     if (e.getY() < getHeight() - 6) {
+                        if (barrido != null && barrido.seVe()) return;
                         if (SwingUtilities.isLeftMouseButton(e) && ventanaAudio == null) {   // con el audio no hay nada más que ver a los lados
                             arrastrandoVista = true;
                             seMovioVista = false;
@@ -12860,6 +12863,7 @@ public class LibroGuardiaUI extends JFrame {
                 }
                 @Override public void mouseExited(MouseEvent e) { raton = null; repaint(); }
                 @Override public void mouseClicked(MouseEvent e) {
+                    if (barrido != null && barrido.seVe()) { if (SwingUtilities.isLeftMouseButton(e) && e.getY() < getHeight() - 6) barrido.pinchar(e.getPoint(), anchoUtil()); return; }
                     if (SwingUtilities.isRightMouseButton(e) && ventanaAudio != null) return;   // calibrar y centrar son del RTL-SDR
                     if (SwingUtilities.isRightMouseButton(e) && centroHz > 0 && alDerecho != null) { alDerecho.accept(e, hzEnX(e.getX())); return; }
                     if (!SwingUtilities.isLeftMouseButton(e) || centroHz <= 0 || alPinchar == null) return;
@@ -12873,7 +12877,7 @@ public class LibroGuardiaUI extends JFrame {
             addMouseMotionListener(m);
             addMouseWheelListener(e -> {
                 int giro = -e.getWheelRotation();   // hacia arriba = subir
-                if (giro == 0) return;
+                if (giro == 0 || barrido != null && barrido.enMarcha()) return;
                 if (e.isControlDown()) { if (alZoom != null && ventanaAudio == null) alZoom.accept(giro); }
                 else if (alRueda != null) alRueda.accept(giro);
             });
@@ -12913,8 +12917,13 @@ public class LibroGuardiaUI extends JFrame {
                 botonAviso.addActionListener(e -> { if (accionBotonAviso != null) accionBotonAviso.run(); });
                 add(botonAviso);
             }
-            botonAviso.setVisible(texto != null);
+            botonAviso.setVisible(texto != null && (barrido == null || !barrido.seVe()));
             if (texto != null) botonAviso.setText(texto);
+            repaint();
+        }
+        /** 2.49: el barrido tapa la cascada (o la deja ver otra vez, con su botón si lo tenía). */
+        void alTapar() {
+            if (botonAviso.getParent() != null) botonAviso.setVisible(accionBotonAviso != null && !barrido.seVe());
             repaint();
         }
         void setPie(String t) { pie = t == null ? "" : t; }
@@ -12933,6 +12942,7 @@ public class LibroGuardiaUI extends JFrame {
         /** ruido: el nivel del ruido de fondo, si se sabe (el audio); si no, se calcula con la propia línea. */
         void nuevaLinea(float[] db, float ruido) {
             ultimaLineaMs = System.currentTimeMillis();
+            if (barrido != null && barrido.enMarcha()) return;   // 2.49: la emisora está pasando por toda la banda
             // Justo después de cambiar de frecuencia aún llegan líneas tomadas antes del cambio: se saltan para
             // que no se pinten descolocadas (desplazadas a la nueva frecuencia sin serlo)
             if (cambioCentroNs != 0 && System.nanoTime() - cambioCentroNs < 200_000_000L) return;
@@ -13021,6 +13031,11 @@ public class LibroGuardiaUI extends JFrame {
             int ySp = y0, yEsc = y0 + altoEsp(), yCas = yEsc + ALTO_ESCALA;
             int altoCas = Math.max(10, getHeight() - altoEsp() - ALTO_ESCALA - ALTO_PIE - 2);
             int yPie = yCas + altoCas;
+            if (barrido != null && barrido.seVe()) {   // 2.49
+                barrido.pintar(g, x0, w, ySp, yEsc, yCas, yPie, raton);
+                g.dispose();
+                return;
+            }
             // Espectro
             g.setColor(new Color(30, 42, 62));
             for (int k = 1; k < 4; k++) g.drawLine(x0, ySp + k * altoEsp() / 4, x0 + w, ySp + k * altoEsp() / 4);
