@@ -2362,6 +2362,8 @@ public class ControlEmisora {
     /** Modelo de emisora que dice OmniRig (por ejemplo "TS-870"). Se lee una vez al conectar. */
     private volatile String modeloRig = null;
     private volatile String modoActualCtrl = "";
+    /** 2.51: el modo con el que se han preparado los mandos del filtro: como modoActualCtrl, pero también «DATA», «DATA-L» y «CW-R». */
+    private volatile String modoFiltros = "";
     private JToggleButton tgSplit, tgRit, tgXit;
 
     /** Lee VFO, split, RIT y XIT para mostrarlos en el panel de control. */
@@ -2400,8 +2402,10 @@ public class ControlEmisora {
                 spOffsetRit.setValue(fOff);
                 actualizandoOffsetDesdeEmisora = false;
             }
-            if (!m.equals(modoActualCtrl)) {
+            String mf = m.isEmpty() ? nombreModo(modo) : m;   // 2.51
+            if (!m.equals(modoActualCtrl) || !mf.equals(modoFiltros)) {
                 modoActualCtrl = m;
+                modoFiltros = mf;
                 cargarFiltrosSegunModo();
             }
         });
@@ -2475,6 +2479,7 @@ public class ControlEmisora {
     /** Mando deslizante para Icom (orden 14 xx + nivel). La emisora no lo devuelve: marca lo que se envía. */
     private JPanel mandoIcom(String nombre, String ayuda, String modelo, int sub, int inicial, java.util.function.IntFunction<String> texto) {
         JSlider sl = new JSlider(0, 255, inicial);
+        sl.putClientProperty(TEXTO_BARRA, texto);   // 2.51
         if ("PWR".equals(nombre)) slPotencia = sl;   // 2.04: ACOPLAR baja y devuelve la potencia
         JLabel valor = new JLabel(texto.apply(inicial));
         sl.setToolTipText(ayuda);
@@ -3302,6 +3307,12 @@ public class ControlEmisora {
         });
     }
 
+    /** 2.51: en datos, al entrar, el filtro de fábrica (500 Hz) se ha abierto a 3.000 Hz; o no, y queda apuntado. */
+    void filtroDeDatosAbierto(boolean si, String tiene) {
+        registroCat("Filtro en datos: " + (si ? "abierto a 3.000 Hz" : "no se ha abierto (SH0" + tiene + ")"));
+        if (si) SwingUtilities.invokeLater(() -> decirEstado("Datos: filtro abierto a 3.000 Hz", true));
+    }
+
     private boolean avisoAnchoPuesto = false;
     /** El WIDTH no hace caso ni a la segunda: es un fallo de la propia FT-891, y se arregla pulsando A/B dos veces. */
     void anchoClavado(String pedido) {
@@ -4053,8 +4064,8 @@ public class ControlEmisora {
     /** Lo que deja pasar la emisora según los mandos de la pestaña, en hercios de sonido. */
     private GraficoFiltro.Datos datosDelFiltro(JSlider movido) {
         String mando = textoDeFila(movido, BorderLayout.WEST), valor = textoDeFila(movido, BorderLayout.EAST);
-        boolean cw = "CW".equals(modoActualCtrl), ssb = modoEsSsb();
-        double lo = 200, hi = 2900;   // AM, FM y datos: el ancho no se ajusta con estos mandos
+        boolean cw = "CW".equals(modoActualCtrl), ssb = modoEsSsb(), datos = modoFiltros.startsWith("DATA");
+        double lo = 200, hi = 2900;   // AM y FM: el ancho no se ajusta con estos mandos
         String izq = "", der = "";
         JSlider pitch = mandoDelFiltro.get("PITCH"), ancho = mandoDelFiltro.get("WIDTH"), shift = mandoDelFiltro.get("SHIFT");
         double tono = pitch != null && Boolean.TRUE.equals(pitch.getClientProperty("tocado")) ? 300 + pitch.getValue() * 10 : 700;
@@ -4072,8 +4083,8 @@ public class ControlEmisora {
                 if (a >= 0 && a < t.length) w = t[a];
                 if (shift != null) sh = shift.getValue() * 20;
             }
-            if (cw || ssb) {
-                if (w <= 0) w = cw ? 500 : 2400;   // «normal»: el de fábrica
+            if (cw || ssb || datos) {   // 2.51: en datos, el filtro va alrededor de 1500 Hz
+                if (w <= 0) w = cw || datos ? 500 : 2400;   // «normal»: el de fábrica
                 double centro = (cw ? tono : 1500) + sh;
                 lo = centro - w / 2;
                 hi = centro + w / 2;
@@ -4100,6 +4111,7 @@ public class ControlEmisora {
                               java.util.function.IntFunction<String> orden,
                               java.util.function.Function<String, Integer> leer) {
         JSlider sl = new JSlider(min, max, min);
+        sl.putClientProperty(TEXTO_BARRA, texto);   // 2.51
         if ("PWR".equals(nombre)) slPotencia = sl;   // 2.04: ACOPLAR baja y devuelve la potencia
         JLabel valor = new JLabel("—");
         sl.setToolTipText(ayuda);
@@ -4158,6 +4170,7 @@ public class ControlEmisora {
         envio.setRepeats(false);
         for (JSlider sl : new JSlider[]{in, out}) {
             JLabel valor = sl == in ? vIn : vOut;
+            sl.putClientProperty(TEXTO_BARRA, pct);   // 2.51
             sl.addChangeListener(e -> {
                 valor.setText(pct.apply(sl.getValue()));
                 if (actualizandoDesdeEmisora) return;   // lo ha movido la emisora: no se reenvía
@@ -4287,6 +4300,28 @@ public class ControlEmisora {
     /** Modo para FT8: el de datos en las Yaesu que lo tienen (el USB de datos); en las demás, USB. */
     static int modoParaDatos(EmisoraConfig e) { return e != null && (e.es891() || yaesuCompleta(e.modelo) || e.modelo.contains("FTX-1")) ? MODO_DATOS : MODO_USB; }
 
+    private boolean enDatos() { return app.catConectado && (modoCrudo == RigDirecto.PM_DIG_U || modoCrudo == RigDirecto.PM_DIG_L); }
+
+    /**
+     * 2.51: lo que pone el rótulo del modo cuando la emisora está en uno que no es del contacto: datos en las Yaesu, FSK en las Kenwood y RTTY en
+     * las Icom. «» = vale el del contacto. Antes se quedaba el último de fonía: en FT8 en 40 m ponía «LSB» (visto con la FT-891 de Javier).
+     */
+    String rotuloDeDatos() {
+        if (!enDatos()) return "";
+        EmisoraConfig e = emisoraActiva();
+        boolean abajo = modoCrudo == RigDirecto.PM_DIG_L;
+        if (e != null && esIcom(e.modelo)) return "RTTY";
+        if (e != null && e.modelo.contains("Kenwood")) return abajo ? "FSK" : "FSK-R";
+        RigDirecto d = RigDirecto.actual;
+        return d != null && d.enRtty ? "RTTY" : nombreModo(modoCrudo);
+    }
+
+    /** 2.51: el modo que usan las cascadas para colocar cada señal: el del contacto o, con la emisora en datos, USB (en DATA-L, LSB). */
+    private String modoDeCascada() {
+        if (enDatos()) return modoCrudo == RigDirecto.PM_DIG_L ? "LSB" : "USB";
+        return app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString();
+    }
+
     int modoDeAhora() {
         if (app.catConectado && modoCrudo != 0 && !nombreModo(modoCrudo).isEmpty()) return modoCrudo;
         Object m = app.cbModo.getSelectedItem();
@@ -4297,7 +4332,8 @@ public class ControlEmisora {
     /** ¿Está ya la emisora en ese modo, y la pestaña con sus filtros? */
     boolean modoPuesto(int codigo) {
         String n = app.convertirModoOmniRig(codigo);
-        if (n.isEmpty()) return modoCrudo == codigo || app.convertirModoOmniRig(modoCrudo).isEmpty();   // los de datos no se leen igual en todas
+        if (n.isEmpty()) return (modoCrudo == codigo || app.convertirModoOmniRig(modoCrudo).isEmpty())   // los de datos no se leen igual en todas
+                && (!panelEs891 || panelControlEmisora == null || !panelControlEmisora.isShowing() || modoFiltros.equals(nombreModo(modoCrudo)));   // 2.51: con sus filtros
         return n.equals(app.convertirModoOmniRig(modoCrudo)) && (panelControlEmisora == null || !panelControlEmisora.isShowing() || n.equals(modoActualCtrl));
     }
 
@@ -4329,6 +4365,7 @@ public class ControlEmisora {
     boolean esFiltroHi(JSlider s) { return s == slHi; }
     /** Kenwood en fonía: LO y HI son los dos cortes («200 Hz a 2.600 Hz»), no ancho y desplazamiento. */
     boolean filtroDeCortes() { return slLo != null && !panelEs891 && !"CW".equals(modoActualCtrl); }
+    boolean filtroDeCortes(int modo) { return slLo != null && !panelEs891 && !nombreModo(modo).startsWith("CW"); }   // 2.51
     /** A las Icom no se les preguntan los mandos: solo se sabe lo que se ha movido desde aquí. */
     boolean seSabe(JComponent c) {
         EmisoraConfig e = emisoraActiva();
@@ -4466,6 +4503,7 @@ public class ControlEmisora {
         lblHiNombre.setText(cw ? "SHIFT" : "HI");
         if (panelEs891) {   // FT-891: ancho (WIDTH) y desplazamiento (SHIFT) en SSB y CW
             boolean ssb = "USB".equals(modoActualCtrl) || "LSB".equals(modoActualCtrl);
+            cw |= modoActualCtrl.isEmpty() && !modoFiltros.isEmpty();   // 2.51: en datos, RTTY y CW-R son los mismos anchos que en CW
             valoresLo = cw ? FT891_CW_ANCHO : ssb ? FT891_SSB_ANCHO : new int[0];
             valoresHi = (cw || ssb) ? FT891_SHIFT : new int[0];
             lblLoNombre.setText("WIDTH");
@@ -4502,7 +4540,7 @@ public class ControlEmisora {
             if (panelEs891) {
                 if (esLo) {
                     // Primero estrecho/ancho (NA) y luego el ancho (SH): como lo hace la propia emisora
-                    boolean estrecho = hz <= (cw ? 500 : 1800);
+                    boolean estrecho = hz <= (vals == FT891_CW_ANCHO ? 500 : 1800);
                     ordenDirecta("WIDTH " + hzTexto(hz), "NA0" + (estrecho ? 1 : 0) + ";");
                     ordenDirecta("WIDTH " + hzTexto(hz), String.format("SH01%02d;", idx + 1));
                     filtrosBanda.anchoMandado(String.format("1%02d", idx + 1));   // 2.49: a ver si hace caso
@@ -4639,6 +4677,7 @@ public class ControlEmisora {
         for (int i = 0; i < 3; i++) {
             final int k = i;
             JSlider sl = new JSlider(5, max[i], 5);
+            sl.putClientProperty(TEXTO_BARRA, (java.util.function.IntFunction<String>) v -> v + " W");   // 2.51
             sls[i] = sl;
             JLabel valor = new JLabel("—");
             sl.setToolTipText(ayudas[i] + " · ahora: HF");
@@ -4755,10 +4794,47 @@ public class ControlEmisora {
             2400, 2500, 2600, 2700, 2800, 2900, 3000, 3200};
     private static final int[] FT991_ANCHO_CW = {0, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500, 800, 1200, 1400, 1700, 2000, 2400, 3000};
 
-    private int[] anchosYaesu() {
-        if (panelModelo.contains("991")) return modoEsSsb() ? FT991_ANCHO_SSB : FT991_ANCHO_CW;
-        return modoEsSsb() ? FTDX10_ANCHO_SSB : FTDX10_ANCHO_CW;
+    private int[] anchosYaesu() { return anchosYaesu(modoEsSsb()); }
+    private int[] anchosYaesu(boolean ssb) {
+        if (panelModelo.contains("991")) return ssb ? FT991_ANCHO_SSB : FT991_ANCHO_CW;
+        return ssb ? FTDX10_ANCHO_SSB : FTDX10_ANCHO_CW;
     }
+
+    // ============= 2.51: CAMBIAR A MANO UN AJUSTE GUARDADO, SIN MOVER LA EMISORA =============
+    private static final String TEXTO_BARRA = "b26.textoBarra";
+    /** Hasta dónde llega una barra en un modo, cómo se escribe cada valor y, si es un ancho de filtro, a cuántos hercios equivale. */
+    record Escala(int min, int max, java.util.function.IntFunction<String> texto, int[] hz) { }
+
+    /** La escala de esa barra cuando la emisora está en «modo» (los filtros cambian con él), o null si en ese modo no se usa. */
+    Escala escalaDe(JSlider s, int modo) {
+        String n = nombreModo(modo);
+        boolean ssb = n.equals("LSB") || n.equals("USB"), sinAncho = n.equals("AM") || n.equals("FM"), cw = n.startsWith("CW");
+        if (s == slLo || s == slHi) {
+            boolean lo = s == slLo;
+            int[] v;
+            if (panelEs891) v = sinAncho ? new int[0] : lo ? ssb ? FT891_SSB_ANCHO : FT891_CW_ANCHO : FT891_SHIFT;
+            else if (cw) v = lo ? CW_WIDTH : panelEs570 ? new int[0] : CW_SHIFT;
+            else v = ssb || n.equals("AM") ? lo ? SSB_LO : SSB_HI : new int[0];
+            return v.length == 0 ? null : new Escala(0, v.length - 1, i -> panelEs891 && !lo ? textoShift(v[i]) : hzTexto(v[i]), panelEs891 && lo ? v : null);
+        }
+        if (s == slAnchoYaesu) {
+            int[] v = anchosYaesu(ssb);
+            return sinAncho ? null : new Escala(0, v.length - 1, i -> i == 0 ? "normal" : v[i] + " Hz", v);
+        }
+        @SuppressWarnings("unchecked")
+        java.util.function.IntFunction<String> t = (java.util.function.IntFunction<String>) s.getClientProperty(TEXTO_BARRA);
+        return t == null ? null : new Escala(s.getMinimum(), s.getMaximum(), t, null);
+    }
+
+    /** Cómo se llama esa barra en un modo (en las Kenwood, LO y HI en fonía y WIDTH y SHIFT en CW). */
+    String nombreDeBarra(JSlider s, int modo) {
+        if (s != slLo && s != slHi) return textoDeFila(s, BorderLayout.WEST);
+        boolean lo = s == slLo;
+        return panelEs891 || nombreModo(modo).startsWith("CW") ? lo ? "WIDTH" : "SHIFT" : lo ? "LO" : "HI";
+    }
+
+    /** Kenwood: en fonía son dos cortes y en CW, ancho y tono: no se puede pasar de uno a otro. */
+    boolean filtrosDistintos(int unModo, int otroModo) { return slLo != null && !panelEs891 && nombreModo(unModo).startsWith("CW") != nombreModo(otroModo).startsWith("CW"); }
 
     private String textoAnchoYaesu(int i) {
         if (modoSinAncho()) return "—";
@@ -6627,8 +6703,9 @@ public class ControlEmisora {
             en.getValue().setSelected(en.getKey().equals(banda));
             en.getValue().setEnabled(comboContiene(app.cbBanda, en.getKey()));
         }
+        boolean conSuModo = rotuloDeDatos().isEmpty();   // 2.51: en datos no se enciende el último de fonía
         for (Map.Entry<String, AbstractButton> en : botonesModo.entrySet()) {
-            en.getValue().setSelected(en.getKey().equals(modo));
+            en.getValue().setSelected(conSuModo && en.getKey().equals(modo));
             en.getValue().setEnabled(comboContiene(app.cbModo, en.getKey()));
         }
         if (grupoVfo != null) grupoVfo.ver(app.catConectado || reconectandoCat);   // 2.43
@@ -7062,7 +7139,7 @@ public class ControlEmisora {
                 SwingUtilities.invokeLater(() -> {
                     audioFallos = 0;
                     long dial = dialHz();
-                    String modo = app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString().toUpperCase();
+                    String modo = modoDeCascada().toUpperCase();
                     if (dial > 0) visorAudio.linea(db, ruido, modo, dial);
                     if (!cascadaConAudio()) return;
                     double[] v = ventanaAudio(modo, dial);
@@ -7110,7 +7187,7 @@ public class ControlEmisora {
             if ("EMISORA".equals(fuenteEnMarcha)) {
                 long hzE = dialHz();
                 panelCascada.setCentro(hzE > 0 ? hzE : 0);
-                panelCascada.setModo(app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString());
+                panelCascada.setModo(modoDeCascada());
                 long ahoraMs = System.currentTimeMillis();
                 boolean llega = ahoraMs - EspectroIcom.ultimaTramaMs < 3000;
                 // No llega nada: se vuelve a pedir cada 4 s (por ejemplo, si el CAT se ha conectado después de abrir la cascada)
@@ -7167,7 +7244,7 @@ public class ControlEmisora {
                 colaLineasCascada.clear();   // salto grande: lo de la frecuencia anterior ya no vale (al girar el dial poco a poco, sí)
             ultimoCentroCascada = hz;
             panelCascada.setCentro(hz > 0 ? hz : 0);
-            String modoCas = app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString();
+            String modoCas = modoDeCascada();
             panelCascada.setModo(modoCas);
             if (cascadaConAudio()) panelCascada.setVentanaAudio(ventanaAudio(modoCas.toUpperCase(), hz));   // 2.46
             LibroGuardiaUI.LectorRtlTcp.ajusteHz = ajusteCascada(modoCas);
@@ -7206,7 +7283,7 @@ public class ControlEmisora {
 
     /** Botón derecho en la cascada: "la portadora de esta señal está aquí" (calibrar) o quitar la calibración. */
     private void menuCalibrarCascada(MouseEvent e, long hzRaton) {
-        String modo = app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString().trim().toUpperCase();
+        String modo = modoDeCascada().trim().toUpperCase();
         long centro = dialHz();
         if (modo.isEmpty() || centro <= 0) return;
         JPopupMenu menu = new JPopupMenu();

@@ -6,6 +6,7 @@ import java.util.*;
  * La FT-891 cambia algunos filtros al cambiar de banda. Aquí se apunta cómo deja cada uno el usuario (WIDTH, NAR, SHIFT y N.R.) en cada
  * banda y modo y, al volver a ella, si la emisora los ha cambiado se le mandan otra vez.
  * Solo en LSB, USB y CW, y nunca con DIGITALES o RTTY abiertos (ahí el ancho lo pone cada uno para eso). Corre en el hilo que lee la emisora.
+ * 2.51: y en datos, abre el filtro (mira más abajo).
  */
 final class FiltrosBanda {
     static final String CLAVE = "FILTROS_RECORDAR";
@@ -43,6 +44,8 @@ final class FiltrosBanda {
         candidato = anchoPedido = null;
         anchoArreglando = esperando = false;
         reciente = true;
+        sitioDatos = "";
+        faseDatos = 0;
         leido.clear();
         guardados.clear();
         if (emisora.isEmpty()) return;
@@ -72,7 +75,8 @@ final class FiltrosBanda {
     }
 
     /** Un ajuste de un toque va a poner sus filtros: durante ese rato no se mandan los recordados, y luego vale lo que haya quedado. */
-    synchronized void valeLoDeAhora(int ms) {
+    synchronized void valeLoDeAhora(int ms, boolean traeAncho) {
+        if (traeAncho) sitioDatos = null;      // 2.51: también en datos
         ignorar = System.currentTimeMillis() + ms;
         reciente = true;
         sitio = "";
@@ -86,8 +90,10 @@ final class FiltrosBanda {
             anchoMs = ya + 60_000;      // hasta que conteste
             return "SH0;";
         }
-        if (!encendido() || hz <= 0) { sitio = ""; fase = 0; return null; }
         String banda = hz >= 26_500_000 && hz < 28_000_000 ? "CB" : cat.bandaDe(hz), m = modo(modo);
+        String enDatos = hz <= 0 ? null : siguienteEnDatos(ya, banda, modo);      // 2.51
+        if (enDatos != null) return enDatos;
+        if (!encendido() || hz <= 0) { sitio = ""; fase = 0; return null; }
         String aqui = banda == null || banda.isEmpty() || m.isEmpty() || conDigitales() || Compartir.hayAlguien() ? "" : banda + "|" + m;
         if (!aqui.equals(sitio)) {
             sitio = aqui;
@@ -113,6 +119,7 @@ final class FiltrosBanda {
     synchronized List<String> llega(String r) {
         if (emisora.isEmpty() || r.length() < 4) return null;
         String que = r.substring(0, 3), v = r.substring(3);
+        if (faseDatos == 2 || faseDatos == 4) { List<String> l = llegaEnDatos(que, v); if (l != null) return l; }      // 2.51
         if (!Arrays.asList(CUALES).contains(que)) return null;
         if (que.equals("SH0") && anchoPedido != null && anchoMs > System.currentTimeMillis()) return mirarAncho(v);
         if (fase == 0 || !esperando) return null;
@@ -157,6 +164,55 @@ final class FiltrosBanda {
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, String> e : guardados.entrySet()) sb.append(sb.isEmpty() ? "" : ",").append(e.getKey()).append('=').append(e.getValue());
         LibroGuardiaUI.ConfigApp.put(claveGuardada(), sb.toString());
+    }
+
+    // ------------------------------------------------------------------ 2.51: en datos, el filtro abierto
+    // En datos, el filtro de fábrica de la FT-891 es de 500 Hz: en FT8 solo se oía un trozo de la banda (visto con la de Javier, 26-dic-2026).
+    // Al entrar en datos o cambiar de banda, si está como viene de fábrica se abre a 3.000 Hz. Si el usuario ha puesto otro ancho, se respeta.
+    private static final String ABIERTO = "117";      // encendido y opción 17: 3.000 Hz
+    private String sitioDatos = "";                    // null: acaba de poner su filtro un ajuste de un toque, y vale ese
+    private long datosMs;
+    private int faseDatos, vecesDatos;                 // 0 nada · 1 recién llegada · 2 preguntado · 3 abierto, a comprobar · 4 preguntado otra vez
+    private String modoDatos, narDatos, anchoDatos;
+
+    private String siguienteEnDatos(long ya, String banda, int modo) {
+        String aqui = modo == RigDirecto.PM_DIG_U || modo == RigDirecto.PM_DIG_L ? banda + "|" : "";
+        if (sitioDatos == null) { sitioDatos = aqui; faseDatos = 0; }
+        if (!aqui.equals(sitioDatos)) {
+            sitioDatos = aqui;
+            faseDatos = aqui.isEmpty() ? 0 : 1;
+            vecesDatos = 0;
+            datosMs = ya;
+        }
+        if ((faseDatos == 1 || faseDatos == 3) && ya - datosMs >= CALMA) {
+            modoDatos = narDatos = anchoDatos = null;
+            faseDatos++;
+            datosMs = ya;
+            return "MD0;NA0;SH0;";
+        }
+        if ((faseDatos == 2 || faseDatos == 4) && ya - datosMs > 1500) {      // no ha contestado a todo: otra vez
+            faseDatos = ++vecesDatos > 4 ? 0 : faseDatos - 1;
+            datosMs = ya;
+        }
+        return null;
+    }
+
+    private List<String> llegaEnDatos(String que, String v) {
+        switch (que) {
+            case "MD0" -> modoDatos = v;
+            case "NA0" -> narDatos = v;
+            case "SH0" -> anchoDatos = v;
+            default -> { return null; }
+        }
+        if (modoDatos == null || narDatos == null || anchoDatos == null) return null;
+        boolean comprobando = faseDatos == 4, estrecho = narDatos.startsWith("1");
+        faseDatos = 0;
+        if (!modoDatos.startsWith("C") && !modoDatos.startsWith("8")) return null;      // en RTTY, el filtro estrecho es el bueno
+        if (comprobando) { cat.filtroDeDatosAbierto(!estrecho && anchoDatos.endsWith("17"), anchoDatos); return null; }
+        if (!estrecho && !anchoDatos.endsWith("00") && !anchoDatos.endsWith("10")) return null;      // 00 y 10: el de fábrica, 500 Hz
+        faseDatos = 3;
+        datosMs = System.currentTimeMillis();
+        return List.of("NA00;", "SH0" + ABIERTO + ";");
     }
 
     // ------------------------------------------------------------------ el WIDTH clavado

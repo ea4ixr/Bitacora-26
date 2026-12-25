@@ -305,6 +305,7 @@ class PantallaVfo extends JPanel {
         if (modo.equals("null")) modo = "";
         if (modo.equals("DIGITALVOICE")) modo = "DIG. VOICE";
         if (modo.equals("DSTAR")) modo = "D-STAR";
+        if (con && !cat.rotuloDeDatos().isEmpty()) modo = cat.rotuloDeDatos();   // 2.51
         lcd.vfo.poner(!sabido ? "VFO" : b ? "VFO-B" : "VFO-A", con ? Estilo.ROJO : Estilo.APAGADO);
         lcd.modo.poner(modo, con ? Estilo.ROJO : Estilo.APAGADO);
         boolean tx = con && cat.transmiteEnPantalla();

@@ -83,6 +83,7 @@ final class VentanaAjustes extends JDialog {
         JPanel todo = new JPanel(new BorderLayout(0, 12));
         todo.setBackground(EstiloB26.FONDO);
         todo.setBorder(BorderFactory.createEmptyBorder(12, 14, 12, 14));
+        todo.addMouseListener(new MouseAdapter() { @Override public void mousePressed(MouseEvent x) { acabar(); } });      // pinchando en cualquier parte, la frecuencia que se escribe vale
 
         // Cómo está ahora la emisora
         JPanel ahora = new JPanel(new BorderLayout(18, 0));
@@ -123,7 +124,7 @@ final class VentanaAjustes extends JDialog {
         pegado.setOpaque(false);
         pegado.add(cosas, BorderLayout.NORTH);
         que.add(pegado, BorderLayout.CENTER);
-        JLabel nota = new JLabel("Lo que no lleva marca se queda como esté en la emisora." + (ControlEmisora.esIcom(e.modelo) ? " De una Icom solo se sabe lo que muevas desde aquí." : ""));
+        JLabel nota = new JLabel("Pincha en un valor para cambiarlo. Lo que no lleva marca se queda como esté en la emisora." + (ControlEmisora.esIcom(e.modelo) ? " De una Icom solo se sabe lo que muevas desde aquí." : ""));
         nota.setFont(new Font("Arial", Font.PLAIN, 13));
         nota.setForeground(EstiloB26.NOTA);
         que.add(nota, BorderLayout.SOUTH);
@@ -135,7 +136,7 @@ final class VentanaAjustes extends JDialog {
         copiar.addActionListener(x -> copiar());
         cerrar.addActionListener(x -> dispose());
         guardar.putClientProperty(EstiloB26.PRINCIPAL, Boolean.TRUE);
-        guardar.addActionListener(x -> { guardar(); decir("Guardado", VERDE_CLARO); });
+        guardar.addActionListener(x -> { if (!acabar()) return; guardar(); decir("Guardado", VERDE_CLARO); });
         JPanel bs = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         bs.setOpaque(false);
         bs.add(copiar);
@@ -162,6 +163,7 @@ final class VentanaAjustes extends JDialog {
     }
 
     @Override public void dispose() {
+        if (acabarDeEscribir != null) acabarDeEscribir.test(false);
         if (repaso != null) repaso.stop();
         cat.leerMandosSiempre(false);
         guardar();
@@ -232,7 +234,10 @@ final class VentanaAjustes extends JDialog {
             b.setFocusable(false);
             b.setToolTipText("Pone la emisora así: " + resumen(a));
             b.addActionListener(x -> {
+                boolean escribiendo = acabarDeEscribir != null;
+                if (!acabar()) { montarBotones(); return; }
                 elegido = a;
+                if (escribiendo) montarBotones();
                 montarCosas();
                 if (cat.catConectado()) { decir("Poniendo «" + a.nombre + "»…", EstiloB26.AMBAR); Ajustes.poner(cat, a, t -> decir(t, VERDE_CLARO), t -> decir(t, NARANJA)); }
             });
@@ -266,6 +271,7 @@ final class VentanaAjustes extends JDialog {
 
     private void montarCosas() {
         cosas.removeAll();
+        valores.clear();
         titulo.setText(elegido == null ? "Pulsa «+ Nuevo» para hacer un ajuste" : "Qué pone «" + elegido.nombre + "»");
         if (elegido != null) {
             LinkedHashMap<String, Ajustes.Cosa> hay = Ajustes.ahora(cat);
@@ -296,6 +302,7 @@ final class VentanaAjustes extends JDialog {
         v.setForeground(si ? EstiloB26.AMBAR : APAGADO);
         v.setToolTipText(tiene ? k.texto : "Todavía no lo sabe: pulsa «Copiar cómo está ahora»");
         c.addActionListener(x -> {
+            if (!acabar()) { c.setSelected(!c.isSelected()); return; }
             Ajustes.Cosa q = elegido.cosas.get(clave);
             if (q == null || q.mandos.isEmpty()) {      // aún no se ha copiado: se coge lo que tiene ahora la emisora
                 Ajustes.Cosa a = Ajustes.ahora(cat).get(clave);
@@ -309,7 +316,255 @@ final class VentanaAjustes extends JDialog {
         });
         f.add(c, BorderLayout.CENTER);
         f.add(v, BorderLayout.EAST);
+        if (!clave.equals("REP")) sePuedeCambiar(v, clave, nombre, tiene);
         return f;
+    }
+
+    // ------------------------------------------------------------------ 2.51: pinchar en un valor y cambiarlo (idea de Javier, 26-dic-2026)
+    private static final Color LAPIZ = new Color(104, 124, 158), LAPIZ_CLARO = new Color(230, 238, 252);
+    /** Mientras se escribe la frecuencia: acaba (true = con lo escrito; false = como estaba). Devuelve false si lo escrito no vale. */
+    private java.util.function.Predicate<Boolean> acabarDeEscribir;
+
+    private final Map<String, JLabel> valores = new HashMap<>();      // el valor que se ve de cada cosa (la lista se vuelve a hacer con cada cambio)
+
+    private boolean acabar() { return acabarDeEscribir == null || acabarDeEscribir.test(true); }
+
+    private void sePuedeCambiar(JLabel v, String clave, String nombre, boolean tiene) {
+        valores.put(clave, v);
+        Color suyo = v.getForeground();
+        v.setIcon(new EstiloB26.Icono(EstiloB26.Dibujo.LAPIZ, LAPIZ));
+        v.setHorizontalTextPosition(SwingConstants.LEFT);
+        v.setIconTextGap(6);
+        v.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        v.setToolTipText(tiene ? "Pincha para cambiarlo" : "Pincha para ponerlo a mano, o pulsa «Copiar cómo está ahora»");
+        v.addMouseListener(new MouseAdapter() {
+            @Override public void mouseEntered(MouseEvent e) { v.setIcon(new EstiloB26.Icono(EstiloB26.Dibujo.LAPIZ, LAPIZ_CLARO)); v.setForeground(CLARO); }
+            @Override public void mouseExited(MouseEvent e) { v.setIcon(new EstiloB26.Icono(EstiloB26.Dibujo.LAPIZ, LAPIZ)); v.setForeground(suyo); }
+            @Override public void mousePressed(MouseEvent e) { if (SwingUtilities.isLeftMouseButton(e)) cambiar(clave, nombre); }
+        });
+    }
+
+    private void cambiar(String clave, String nombre) {
+        if (!acabar()) return;
+        JLabel v = valores.get(clave);
+        if (v == null || !v.isShowing()) return;
+        if (clave.equals("FREC")) { escribirFrecuencia(v, (JPanel) v.getParent()); return; }
+        int modo = Ajustes.modoDe(cat, elegido);
+        if (clave.equals("MODO")) { elegirModo(v, modo); return; }
+        List<Ajustes.Parte> partes = Ajustes.partes(cat, clave, modo);
+        if (partes.isEmpty()) {
+            boolean sinFiltro = clave.equals("FIL") && !Ajustes.partes(cat, "MIC", modo).isEmpty();
+            decir(sinFiltro ? "En " + ControlEmisora.nombreModo(modo) + " esta emisora no deja cambiar el filtro" : "Conecta la emisora (Conectar CAT) para cambiar esto", NARANJA);
+            return;
+        }
+        Ajustes.Cosa k = new Ajustes.Cosa(), habia = elegido.cosas.get(clave);      // una copia: si no se cambia nada, se queda lo que había
+        if (habia != null) { k.si = habia.si; k.texto = habia.texto; k.mandos.putAll(habia.mandos); }
+        Ajustes.completar(cat, clave, k, partes, modo);
+        Ajustes.Parte p = partes.get(0);
+        if (partes.size() == 1 && p.siNo) {      // sí o no: cambia con el clic
+            k.mandos.put(p.id, k.mandos.get(p.id).equals("1") ? "0" : "1");
+            cambiado(clave, k, partes, modo);
+            return;
+        }
+        if (partes.size() == 1 && p.varios != null) {
+            JPopupMenu m = new JPopupMenu();
+            for (int i = 0; i < p.varios.length; i++) {
+                String este = p.varios[i];
+                opcion(m, p.textos[i], este.equals(k.mandos.get(p.id)), () -> { k.mandos.put(p.id, este); cambiado(clave, k, partes, modo); });
+            }
+            enseñar(m, v);
+            return;
+        }
+        abrirMandos(v, clave, nombre, k, partes, modo);
+    }
+
+    /** Ya está cambiado: se marca, se guarda y se dice que falta ponerlo en la emisora. */
+    private void cambiado(String clave, Ajustes.Cosa k, List<Ajustes.Parte> partes, int modo) {
+        k.si = true;
+        Ajustes.escribirTexto(cat, clave, k, partes, modo);
+        elegido.cosas.put(clave, k);
+        yaEsta();
+    }
+
+    private void yaEsta() {
+        ordenar();
+        guardar();
+        montarBotones();
+        montarCosas();
+        decir("Cambiado. Para ponerlo en la emisora, pulsa «" + elegido.nombre + "»", VERDE_CLARO);
+    }
+
+    private static void opcion(JPopupMenu m, String t, boolean puesta, Runnable al) {
+        JRadioButtonMenuItem i = new JRadioButtonMenuItem(t, puesta);
+        i.setFont(new Font("Arial", Font.BOLD, 14));
+        i.setBorder(BorderFactory.createEmptyBorder(6, 10, 6, 18));
+        if (puesta) i.setForeground(EstiloB26.AMBAR);
+        i.addActionListener(x -> al.run());
+        m.add(i);
+    }
+    private static void enseñar(JPopupMenu m, JLabel v) {
+        m.setBorder(BorderFactory.createLineBorder(new Color(95, 123, 168)));
+        m.show(v, v.getWidth() - m.getPreferredSize().width, v.getHeight() + 2);
+    }
+
+    private void elegirModo(JLabel v, int modo) {
+        ControlEmisora.EmisoraConfig e = ControlEmisora.emisoraActiva();
+        List<Integer> l = new ArrayList<>(List.of(ControlEmisora.MODO_LSB, ControlEmisora.MODO_USB, ControlEmisora.MODO_CW, ControlEmisora.MODO_AM, ControlEmisora.MODO_FM));
+        if (ControlEmisora.modoParaDatos(e) == ControlEmisora.MODO_DATOS) l.add(ControlEmisora.MODO_DATOS);
+        if (modo != 0 && !l.contains(modo) && !ControlEmisora.nombreModo(modo).isEmpty()) l.add(modo);      // CW-R y DATA-L, si es el que lleva
+        JPopupMenu m = new JPopupMenu();
+        for (int x : l) opcion(m, ControlEmisora.nombreModo(x), x == modo, () -> { Ajustes.cambiarModo(cat, elegido, x); yaEsta(); });
+        enseñar(m, v);
+    }
+
+    /** La frecuencia se escribe en su sitio. Vale con Intro o pinchando en otra parte; con Esc se queda como estaba. */
+    private void escribirFrecuencia(JLabel v, JPanel fila) {
+        JTextField t = new JTextField(v.getText().equals("—") ? "" : v.getText(), 11);
+        t.setHorizontalAlignment(SwingConstants.RIGHT);
+        EstiloB26.campo(t);
+        t.setFont(new Font("Arial", Font.BOLD, 14));
+        ((javax.swing.text.AbstractDocument) t.getDocument()).setDocumentFilter(new javax.swing.text.DocumentFilter() {
+            @Override public void insertString(FilterBypass fb, int o, String s, javax.swing.text.AttributeSet a) throws javax.swing.text.BadLocationException { replace(fb, o, 0, s, a); }
+            @Override public void replace(FilterBypass fb, int o, int n, String s, javax.swing.text.AttributeSet a) throws javax.swing.text.BadLocationException { super.replace(fb, o, n, s == null ? "" : s.replaceAll("[^0-9.,]", ""), a); }
+        });
+        String antes = t.getText();
+        acabarDeEscribir = con -> {
+            long hz = con ? ControlEmisora.herciosDeTexto(t.getText()) : 0;
+            if (con && !t.getText().equals(antes)) {
+                ControlEmisora.EmisoraConfig e = ControlEmisora.emisoraActiva();
+                boolean lejos = hz > 0 && e != null && hz > ControlEmisora.topeHz(e.modelo);
+                if (hz <= 0 || lejos) {
+                    decir(lejos ? "La " + emisora + " no llega a esa frecuencia" : "Escribe la frecuencia, por ejemplo 7.100.000", NARANJA);
+                    t.requestFocusInWindow();
+                    t.selectAll();
+                    return false;
+                }
+                acabarDeEscribir = null;
+                Ajustes.cambiarFrecuencia(elegido, hz);
+                yaEsta();
+                return true;
+            }
+            acabarDeEscribir = null;
+            montarCosas();
+            decir(" ", VERDE_CLARO);
+            return true;
+        };
+        t.addActionListener(x -> acabar());
+        t.registerKeyboardAction(x -> { if (acabarDeEscribir != null) acabarDeEscribir.test(false); }, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_FOCUSED);
+        t.addFocusListener(new FocusAdapter() { @Override public void focusLost(FocusEvent e) { if (!e.isTemporary() && t.isShowing()) SwingUtilities.invokeLater(VentanaAjustes.this::acabar); } });
+        fila.remove(v);
+        fila.add(t, BorderLayout.EAST);
+        fila.revalidate();
+        fila.repaint();
+        t.requestFocusInWindow();
+        t.selectAll();
+        decir("Escribe la frecuencia y pulsa Intro", EstiloB26.AMBAR);
+    }
+
+    /** Lo que lleva barras (potencia, filtro, micrófono, procesador…): se abre debajo del valor, y al pinchar fuera se queda puesto. */
+    private void abrirMandos(JLabel v, String clave, String nombre, Ajustes.Cosa k, List<Ajustes.Parte> partes, int modo) {
+        JPopupMenu m = new JPopupMenu();
+        JPanel p = new JPanel(new GridBagLayout());
+        p.setBackground(EstiloB26.FONDO);
+        p.setBorder(BorderFactory.createEmptyBorder(10, 14, 12, 14));
+        Ajustes.Ajuste suyo = elegido;
+        String antes = k.mandos.toString();
+        Runnable alMover = () -> {
+            Ajustes.escribirTexto(cat, clave, k, partes, modo);
+            JLabel ahora = valores.getOrDefault(clave, v);
+            ahora.setText(k.texto);
+            ahora.setForeground(EstiloB26.AMBAR);
+        };
+        GridBagConstraints g = new GridBagConstraints();
+        g.gridx = 0;
+        g.gridwidth = 5;
+        g.anchor = GridBagConstraints.WEST;
+        JLabel t = new JLabel(nombre);
+        t.setFont(new Font("Arial", Font.BOLD, 14));
+        t.setForeground(EstiloB26.AMBAR);
+        p.add(t, g);
+        JCheckBox[] si = {null};
+        for (Ajustes.Parte q : partes) if (q.siNo) {
+            JCheckBox c = new JCheckBox(partes.stream().filter(z -> z.siNo).count() > 1 ? q.nombre : "Encendido", k.mandos.get(q.id).equals("1"));
+            c.setOpaque(false);
+            c.setFocusable(false);
+            c.setFont(new Font("Arial", Font.BOLD, 13));
+            c.setForeground(CLARO);
+            c.addActionListener(x -> { k.mandos.put(q.id, c.isSelected() ? "1" : "0"); alMover.run(); });
+            if (si[0] == null) si[0] = c;
+            g.insets = new Insets(8, 0, 0, 0);
+            p.add(c, g);
+        } else if (q.varios != null) {
+            JPanel os = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+            os.setOpaque(false);
+            ButtonGroup bg = new ButtonGroup();
+            for (int i = 0; i < q.varios.length; i++) {
+                String este = q.varios[i];
+                JToggleButton b = new JToggleButton(q.textos[i], este.equals(k.mandos.get(q.id)));
+                b.setUI(new ControlEmisora.BotonEmisoraUI());
+                b.setFont(new Font("Arial", Font.BOLD, 13));
+                b.setMargin(new Insets(5, 10, 5, 10));
+                b.setFocusable(false);
+                b.addActionListener(x -> { k.mandos.put(q.id, este); alMover.run(); });
+                bg.add(b);
+                os.add(b);
+            }
+            g.insets = new Insets(8, -6, 0, 0);
+            p.add(os, g);
+        }
+        g.gridwidth = 1;
+        for (Ajustes.Parte q : partes) if (q.barra != null) {
+            JSlider s = new JSlider(q.barra.min(), q.barra.max(), Integer.parseInt(k.mandos.get(q.id)));
+            JLabel n = new JLabel(q.nombre), val = new JLabel(q.barra.texto().apply(s.getValue()), SwingConstants.RIGHT);
+            n.setFont(new Font("Arial", Font.BOLD, 13));
+            n.setForeground(CLARO);
+            val.setFont(new Font("Arial", Font.BOLD, 14));
+            val.setForeground(EstiloB26.AMBAR);
+            val.setPreferredSize(new Dimension(76, 22));
+            s.setOpaque(false);
+            s.setFocusable(false);
+            s.setUI(new ControlEmisora.DeslizadorEmisoraUI(s));
+            s.putClientProperty("tocado", Boolean.TRUE);
+            s.setPreferredSize(new Dimension(220, 24));
+            s.addChangeListener(x -> {
+                val.setText(q.barra.texto().apply(s.getValue()));
+                k.mandos.put(q.id, "" + s.getValue());
+                if (si[0] != null && !si[0].isSelected()) for (Ajustes.Parte z : partes) if (z.siNo) { si[0].setSelected(true); k.mandos.put(z.id, "1"); break; }      // si se mueve, es que se quiere encendido
+                alMover.run();
+            });
+            s.addMouseWheelListener(x -> s.setValue(s.getValue() - x.getWheelRotation()));
+            g.gridy = p.getComponentCount();
+            g.insets = new Insets(10, 0, 0, 10);
+            g.gridx = 0; p.add(n, g);
+            g.insets = new Insets(10, 0, 0, 6);
+            g.gridx = 1; p.add(paso("−", x -> s.setValue(s.getValue() - 1)), g);
+            g.gridx = 2; p.add(s, g);
+            g.gridx = 3; p.add(paso("+", x -> s.setValue(s.getValue() + 1)), g);
+            g.insets = new Insets(10, 0, 0, 0);
+            g.gridx = 4; p.add(val, g);
+        }
+        m.add(p);
+        m.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
+            @Override public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) { }
+            @Override public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) { }
+            @Override public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) {
+                SwingUtilities.invokeLater(() -> {
+                    if (!isDisplayable() || elegido != suyo) return;
+                    if (k.mandos.toString().equals(antes)) montarCosas(); else cambiado(clave, k, partes, modo);
+                });
+            }
+        });
+        enseñar(m, v);
+    }
+
+    private static JButton paso(String t, ActionListener al) {
+        JButton b = new JButton(t);
+        b.setUI(new ControlEmisora.BotonEmisoraUI());
+        b.setFont(new Font("Arial", Font.BOLD, 15));
+        b.setMargin(new Insets(1, 8, 1, 8));
+        b.setFocusable(false);
+        b.addActionListener(al);
+        return b;
     }
 
     /** Siempre en el orden de la lista (primero la frecuencia y el modo). */
@@ -322,6 +577,7 @@ final class VentanaAjustes extends JDialog {
 
     /** Coge lo que tiene ahora la emisora. Las marcas se quedan como estaban; lo que se copia por primera vez sale marcado. */
     private void copiar() {
+        if (acabarDeEscribir != null) acabarDeEscribir.test(false);
         if (elegido == null) { nuevo(); return; }
         if (!cat.catConectado()) { decir("Conecta la emisora (Conectar CAT) para copiar cómo está", NARANJA); return; }
         if (cat.leyendoMandos()) {      // recién abierta: que antes lea todos los mandos
@@ -363,6 +619,7 @@ final class VentanaAjustes extends JDialog {
     }
 
     private void nuevo() {
+        if (acabarDeEscribir != null) acabarDeEscribir.test(false);
         String n = pedirNombre("Nuevo ajuste", "");
         if (n == null) return;
         elegido = new Ajustes.Ajuste(n);
@@ -376,7 +633,7 @@ final class VentanaAjustes extends JDialog {
     }
 
     private void renombrar() {
-        if (elegido == null) return;
+        if (elegido == null || !acabar()) return;
         String n = pedirNombre("Cambiar el nombre", elegido.nombre);
         if (n == null || n.equals(elegido.nombre)) return;
         elegido.nombre = n;
@@ -386,6 +643,7 @@ final class VentanaAjustes extends JDialog {
     }
 
     private void borrar() {
+        if (acabarDeEscribir != null) acabarDeEscribir.test(false);
         if (elegido == null) return;
         Object[] op = {"Sí, borrarlo", "No"};
         if (JOptionPane.showOptionDialog(this, "¿Borro el ajuste «" + elegido.nombre + "»?", "Borrar un ajuste", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, op, op[1]) != 0) return;

@@ -146,6 +146,24 @@ final class Ajustes {
         return m.get(n.equals("LSB") || n.equals("USB") ? "s.P.SSB" : n.equals("AM") ? "s.P.AM" : "s.P.DAT");
     }
 
+    /** De qué barras y de qué botones de la pestaña sale cada cosa. */
+    private static String[][] deQue(String clave, Map<String, JComponent> m) {
+        return switch (clave) {
+            case "FIL" -> new String[][]{{"f.LO", "f.HI", "s.WIDTH", "s.SHIFT", "s.PBT1", "s.PBT2"}, {}};
+            case "MIC" -> new String[][]{{"s.MIC"}, {}};
+            case "PROC" -> new String[][]{{"s.PROC", "s.P.IN", "s.P.OUT", "s.COMP"}, {"b.PROC", "b.COMP"}};
+            case "EQ" -> new String[][]{{}, {"b.MIC EQ", "b.TX EQ"}};
+            case "NR" -> new String[][]{{"s.N.R."}, {"b.N.R.", "c.N.R."}};
+            case "NB" -> new String[][]{{"s.NB"}, {"b.NB"}};
+            case "AGC" -> m.containsKey("s.AGC") ? new String[][]{{"s.AGC"}, {}}      // TS-870: 0 = automático o apagado
+                    : new String[][]{{}, {"c.AGC OFF", "c.AGC A/OFF", "c.AGC F", "c.AGC"}};
+            case "PRE" -> new String[][]{{}, {"b.AMP", "b.PRE", "b.AIP", "c.IPO", "c.PRE"}};
+            case "ATT" -> new String[][]{{}, {"b.ATT", "c.ATT"}};
+            case "PIT" -> new String[][]{{}, {"b.DNF", "b.A.NOTCH", "b.BEAT C."}};
+            default -> new String[][]{{}, {}};
+        };
+    }
+
     /** Todo lo que se sabe de cómo está la emisora ahora mismo. */
     static LinkedHashMap<String, Cosa> ahora(ControlEmisora cat) {
         LinkedHashMap<String, Cosa> r = new LinkedHashMap<>();
@@ -160,47 +178,55 @@ final class Ajustes {
         JComponent pot = potencia(m, modo);
         if (pot != null && cat.seSabe(pot) && !letrero(pot).equals("—")) { Cosa c = new Cosa(); c.mandos.put("pot", valor(pot)); c.texto = letrero(pot); r.put("POT", c); }
         Cosa fil = new Cosa();
-        for (String k : new String[]{"f.LO", "f.HI", "s.WIDTH", "s.SHIFT", "s.PBT1", "s.PBT2"}) {
+        List<String> anchos = new ArrayList<>();
+        for (String k : deQue("FIL", m)[0]) {
             JComponent c = m.get(k);
             if (c == null || !c.isEnabled() || letrero(c).equals("—") || !cat.seSabe(c)) continue;
             fil.mandos.put(k, valor(c));
-            String t = letrero(c);
-            boolean cero = t.startsWith("0 ") || t.equals("0");
-            if (fil.texto.isEmpty()) fil.texto = t; else if (!cero) fil.texto += (cat.filtroDeCortes() ? " a " : " · ") + t;
+            anchos.add(letrero(c));
         }
+        fil.texto = textoDeFiltro(anchos, cat.filtroDeCortes());
         if (!fil.mandos.isEmpty()) r.put("FIL", fil);
-        juntar(cat, r, "MIC", m, new String[]{"s.MIC"}, new String[]{});
-        juntar(cat, r, "PROC", m, new String[]{"s.PROC", "s.P.IN", "s.P.OUT", "s.COMP"}, new String[]{"b.PROC", "b.COMP"});
-        juntar(cat, r, "EQ", m, new String[]{}, new String[]{"b.MIC EQ", "b.TX EQ"});
-        juntar(cat, r, "NR", m, new String[]{"s.N.R."}, new String[]{"b.N.R.", "c.N.R."});
-        juntar(cat, r, "NB", m, new String[]{"s.NB"}, new String[]{"b.NB"});
-        if (m.containsKey("s.AGC")) {      // TS-870: 0 = automático o apagado
-            juntar(cat, r, "AGC", m, new String[]{"s.AGC"}, new String[]{});
-            if (r.containsKey("AGC") && r.get("AGC").texto.equals("0")) r.get("AGC").texto = "auto o apagado";
-        }
-        else juntar(cat, r, "AGC", m, new String[]{}, new String[]{"c.AGC OFF", "c.AGC A/OFF", "c.AGC F", "c.AGC"});
-        juntar(cat, r, "PRE", m, new String[]{}, new String[]{"b.AMP", "b.PRE", "b.AIP", "c.IPO", "c.PRE"});
-        if (m.containsKey("b.AIP") && r.containsKey("PRE")) r.get("PRE").texto = "AIP " + r.get("PRE").texto;      // Kenwood: al revés que un preamplificador
-        juntar(cat, r, "ATT", m, new String[]{}, new String[]{"b.ATT", "c.ATT"});
-        juntar(cat, r, "PIT", m, new String[]{}, new String[]{"b.DNF", "b.A.NOTCH", "b.BEAT C."});
+        for (String k : new String[]{"MIC", "PROC", "EQ", "NR", "NB", "AGC", "PRE", "ATT", "PIT"}) juntar(cat, r, k, m);
         return r;
     }
 
-    private static void juntar(ControlEmisora cat, Map<String, Cosa> r, String clave, Map<String, JComponent> m, String[] barras, String[] botones) {
+    private static void juntar(ControlEmisora cat, Map<String, Cosa> r, String clave, Map<String, JComponent> m) {
         Cosa c = new Cosa();
-        String nivel = "", puesto = null;
-        for (String k : barras) { JComponent x = m.get(k); if (x == null || letrero(x).equals("—") || !cat.seSabe(x)) continue; c.mandos.put(k, valor(x)); nivel += (nivel.isEmpty() ? "" : " / ") + letrero(x); }
-        for (String k : botones) {
+        List<String> niveles = new ArrayList<>(), puestos = new ArrayList<>();
+        String[][] de = deQue(clave, m);
+        for (String k : de[0]) { JComponent x = m.get(k); if (x == null || letrero(x).equals("—") || !cat.seSabe(x)) continue; c.mandos.put(k, valor(x)); niveles.add(letrero(x)); }
+        for (String k : de[1]) {
             JComponent x = m.get(k);
             if (x == null || !cat.seSabe(x)) continue;
             String v = valor(x);
             c.mandos.put(k, v);
-            String t = x instanceof JToggleButton ? v.equals("1") ? "SÍ" : "NO" : textoVuelta(clave, v, ((String[]) x.getClientProperty(TEXTOS))[0]);
-            if (puesto == null || puesto.equals("NO")) puesto = t;
+            puestos.add(textoDeBoton(clave, x, v));
         }
         if (c.mandos.isEmpty()) return;
-        c.texto = puesto == null ? nivel : puesto.equals("NO") ? "NO" : puesto.equals("SÍ") && !nivel.isEmpty() ? nivel : nivel.isEmpty() ? puesto : puesto + " · " + nivel;
+        c.texto = textoDe(clave, m, niveles, puestos);
         r.put(clave, c);
+    }
+
+    private static String textoDeBoton(String clave, JComponent x, String v) {
+        return x instanceof JToggleButton ? v.equals("1") ? "SÍ" : "NO" : textoVuelta(clave, v, ((String[]) x.getClientProperty(TEXTOS))[0]);
+    }
+
+    private static String textoDeFiltro(List<String> anchos, boolean cortes) {
+        String r = "";
+        for (String t : anchos) {
+            boolean cero = t.startsWith("0 ") || t.equals("0");
+            if (r.isEmpty()) r = t; else if (!cero) r += (cortes ? " a " : " · ") + t;
+        }
+        return r;
+    }
+
+    private static String textoDe(String clave, Map<String, JComponent> m, List<String> niveles, List<String> puestos) {
+        String nivel = String.join(" / ", niveles), puesto = null;
+        for (String t : puestos) if (puesto == null || puesto.equals("NO")) puesto = t;
+        String r = puesto == null ? nivel : puesto.equals("NO") ? "NO" : puesto.equals("SÍ") && !nivel.isEmpty() ? nivel : nivel.isEmpty() ? puesto : puesto + " · " + nivel;
+        if (clave.equals("AGC") && m.containsKey("s.AGC") && r.equals("0")) return "auto o apagado";
+        return clave.equals("PRE") && m.containsKey("b.AIP") ? "AIP " + r : r;      // Kenwood: al revés que un preamplificador
     }
 
     private static String textoVuelta(String clave, String v, String primero) {
@@ -210,6 +236,110 @@ final class Ajustes {
         }
         if (v.equals(primero)) return v.equals("IPO") ? "IPO" : "NO";
         return v.replaceFirst("^(ATT |PRE |N\\.R\\. ?)", "") + (clave.equals("ATT") ? " dB" : "");
+    }
+
+    // ------------------------------------------------------------------ 2.51: cambiar un valor a mano, sin mover la emisora (idea de Javier, 26-dic-2026)
+    /** Un mando de una cosa del ajuste: una barra, un encendido o apagado, o uno de varios (AGC…). */
+    static final class Parte {
+        String id, nombre;
+        ControlEmisora.Escala barra;
+        boolean siNo;
+        String[] varios, textos;      // lo que se guarda y cómo se lee
+    }
+
+    /** El modo que lleva el ajuste o, si no lleva, el que tiene ahora la emisora. */
+    static int modoDe(ControlEmisora cat, Ajuste a) {
+        Cosa c = a.cosas.get("MODO");
+        return c == null || c.mandos.isEmpty() ? cat.modoDeAhora() : Integer.parseInt(c.mandos.get("modo"));
+    }
+
+    /** Los mandos de una cosa, tal como son en ese modo. Sin emisora con pestaña, o si en ese modo no se usan, ninguno. */
+    static List<Parte> partes(ControlEmisora cat, String clave, int modo) {
+        LinkedHashMap<String, JComponent> m = mandos(cat);
+        List<Parte> r = new ArrayList<>();
+        LinkedHashMap<String, JComponent> suyos = new LinkedHashMap<>();
+        if (clave.equals("POT")) suyos.put("pot", potencia(m, modo));
+        else for (String[] ids : deQue(clave, m)) for (String id : ids) suyos.put(id, m.get(id));
+        for (Map.Entry<String, JComponent> e : suyos.entrySet()) {
+            JComponent x = e.getValue();
+            if (x == null) continue;
+            Parte p = new Parte();
+            p.id = e.getKey();
+            if (x instanceof JSlider s) {
+                p.barra = cat.escalaDe(s, modo);
+                if (p.barra == null) continue;
+                p.nombre = clave.equals("POT") ? "Potencia" : cat.nombreDeBarra(s, modo);
+            } else if (x instanceof JToggleButton t) {
+                p.siNo = true;
+                p.nombre = t.getText();
+            } else {
+                p.varios = (String[]) x.getClientProperty(TEXTOS);
+                p.textos = new String[p.varios.length];
+                for (int i = 0; i < p.varios.length; i++) p.textos[i] = textoVuelta(clave, p.varios[i], p.varios[0]);
+                p.nombre = nombreDe(clave);
+            }
+            r.add(p);
+        }
+        if (clave.equals("FIL") && m.get("s.WIDTH") instanceof JSlider w && cat.escalaDe(w, modo) == null) r.clear();      // en AM y FM, tampoco el SHIFT
+        return r;
+    }
+
+    /** Lo que falte por saber en esa cosa: lo que enseña la pestaña o, si es de otro modo, uno corriente. */
+    static void completar(ControlEmisora cat, String clave, Cosa c, List<Parte> partes, int modo) {
+        LinkedHashMap<String, JComponent> m = mandos(cat);
+        boolean otroModo = clave.equals("FIL") && modo != cat.modoDeAhora();
+        for (Parte p : partes) {
+            JComponent x = p.id.equals("pot") ? potencia(m, modo) : m.get(p.id);
+            String v = c.mandos.get(p.id);
+            if (v == null) v = p.barra != null && otroModo ? "" + corriente(p.barra, modo) : valor(x);
+            if (p.barra != null) v = "" + Math.max(p.barra.min(), Math.min(p.barra.max(), Integer.parseInt(v)));
+            c.mandos.put(p.id, v);
+        }
+    }
+    private static int corriente(ControlEmisora.Escala e, int modo) {
+        String n = ControlEmisora.nombreModo(modo);
+        return e.hz() == null ? (e.min() + e.max()) / 2 : masCerca(e.hz(), n.startsWith("CW") ? 500 : n.startsWith("DATA") ? 3000 : 2400);
+    }
+    private static int masCerca(int[] hz, int quiero) {
+        int r = 0;
+        for (int i = 1; i < hz.length; i++) if (Math.abs(hz[i] - quiero) < Math.abs(hz[r] - quiero)) r = i;
+        return r;
+    }
+
+    /** Vuelve a escribir cómo se lee una cosa, con lo que lleva guardado. */
+    static void escribirTexto(ControlEmisora cat, String clave, Cosa c, List<Parte> partes, int modo) {
+        LinkedHashMap<String, JComponent> m = mandos(cat);
+        List<String> niveles = new ArrayList<>(), puestos = new ArrayList<>();
+        for (Parte p : partes) {
+            String v = c.mandos.get(p.id);
+            if (v == null) continue;
+            if (p.barra != null) niveles.add(p.barra.texto().apply(Integer.parseInt(v)));
+            else puestos.add(p.siNo ? v.equals("1") ? "SÍ" : "NO" : textoVuelta(clave, v, p.varios[0]));
+        }
+        c.texto = clave.equals("FIL") ? textoDeFiltro(niveles, cat.filtroDeCortes(modo)) : textoDe(clave, m, niveles, puestos);
+    }
+
+    static void cambiarFrecuencia(Ajuste a, long hz) { Cosa c = frecuencia(hz); c.si = true; a.cosas.put("FREC", c); }
+
+    /** Cambia el modo, y deja la potencia y el filtro como se leían, pero con los mandos del modo nuevo. */
+    static void cambiarModo(ControlEmisora cat, Ajuste a, int modo) {
+        int antes = modoDe(cat, a);
+        Cosa c = modo(modo);
+        c.si = true;
+        a.cosas.put("MODO", c);
+        for (String clave : new String[]{"POT", "FIL"}) {
+            Cosa k = a.cosas.get(clave);
+            if (k == null || k.mandos.isEmpty()) continue;
+            List<Parte> eran = partes(cat, clave, antes), son = partes(cat, clave, modo);
+            if (eran.isEmpty() && son.isEmpty()) continue;      // sin la pestaña de la emisora no se sabe
+            if (son.isEmpty() || clave.equals("FIL") && cat.filtrosDistintos(antes, modo)) { a.cosas.remove(clave); continue; }      // en AM y FM no se cambia el ancho
+            for (Parte p : son) for (Parte q : eran) if (p.id.equals(q.id) && p.barra != null && p.barra.hz() != null && q.barra.hz() != null && k.mandos.containsKey(p.id)) {
+                int v = Integer.parseInt(k.mandos.get(p.id));
+                if (v >= 0 && v < q.barra.hz().length) k.mandos.put(p.id, "" + (q.barra.hz()[v] == 0 ? v : masCerca(p.barra.hz(), q.barra.hz()[v])));
+            }
+            completar(cat, clave, k, son, modo);
+            escribirTexto(cat, clave, k, son, modo);
+        }
     }
 
     // ------------------------------------------------------------------ ponerlos
@@ -222,7 +352,7 @@ final class Ajustes {
         if (enMarcha != null) enMarcha.stop();
         long hz = a.lleva("FREC") ? Long.parseLong(a.cosas.get("FREC").mandos.get("hz")) : 0;
         int modo = a.lleva("MODO") ? Integer.parseInt(a.cosas.get("MODO").mandos.get("modo")) : 0;
-        if (a.lleva("FIL") || a.lleva("NR")) cat.filtrosBanda.valeLoDeAhora(4000);      // los filtros de este ajuste mandan sobre los que se recordaban de la banda
+        if (a.lleva("FIL") || a.lleva("NR")) cat.filtrosBanda.valeLoDeAhora(4000, a.lleva("FIL"));      // los filtros de este ajuste mandan sobre los que se recordaban de la banda
         cat.irA(hz, modo);
         long desde = System.currentTimeMillis();
         javax.swing.Timer t = enMarcha = new javax.swing.Timer(80, null);

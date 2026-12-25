@@ -340,6 +340,8 @@ final class RigDirecto implements RigCat {
     /** 2.25: la frecuencia de TX con split (la del otro VFO); se guarda mientras transmite, que algunas cambian lo que contestan. */
     private volatile long txSplitHz = 0;
     private volatile int modo = 0, ritOffset = 0;
+    /** 2.51: Yaesu en RTTY, y no en datos: los dos se leen como PM_DIG. */
+    volatile boolean enRtty = false;
     private volatile boolean tx = false, vfoB = false, split = false, rit = false, xit = false, txEnB = false;
     private volatile long ultimaRespuestaMs = 0;
     private volatile long ultimaEscrituraMs = 0;
@@ -1312,6 +1314,7 @@ final class RigDirecto implements RigCat {
                 ritOffset = Integer.parseInt(r.substring(ini + n, ini + 5 + n).replace("+", ""));
                 rit = r.charAt(ini + 5 + n) == '1';
                 xit = r.charAt(ini + 6 + n) == '1';
+                enRtty = "69".indexOf(r.charAt(ini + 7 + n)) >= 0;   // 2.51
                 int m = modoYaesu(r.charAt(ini + 7 + n));
                 if (m != 0) modo = m;
                 if (pf.dosReceptores) modoA = m;   // 2.48
