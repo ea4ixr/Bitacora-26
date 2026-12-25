@@ -400,6 +400,27 @@ final class MenusEmisora {
     static Tabla tablaDe(String modelo) { return modelo == null ? null : modelo.contains("FT-891") ? T891 : modelo.contains("TS-870") ? T870 : null; }
     static boolean tiene(String modelo) { return tablaDe(modelo) != null; }
 
+    // ---- solo el ecualizador del micro (los demás menús de estas emisoras aún no están): números de sus manuales CAT
+    private static final String[] FILAS_EQ = {"F,100,7|00", "S,3,-20,10,1,dB|+05", "N,2,1,10,1|10", "F,700,9|00", "S,3,-20,10,1,dB|+05", "N,2,1,10,1|10", "F,1500,18|00", "S,3,-20,10,1,dB|+05", "N,2,1,10,1|10"};
+    private static Tabla soloEq(String emisora, int cifras, int primero) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 18; i++) sb.append(String.format("%0" + cifras + "d", primero + i)).append("|PRMTRC EQ|Ecualizador|").append(FILAS_EQ[i % 9]).append("|1\n");
+        return new Tabla(emisora, sb.toString(), cifras, new String[]{"", "Ecualizador"}, false, String.format("%0" + cifras + "d", primero), 1, "", null);
+    }
+    private static final Tabla EQ991 = soloEq("Yaesu FT-991A", 3, 119), EQDX10 = soloEq("Yaesu FTDX10", 6, 30302);
+
+    static Tabla tablaEq(String modelo) {
+        return modelo == null ? null : modelo.contains("FT-891") ? T891 : modelo.contains("FT-991") ? EQ991 : modelo.contains("FTDX10") && !modelo.contains("FTDX101") ? EQDX10 : null;
+    }
+    /** Los 18 menús del ecualizador del micro (tono, nivel y ancho de graves, medios y agudos; primero sin procesador y luego con él), o null si no lo sabemos. */
+    static String[] ecualizador(String modelo) {
+        Tabla t = tablaEq(modelo);
+        if (t == null) return null;
+        String[] r = new String[18];
+        for (int i = 0; i < 18; i++) r[i] = String.format("%0" + t.cifras + "d", (t == T891 ? 1501 : Integer.parseInt(t.primero)) + i);
+        return r;
+    }
+
     /** La de la emisora conectada. */
     private volatile Tabla tabla = T891;
     Tabla tabla() { return tabla; }
@@ -419,7 +440,7 @@ final class MenusEmisora {
 
     /** Conexión nueva (u otra emisora): lo leído ya no vale. */
     void olvidar(String modelo) {
-        Tabla t = tablaDe(modelo);
+        Tabla t = tablaDe(modelo) != null ? tablaDe(modelo) : tablaEq(modelo);
         if (t != null) tabla = t;
         synchronized (cola) { cola.clear(); preguntados.clear(); intentos.clear(); }
         valores.clear();
@@ -455,6 +476,10 @@ final class MenusEmisora {
     }
 
     void pedir(Collection<String> nums) {
+        if (mudos.contains(tabla.primero)) return;
+        synchronized (cola) {
+            if (!valores.containsKey(tabla.primero) && !preguntados.containsKey(tabla.primero)) cola.add(tabla.primero);   // sin ese no se cambia nada
+        }
         synchronized (cola) { for (String n : nums) if (!preguntados.containsKey(n) && !mudos.contains(n)) cola.add(n); }
     }
 
@@ -514,8 +539,10 @@ final class MenusEmisora {
     }
 
     /** Cambia un menú de la emisora y lo vuelve a leer para comprobarlo. false = no se ha mandado. */
-    boolean cambiar(ControlEmisora ce, Menu m, String crudo) {
-        if (m.soloLeer || m.valor(crudo) == null || !valores.containsKey(tabla.primero) || !ce.catConectado() || ce.transmitiendoAhora()) return false;
+    boolean cambiar(ControlEmisora ce, Menu m, String crudo) { return cambiar(ce, m, crudo, false); }
+
+    boolean cambiar(ControlEmisora ce, Menu m, String crudo, boolean tambienTransmitiendo) {
+        if (m.soloLeer || m.valor(crudo) == null || !valores.containsKey(tabla.primero) || !ce.catConectado() || ce.transmitiendoAhora() && !tambienTransmitiendo) return false;
         noAceptados.remove(m.num);
         enviados.put(m.num, crudo);
         ce.ordenMenu("Menú " + m.numero() + ": " + m.texto(crudo), "EX" + m.num + crudo + ";", () -> releer(m.num));

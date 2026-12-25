@@ -4121,6 +4121,12 @@ public class ControlEmisora {
             l.add(btnRepetirCq); peso.add(1.35);
             l.add(btnPausaCq); peso.add(0.55);
         } else btnRepetirCq = btnPausaCq = null;
+        if (MenusEmisora.ecualizador(panelModelo) != null) {
+            JButton b = botonCtrl("ECUALIZADOR");
+            b.setToolTipText("El ecualizador del micrófono de la emisora, con su curva");
+            b.addActionListener(e -> EcualizadorMic.abrir(app));
+            l.add(b); peso.add(1.35);
+        }
         if (MenusEmisora.tiene(panelModelo)) {
             JButton b = botonCtrl("MENÚS…");
             b.setToolTipText("Los menús de la emisora: verlos, buscarlos, cambiarlos y guardar una copia");
@@ -4141,6 +4147,10 @@ public class ControlEmisora {
         }
         return f;
     }
+
+    /** Para el ecualizador: un botón de la pestaña de los de encender y apagar (MIC EQ, PROC…). */
+    boolean funcionEncendida(String texto) { JToggleButton t = botonFuncionPorTexto.get(texto); return t != null && t.isSelected(); }
+    void pulsarFuncion(String texto) { JToggleButton t = botonFuncionPorTexto.get(texto); if (t != null) t.doClick(0); }
 
     /** Mensajes de voz que tiene: CH 1 a CH 5 en las Yaesu; CH 1 a CH 4 en la TS-870 (con la tarjeta DRS). */
     private int canalesDeVoz() { return panelModelo.contains("TS-870") ? 4 : 5; }
