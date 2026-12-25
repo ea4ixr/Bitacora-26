@@ -33,6 +33,8 @@ final class ConfigSincronizada {
             "EMISORAS", "EMISORA_ACTIVA", "CAT_AUTO_ARRANQUE",
             // Mis antenas (2.00): las antenas, sus ajustes del acoplador y la antena de cada emisora
             "ANTENAS", "EMISORA_ANTENA_",
+            // Memorias de frecuencia, ajustes de un toque y menús favoritos de cada emisora (2.49)
+            "MEMORIAS", "AJUSTES_", "MENUS_FAVORITOS_",
             // Digitales, CW, RTTY, cluster, diplomas, mapa y avisos
             "DIGITALES_", "CW_MACRO_", "CW_TONO", "CW_TX_MODO", "CW_SQL", "CW_AFC", "CW_LINEA", "CW_SEGUIR",
             "RTTY_", "CLUSTERDX_", "CWAPR_", "DIPLOMA_CFG_", "DIPLOMA_MODO_", "ONAIR_COMENTARIO", "ACT_AVISAR", "MAPA_"};

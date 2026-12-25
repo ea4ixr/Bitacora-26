@@ -2468,7 +2468,7 @@ public class ControlEmisora {
     private JToggleButton funcionIcom(String texto, String ayuda, String modelo, int[] on, int[] off) {
         JToggleButton t = botonSeleccion(texto);
         t.setToolTipText(ayuda);
-        t.addActionListener(e -> ordenIcom(texto + (t.isSelected() ? " ON" : " OFF"), modelo, t.isSelected() ? on : off));
+        t.addActionListener(e -> { t.putClientProperty("usadoMs", System.currentTimeMillis()); ordenIcom(texto + (t.isSelected() ? " ON" : " OFF"), modelo, t.isSelected() ? on : off); });
         controlesSoloCat.add(t);
         return t;
     }
@@ -2478,12 +2478,18 @@ public class ControlEmisora {
         JButton b = botonCtrl(textos[0]);
         b.setToolTipText(ayuda);
         int[] i = {0};
+        java.util.function.IntConsumer mostrar = v -> {
+            i[0] = v;
+            b.setText(textos[v]);
+            b.setForeground(v == 0 ? UIManager.getColor("Button.foreground") : VERDE_ENCENDIDO);
+        };
         b.addActionListener(e -> {
-            i[0] = (i[0] + 1) % textos.length;
-            b.setText(textos[i[0]]);
-            b.setForeground(i[0] == 0 ? UIManager.getColor("Button.foreground") : VERDE_ENCENDIDO);
+            mostrar.accept((i[0] + 1) % textos.length);
+            b.putClientProperty("usadoMs", System.currentTimeMillis());
             ordenIcom(textos[i[0]], modelo, ordenes[i[0]]);
         });
+        b.putClientProperty(Ajustes.TEXTOS, textos);   // 2.49
+        b.putClientProperty(Ajustes.MOSTRAR, mostrar);
         controlesSoloCat.add(b);
         return b;
     }
@@ -3785,7 +3791,8 @@ public class ControlEmisora {
                     }
                     // Conexión directa, al conectar: todos los mandos de una vez (en tandas de 4), así la pestaña
                     // EMISORA se rellena en un momento en vez de ir mando a mando
-                    if (primeraRonda && !tx && panelEmisoraActual != null && panelEmisoraActual.isShowing()) {
+                    if (leerTodoYa) { leerTodoYa = false; primeraRonda = directo != null; }   // 2.49
+                    if (primeraRonda && !tx && panelEmisoraActual != null && (panelEmisoraActual.isShowing() || mandosHacenFalta)) {
                         java.util.List<String> todas;
                         try { todas = new ArrayList<>(lectoresEmisora.keySet()); } catch (RuntimeException cambiando) { Thread.sleep(100); continue; }
                         if (todas.isEmpty()) { Thread.sleep(100); continue; }   // los mandos se están montando
@@ -3795,7 +3802,7 @@ public class ControlEmisora {
                         registroCat("Directa: primera lectura de " + todas.size() + " mandos de una vez");
                         for (int i = 0; i < todas.size() && app.catConectado && miSesion == sesionCat; i += 4) {
                             StringBuilder tanda = new StringBuilder();
-                            for (int j = i; j < Math.min(i + 4, todas.size()); j++) tanda.append(todas.get(j)).append(';');
+                            for (int j = i; j < Math.min(i + 4, todas.size()); j++) { tanda.append(todas.get(j)).append(';'); mandosLeidos.add(todas.get(j)); }
                             consultarEmisora(rig, ordenFtx1(tanda.toString()));
                             Thread.sleep(90);
                         }
@@ -3841,7 +3848,7 @@ public class ControlEmisora {
                     }
                     // Los mandos (AF, RF, PWR...) solo se leen mientras se ve la pestaña de la emisora. Y con la cascada
                     // abierta, despacio: si no, el cable va lleno y OmniRig tarda en leer la frecuencia (la cascada iba a tirones).
-                    boolean seVenMandos = panelEmisoraActual != null && panelEmisoraActual.isShowing();
+                    boolean seVenMandos = panelEmisoraActual != null && (panelEmisoraActual.isShowing() || mandosHacenFalta);
                     boolean conCascada = panelCascada != null && panelCascada.isShowing();
                     boolean tocaTono = preguntarTono && !tx && ahora - ultimoTono > 5000;   // 2.49: en CW, el PITCH, para que la línea roja caiga en la señal
                     if (consultaExtra == null && !tx && !tocaTono) {
@@ -3875,6 +3882,7 @@ public class ControlEmisora {
                         if (!panelYaesuGen) resto.add(panelEs891 ? "MS" : "RM");   // qué medidor tiene elegido la emisora (botón METER)
                         if (fase != 3 && !mandos.isEmpty()) orden = mandos.get(idxMandos++ % mandos.size()) + ";";
                         else orden = resto.get(idxResto++ % resto.size()) + ";";
+                        if (mandosHacenFalta) mandosLeidos.add(orden.substring(0, orden.length() - 1));
                     }
                     if (!app.catConectado || miSesion != sesionCat) break;   // ya se ha cambiado de emisora
                     consultasPendientes = 1;
@@ -4224,6 +4232,74 @@ public class ControlEmisora {
     }
     boolean mensajesDeVozSabidos(int n) { return "SI".equals(LibroGuardiaUI.ConfigApp.get("MENSAJES_VOZ_SABIDO", "NO")) || explicarMensajes(n); }
     long dialParaCq() { return dialHz(); }
+
+    // ============= 2.49: AJUSTES DE UN TOQUE Y MEMORIAS =============
+    static final int MODO_LSB = PM_SSB_L, MODO_USB = PM_SSB_U, MODO_CW = PM_CW_U, MODO_AM = PM_AM, MODO_FM = PM_FM, MODO_DATOS = RigDirecto.PM_DIG_U;
+    /** El modo tal como lo dice la emisora (con DATOS y CW-R, que en la pantalla no salen). */
+    volatile int modoCrudo = 0;
+
+    static String nombreModo(int codigo) {
+        return switch (codigo) {
+            case PM_SSB_L -> "LSB"; case PM_SSB_U -> "USB"; case PM_CW_U -> "CW"; case RigDirecto.PM_CW_L -> "CW-R"; case PM_AM -> "AM"; case PM_FM -> "FM";
+            case RigDirecto.PM_DIG_U -> "DATA"; case RigDirecto.PM_DIG_L -> "DATA-L"; default -> "";
+        };
+    }
+    /** Modo para FT8: el de datos en las Yaesu que lo tienen (el USB de datos); en las demás, USB. */
+    static int modoParaDatos(EmisoraConfig e) { return e != null && (e.es891() || yaesuCompleta(e.modelo) || e.modelo.contains("FTX-1")) ? MODO_DATOS : MODO_USB; }
+
+    int modoDeAhora() {
+        if (app.catConectado && modoCrudo != 0 && !nombreModo(modoCrudo).isEmpty()) return modoCrudo;
+        Object m = app.cbModo.getSelectedItem();
+        return m == null ? 0 : codigoModoOmniRig(m.toString(), dialHz());
+    }
+    /** ¿Está ya la emisora en ese modo, y la pestaña con sus filtros? */
+    boolean modoPuesto(int codigo) {
+        String n = app.convertirModoOmniRig(codigo);
+        if (n.isEmpty()) return modoCrudo == codigo || app.convertirModoOmniRig(modoCrudo).isEmpty();   // los de datos no se leen igual en todas
+        return n.equals(app.convertirModoOmniRig(modoCrudo)) && (panelControlEmisora == null || !panelControlEmisora.isShowing() || n.equals(modoActualCtrl));
+    }
+
+    /** Frecuencia, banda y modo de una vez, en el VFO que se esté usando (0 = no tocar). Sin CAT, solo en la pantalla. */
+    void irA(long hz, int modo) {
+        if (hz > 0) { irAFrecuenciaDesdeCascada(hz); ajustarBandaYModo(hz, false); }
+        if (modo != 0) {
+            String n = app.convertirModoOmniRig(modo);
+            if (n.isEmpty() && nombreModo(modo).startsWith("CW")) n = "CW";
+            if (comboContiene(app.cbModo, n)) app.cbModo.setSelectedItem(n);
+            if (app.catConectado) enviarOrden("modo " + nombreModo(modo), rig -> VentanaDigitales.ponerModoEmisora(rig, modo));
+        }
+        refrescarFrontal();
+    }
+
+    void decirEstado(String t, boolean bien) {
+        if (!bien) { avisoCtrl(t); return; }
+        if (lblCtrlEstado == null) return;
+        lblCtrlEstado.setForeground(new Color(140, 230, 140));
+        lblCtrlEstado.setText("✓ " + t);
+    }
+
+    /** La pestaña de la emisora: de ella salen los ajustes, y con sus mandos se ponen. */
+    JPanel pestanaActual() { return emisoraActiva() != null && emisoraActiva().conMandos() ? panelEmisoraActual : null; }
+    boolean esFiltroLo(JSlider s) { return s == slLo; }
+    boolean esFiltroHi(JSlider s) { return s == slHi; }
+    /** Kenwood en fonía: LO y HI son los dos cortes («200 Hz a 2.600 Hz»), no ancho y desplazamiento. */
+    boolean filtroDeCortes() { return slLo != null && !panelEs891 && !"CW".equals(modoActualCtrl); }
+    /** A las Icom no se les preguntan los mandos: solo se sabe lo que se ha movido desde aquí. */
+    boolean seSabe(JComponent c) {
+        EmisoraConfig e = emisoraActiva();
+        return e == null || !esIcom(e.modelo) || c.getClientProperty("usadoMs") != null;
+    }
+
+    /** Con la ventana de los ajustes abierta, los mandos se leen aunque no se vea la pestaña de la emisora. */
+    private volatile boolean mandosHacenFalta = false, leerTodoYa = false;
+    private final Set<String> mandosLeidos = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    void leerMandosSiempre(boolean si) {
+        mandosLeidos.clear();
+        mandosHacenFalta = si;
+        leerTodoYa = si;
+    }
+    /** ¿Falta por leer algún mando desde que se abrió esa ventana? */
+    boolean leyendoMandos() { return app.catConectado && mandosHacenFalta && leerMandosDeEmisora() && !mandosLeidos.containsAll(new ArrayList<>(lectoresEmisora.keySet())); }
     String modoParaCq() { return modoActualCtrl; }
     boolean pideListaRec() { return panelEs891; }
 
@@ -4279,6 +4355,8 @@ public class ControlEmisora {
             b.putClientProperty("usadoMs", System.currentTimeMillis());
             ordenDirecta(textos[sig], ordenes[sig]);
         });
+        b.putClientProperty(Ajustes.TEXTOS, textos);   // 2.49
+        b.putClientProperty(Ajustes.MOSTRAR, mostrar);
         // Respuesta de la emisora: se busca qué estado es
         String prefijo = claveLectura(ordenes[0]);
         lectoresEmisora.put(prefijo, carga -> {
@@ -6099,13 +6177,13 @@ public class ControlEmisora {
     }
 
     /** Triángulo ▼ dibujado (la letra Arial de algunos Windows no lo tiene y salía un cuadrado). */
-    private static final Icon FLECHA_ABAJO = new Icon() {
+    static final Icon FLECHA_ABAJO = new Icon() {
         @Override public int getIconWidth() { return 9; }
         @Override public int getIconHeight() { return 6; }
         @Override public void paintIcon(Component c, Graphics g0, int x, int y) {
             Graphics2D g = (Graphics2D) g0.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g.setColor(Color.WHITE);
+            g.setColor(c instanceof AbstractButton b && !(b.getUI() instanceof BotonEmisoraUI) ? b.getForeground() : Color.WHITE);   // 2.49: en los botones claros, del color de la letra
             g.fillPolygon(new int[]{x, x + 9, x + 4}, new int[]{y, y, y + 6}, 3);
             g.dispose();
         }
@@ -6310,23 +6388,27 @@ public class ControlEmisora {
             for (JComboBox<String> cb : java.util.List.of(cbBandaPeq, cbModoPeq)) {
                 EstiloB26.desplegable(cb);
                 cb.setFont(new Font("Arial", Font.BOLD, 14));
-                cb.setPreferredSize(new Dimension(130, 30));
+                cb.setPreferredSize(new Dimension(cb == cbBandaPeq ? 78 : 108, 30));   // 2.49: lo justo, para que quepan MEMORIAS y AJUSTES (crecen si hay sitio)
             }
+            JButton bMem = botonCtrl("MEMORIAS"), bAju = botonCtrl("AJUSTES");
+            VentanaAjustes.preparar(app, bMem, bAju);
             cbBandaPeq.addActionListener(e -> { if (!sincronizandoPeq && cbBandaPeq.getSelectedItem() != null) elegirBanda((String) cbBandaPeq.getSelectedItem()); });
             cbModoPeq.addActionListener(e -> { if (!sincronizandoPeq && cbModoPeq.getSelectedItem() != null) elegirModo((String) cbModoPeq.getSelectedItem()); });
             gModos.remove(app.btnDigitales);
             gModos.remove(btnVozDigital);
-            app.btnDigitales.setPreferredSize(new Dimension(110, 30));
+            for (JButton b : new JButton[]{app.btnDigitales, bMem, bAju}) { b.setFont(new Font("Arial", Font.BOLD, 12)); b.setMargin(new Insets(3, 1, 3, 1)); b.setPreferredSize(new Dimension(b == app.btnDigitales ? 78 : b == bMem ? 76 : 80, 30)); }
             JPanel filaBM = new JPanel(new GridBagLayout());
             filaBM.setOpaque(false);
             GridBagConstraints gb = new GridBagConstraints();
-            gb.gridy = 0; gb.anchor = GridBagConstraints.WEST; gb.insets = new Insets(0, 0, 2, 8);
+            gb.gridy = 0; gb.anchor = GridBagConstraints.WEST; gb.insets = new Insets(0, 0, 2, 6);
             gb.gridx = 0; filaBM.add(rotuloSeccion("BANDA"), gb);
             gb.gridx = 1; filaBM.add(rotuloSeccion("MODO"), gb);
             gb.gridy = 1; gb.fill = GridBagConstraints.HORIZONTAL; gb.weightx = 1;
             gb.gridx = 0; filaBM.add(cbBandaPeq, gb);
             gb.gridx = 1; filaBM.add(cbModoPeq, gb);
-            gb.gridx = 2; gb.weightx = 0; gb.insets = new Insets(0, 0, 2, 0); filaBM.add(app.btnDigitales, gb);
+            gb.gridx = 2; gb.weightx = 0; gb.insets = new Insets(0, 0, 2, 4); filaBM.add(app.btnDigitales, gb);
+            gb.gridx = 3; filaBM.add(bMem, gb);
+            gb.gridx = 4; gb.insets = new Insets(0, 0, 2, 0); filaBM.add(bAju, gb);
             filaBM.setMaximumSize(new Dimension(Integer.MAX_VALUE, filaBM.getPreferredSize().height));
             gBandas = filaBM;
             gModos = new JPanel();

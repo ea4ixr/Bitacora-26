@@ -4357,6 +4357,7 @@ public class LibroGuardiaUI extends JFrame {
         final String freqTxSplit = txSplit > 0 ? String.format(java.util.Locale.GERMANY, "%,d", txSplit) : null;
 
         int modeInt = rigVivo.getInt("Mode");
+        cat.modoCrudo = modeInt;   // 2.49
 
         if (freqHz > 0) {
             final double fFinal = freqHz;
@@ -10065,12 +10066,17 @@ public class LibroGuardiaUI extends JFrame {
         btnCluster.setFocusable(false);
         btnCluster.setToolTipText("Quién está en el aire en Bitácora 26, avisos de los clústeres DX y próximas actividades");
         btnCluster.addActionListener(e -> cluster.abrirVentanaCluster());
-        if (PANTALLA_PEQUENA) {   // para que quepa el botón Cluster sin empujar al mapa
+        // 2.49: las frecuencias guardadas y los ajustes de un toque (en la pantalla pequeña aquí no caben: van al lado de DIGITALES)
+        JButton btnMemorias = new JButton("Memorias"), btnAjustes = new JButton("Ajustes");
+        VentanaAjustes.preparar(this, btnMemorias, btnAjustes);
+        for (JButton b : new JButton[]{btnMemorias, btnAjustes}) { b.setFont(btnOperador.getFont()); b.setFocusable(false); }
+        if (PANTALLA_PEQUENA || PANTALLA_MEDIA) {   // para que quepan todos los botones sin empujar al mapa
             gcab.insets = new Insets(2, 0, 2, 5);
-            for (AbstractButton b : new AbstractButton[]{btnCatToggle, cat.btnCascada, btnCluster, btnOperador}) b.setMargin(new Insets(2, 7, 2, 7));
+            for (AbstractButton b : new AbstractButton[]{btnCatToggle, cat.btnCascada, btnCluster, btnMemorias, btnAjustes, btnOperador}) b.setMargin(new Insets(2, 7, 2, 7));
             cbSelectorActividad.setPreferredSize(new Dimension(120, 26));
         }
-        for (JComponent c : new JComponent[]{btnCatToggle, cat.btnCascada, btnCluster, btnOperador, cat.lblActividadCab}) cabIzq.add(c, gcab);
+        for (JComponent c : new JComponent[]{btnCatToggle, cat.btnCascada, btnCluster, btnMemorias, btnAjustes, btnOperador, cat.lblActividadCab})
+            if (!PANTALLA_PEQUENA || c != btnMemorias && c != btnAjustes) cabIzq.add(c, gcab);
         if ("1".equals(ConfigApp.get("CASCADA_VISIBLE", "0"))) {
             SwingUtilities.invokeLater(() -> { cat.btnCascada.setSelected(true); cat.alternarCascada(true); });
         }

@@ -71,6 +71,14 @@ final class FiltrosBanda {
         return digitales;
     }
 
+    /** Un ajuste de un toque va a poner sus filtros: durante ese rato no se mandan los recordados, y luego vale lo que haya quedado. */
+    synchronized void valeLoDeAhora(int ms) {
+        ignorar = System.currentTimeMillis() + ms;
+        reciente = true;
+        sitio = "";
+        fase = 0;
+    }
+
     /** Qué hay que preguntar ahora a la emisora, o null. hz y modo: los que tiene. */
     synchronized String siguiente(long ya, long hz, int modo) {
         if (emisora.isEmpty() || ya < ignorar) return null;
