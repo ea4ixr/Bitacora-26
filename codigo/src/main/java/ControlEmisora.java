@@ -2965,7 +2965,7 @@ public class ControlEmisora {
         }
         ultima.add(nota);
         for (JComponent c : new JComponent[]{mandos, (JComponent) Box.createVerticalStrut(3), filtro, (JComponent) Box.createVerticalStrut(4), funciones,
-                (JComponent) Box.createVerticalStrut(4), filaMensajes(), (JComponent) Box.createVerticalStrut(4), ultima}) {
+                (JComponent) Box.createVerticalStrut(4), filaMensajes(), (JComponent) Box.createVerticalStrut(4), filaExtras(true), (JComponent) Box.createVerticalStrut(4), ultima}) {
             c.setAlignmentX(Component.LEFT_ALIGNMENT);
             c.setMaximumSize(new Dimension(Integer.MAX_VALUE, c.getPreferredSize().height));
             p.add(c);
@@ -2978,7 +2978,7 @@ public class ControlEmisora {
 
     /** Botones de funciones por fila: en pantallas pequeñas, menos, para que se lea el nombre entero. */
     private static int columnasFunciones() { return LibroGuardiaUI.PANTALLA_PEQUENA ? 5 : 7; }
-    private static Insets margenFuncion() { return LibroGuardiaUI.PANTALLA_PEQUENA ? new Insets(3, -2, 3, -2) : new Insets(3, 0, 3, 0); }
+    private static Insets margenFuncion() { return LibroGuardiaUI.PANTALLA_PEQUENA ? new Insets(3, -2, 3, -2) : new Insets(2, 0, 2, 0); }   // 2.49: un punto menos, para que quepa la fila nueva
 
     /** Deja un mando en su punto de reposo hasta que la emisora diga el suyo, sin mandarle nada. */
     private void centrar(JSlider sl, int v) {
@@ -3061,6 +3061,7 @@ public class ControlEmisora {
         ayuda.addActionListener(e -> explicarMensajes(0));
         f.add(ayuda);
         JButton[] ch = new JButton[5];
+        botonesMensaje = ch;   // 2.49: para «Repetir CQ»
         for (int i = 1; i <= 5; i++) {
             int n = i;
             JButton b = ch[i - 1] = botonCtrl("CH " + i);
@@ -3074,7 +3075,7 @@ public class ControlEmisora {
         parar.addActionListener(e -> { mensajeSonando = 0; if (emisoraConOrdenesDsp()) ordenDirecta("Mensaje de voz parado", "PB00;"); });
         controlesSoloCat.add(parar);
         f.add(parar);
-        for (Component c : f.getComponents()) { c.setFont(new Font("Arial", Font.BOLD, 10)); ((AbstractButton) c).setMargin(new Insets(3, 0, 3, 0)); }
+        for (Component c : f.getComponents()) { c.setFont(new Font("Arial", Font.BOLD, 10)); ((AbstractButton) c).setMargin(new Insets(peq ? 3 : 2, 0, peq ? 3 : 2, 0)); }
         if (peq) {   // en pantallas pequeñas, «VOZ ?» y «PARAR» más anchos que los CH, para que se lean enteros
             GridBagConstraints g = new GridBagConstraints();
             g.fill = GridBagConstraints.BOTH;
@@ -3095,6 +3096,7 @@ public class ControlEmisora {
     private volatile String listaRec891 = "";
 
     private void ponerMensaje(int n, JButton[] ch) {
+        if (RepetirCq.llamando()) { RepetirCq.pararDesdeFuera(); return; }   // 2.49
         if (!emisoraConOrdenesDsp()) return;
         if (!app.catConectado) { ordenDirecta("CH " + n, ""); return; }   // sale el aviso de siempre («Primero pulsa Conectar CAT»)
         if (emisoraTransmitiendo || txPedidoSend || txDigitales) { avisoCtrl("Ya está transmitiendo: el mensaje CH " + n + " no se ha enviado"); return; }
@@ -3257,6 +3259,15 @@ public class ControlEmisora {
         }, "InformeCat");
         t.setDaemon(true);
         t.start();
+    }
+
+    /** 2.49: los menús de la emisora (FT-891): lo que tiene puesto y lo que falta por preguntar. La ventana es VentanaMenus. */
+    final MenusEmisora menus = new MenusEmisora();
+
+    /** 2.49: cambia un menú (orden EX). «despues» corre en cuanto ha salido por el cable, para volver a leerlo. */
+    void ordenMenu(String descripcion, String orden, Runnable despues) {
+        registroCat("Orden a Rig " + app.rigSeleccionado + ": " + orden + "  (" + descripcion + ")");
+        enviarOrden(descripcion, rig -> { rig.orden(orden); despues.run(); });
     }
 
     /** Envía una orden directa a la emisora (por ejemplo "NB1;"). No espera respuesta. */
@@ -3568,6 +3579,7 @@ public class ControlEmisora {
             String prefijo = r.substring(0, 2).toUpperCase();
             String carga = r.substring(2);
             if (prefijo.equals("AC")) { ultimoAc = carga; ultimoAcMs = System.currentTimeMillis(); }   // 2.04: ACOPLAR
+            if (prefijo.equals("EX")) menus.llega(r);   // 2.49
             if (prefijo.equals("PC")) {
                 String d = carga.replaceAll("[^0-9]", "");
                 if (!d.isEmpty() && d.length() <= 3) { ultimaPotencia = Integer.parseInt(d); ultimaPotenciaMs = System.currentTimeMillis(); }
@@ -3673,6 +3685,7 @@ public class ControlEmisora {
                     rig = new RigCat.RigOmni(omni.getProperty("Rig" + numeroRig).toDispatch());
                 }
                 trafico = 0;
+                menus.olvidar(emisoraActiva() == null ? "" : emisoraActiva().modelo);   // 2.49: conexión nueva: los menús se vuelven a leer
                 String tipo = "?", estado = "?";
                 try { tipo = rig.getTexto("RigType"); } catch (Exception ignored) { }
                 try { estado = rig.getTexto("StatusStr"); } catch (Exception ignored) { }
@@ -3762,6 +3775,14 @@ public class ControlEmisora {
                     }
                     esperaMax = 1500;
                     if (ahora - ultimoEnvio < 50) { Thread.sleep(tipoMed > 0 ? 5 : 15); continue; }   // sin saturar el cable
+                    String pm = tx ? null : menus.siguiente(directo == null ? 1 : 4, ahora);   // 2.49: con su ventana abierta, los menús (en tandas de 4)
+                    if (pm != null) {
+                        consultasPendientes = 1;
+                        ultimoEnvio = ahora;
+                        registroCatTrafico("Rig " + numeroRig + " <- " + pm);
+                        consultarEmisora(rig, pm);
+                        continue;
+                    }
                     // Los mandos (AF, RF, PWR...) solo se leen mientras se ve la pestaña de la emisora. Y con la cascada
                     // abierta, despacio: si no, el cable va lleno y OmniRig tarda en leer la frecuencia (la cascada iba a tirones).
                     boolean seVenMandos = panelEmisoraActual != null && panelEmisoraActual.isShowing();
@@ -4065,11 +4086,107 @@ public class ControlEmisora {
         b.setToolTipText("<html>CH" + canal + " (EN PRUEBAS): la emisora reproduce y TRANSMITE el mensaje grabado en el canal " + canal
                 + ".<br>Hace falta la tarjeta de mensajes (DRS) en la emisora.</html>");
         b.addActionListener(e -> {
+            if (RepetirCq.llamando()) { RepetirCq.pararDesdeFuera(); return; }   // 2.49
             if (!emisoraConOrdenesDsp()) return;
             ordenDirecta("Mensaje CH" + canal, "PB" + canal + ";");
         });
         controlesSoloCat.add(b);
         return b;
+    }
+
+    // ============= 2.49: REPETIR CQ Y MENÚS DE LA EMISORA (ideas elegidas por Javier, 25-dic-2026) =============
+    private JButton[] botonesMensaje = new JButton[0];
+    private JButton btnRepetirCq, btnPausaCq;
+
+    /** Debajo de los mensajes de voz: REPETIR CQ y su pausa y, si tenemos los de su modelo, los menús de la emisora. */
+    private JPanel filaExtras(boolean voz) {
+        JPanel f = new JPanel(new GridBagLayout());
+        f.setOpaque(false);
+        java.util.List<JComponent> l = new ArrayList<>();
+        java.util.List<Double> peso = new ArrayList<>();
+        if (voz) {
+            btnRepetirCq = botonCtrl("REPETIR CQ");
+            btnRepetirCq.setToolTipText("La emisora llama con uno de tus mensajes de voz, escucha unos segundos y vuelve a llamar");
+            btnRepetirCq.addActionListener(e -> { if (RepetirCq.llamando()) RepetirCq.pararDesdeFuera(); else RepetirCq.abrir(app, canalesDeVoz()); });
+            btnPausaCq = botonCtrl(RepetirCq.pausa() + " s");
+            btnPausaCq.setToolTipText("Los segundos que escucha entre una llamada y la siguiente: 3, 6, 9 o 15");
+            btnPausaCq.setForeground(app.TEMA_AMBAR);
+            btnPausaCq.addActionListener(e -> {
+                int i = 0;
+                while (i < RepetirCq.PAUSAS.length && RepetirCq.PAUSAS[i] != RepetirCq.pausa()) i++;
+                LibroGuardiaUI.ConfigApp.put("CQ_PAUSA", "" + RepetirCq.PAUSAS[(i + 1) % RepetirCq.PAUSAS.length]);
+                pausaCqCambiada();
+                RepetirCq.ponerPausa();
+            });
+            l.add(btnRepetirCq); peso.add(1.35);
+            l.add(btnPausaCq); peso.add(0.55);
+        } else btnRepetirCq = btnPausaCq = null;
+        if (MenusEmisora.tiene(panelModelo)) {
+            JButton b = botonCtrl("MENÚS…");
+            b.setToolTipText("Los menús de la emisora: verlos, buscarlos, cambiarlos y guardar una copia");
+            b.addActionListener(e -> VentanaMenus.abrir(app));
+            l.add(b); peso.add(1.1);
+        }
+        GridBagConstraints g = new GridBagConstraints();
+        g.fill = GridBagConstraints.BOTH;
+        for (int i = 0; i < l.size(); i++) {
+            JComponent c = l.get(i);
+            c.setFont(new Font("Arial", Font.BOLD, 10));
+            ((AbstractButton) c).setMargin(new Insets(LibroGuardiaUI.PANTALLA_PEQUENA ? 3 : 2, 0, LibroGuardiaUI.PANTALLA_PEQUENA ? 3 : 2, 0));
+            c.setPreferredSize(new Dimension(20, c.getPreferredSize().height));
+            c.setMinimumSize(c.getPreferredSize());
+            g.weightx = peso.get(i);
+            g.insets = new Insets(0, i == 0 ? 0 : 3, 0, 0);
+            f.add(c, g);
+        }
+        return f;
+    }
+
+    /** Mensajes de voz que tiene: CH 1 a CH 5 en las Yaesu; CH 1 a CH 4 en la TS-870 (con la tarjeta DRS). */
+    private int canalesDeVoz() { return panelModelo.contains("TS-870") ? 4 : 5; }
+    private String ordenMensaje(int n) { return canalesDeVoz() == 4 ? "PB" + n + ";" : "PB0" + n + ";"; }   // 0 = parar
+    void pausaCqCambiada() { if (btnPausaCq != null) btnPausaCq.setText(RepetirCq.pausa() + " s"); }
+
+    /** Por qué no se puede llamar ahora, o null si se puede. */
+    String porQueNoSePuedeLlamar() {
+        if (!app.catConectado) return "Primero pulsa «Conectar CAT»";
+        if (!emisoraConOrdenesDsp()) return "Esta emisora no tiene mensajes de voz por el cable";
+        if (emisoraTransmitiendo || txPedidoSend || txDigitales) return "Ya está transmitiendo";
+        if (!modoEsSsb() && !modoSinAncho()) return "Los mensajes de voz son para fonía (LSB, USB, AM o FM)";
+        return null;
+    }
+    boolean mensajesDeVozSabidos(int n) { return "SI".equals(LibroGuardiaUI.ConfigApp.get("MENSAJES_VOZ_SABIDO", "NO")) || explicarMensajes(n); }
+    long dialParaCq() { return dialHz(); }
+    String modoParaCq() { return modoActualCtrl; }
+    boolean pideListaRec() { return panelEs891; }
+
+    /** Antes de la primera llamada: BK-IN, si hace falta (como en los CH). Devuelve lo que hay que hacer al acabar, para dejarlo como estaba. */
+    Runnable prepararLlamadas() {
+        JToggleButton bk = panelEs891 || canalesDeVoz() == 4 ? null : botonFuncionPorTexto.get("BK-IN");
+        if (bk == null || bk.isSelected()) return () -> { };
+        ordenDirecta("BK-IN, para que transmita el mensaje", "BI1;");
+        return () -> { if (app.catConectado) ordenDirecta("BK-IN, como estaba", "BI0;"); };
+    }
+    boolean mandarMensajeCq(int n) {
+        if (porQueNoSePuedeLlamar() != null) return false;
+        mensajeSonando = n;
+        ordenDirecta("Repetir CQ: mensaje CH " + n, ordenMensaje(n));
+        marcarMensaje(n, true);
+        return true;
+    }
+    boolean mensajeCortado() { return mensajeSonando == 0; }
+    void mensajeCqAcabado() { int n = mensajeSonando; mensajeSonando = 0; marcarMensaje(n, false); }
+    void cortarMensajeCq() { mensajeCqAcabado(); if (app.catConectado) ordenDirecta("Mensaje de voz parado", ordenMensaje(0)); }
+    private void marcarMensaje(int n, boolean si) {
+        if (n < 1 || n > botonesMensaje.length) return;
+        botonesMensaje[n - 1].putClientProperty(BotonEmisoraUI.EN_USO, si ? Boolean.TRUE : null);
+        botonesMensaje[n - 1].repaint();
+    }
+    void cqCambiado(boolean llama) {
+        if (btnRepetirCq == null) return;
+        btnRepetirCq.setText(llama ? "PARAR CQ" : "REPETIR CQ");
+        btnRepetirCq.putClientProperty(BotonEmisoraUI.EN_USO, llama ? Boolean.TRUE : null);
+        btnRepetirCq.repaint();
     }
 
     /** Botón que va pasando por varios estados (por ejemplo ATT: OFF, 6, 12, 18 dB). */
@@ -5102,7 +5219,8 @@ public class ControlEmisora {
             funciones.add(botonFuncion("FINE", "FS1;", "FS0;", "FINE: paso fino del dial"));
             funciones.add(botonFuncion("F.LOCK", "LK1;", "LK0;", "F.LOCK: bloquea el dial de la emisora"));
             funciones.add(botonFuncion("SCAN", "SC1;", "SC0;", "SCAN: búsqueda (exploración) de la emisora"));
-            for (int ch = 1; ch <= 4; ch++) funciones.add(botonMensajeTs870(ch));
+            botonesMensaje = new JButton[4];   // 2.49
+            for (int ch = 1; ch <= 4; ch++) funciones.add(botonesMensaje[ch - 1] = botonMensajeTs870(ch));
         }
         }
         // Con 7 botones por fila, letra un poco más pequeña para que quepan los nombres largos
@@ -5136,8 +5254,13 @@ public class ControlEmisora {
         // El S-meter y la ROE ya no se muestran (se quitaron para que los mandos vayan más ágiles)
         // La FT-891 tiene más mandos: sin los rótulos de sección para que quepa todo
         JComponent[] bloques = es891
-                ? new JComponent[]{mandos, (JComponent) Box.createVerticalStrut(3), filtro, (JComponent) Box.createVerticalStrut(4), funciones,
-                (JComponent) Box.createVerticalStrut(4), filaMensajes()}   // 2.47: mensajes de voz
+                ? new JComponent[]{mandos, (JComponent) Box.createVerticalStrut(2), filtro, (JComponent) Box.createVerticalStrut(3), funciones,
+                (JComponent) Box.createVerticalStrut(3), filaMensajes(),   // 2.47: mensajes de voz
+                (JComponent) Box.createVerticalStrut(3), filaExtras(true)}   // 2.49
+                : ts870 ? new JComponent[]{mandos,
+                (JComponent) Box.createVerticalStrut(5), rotuloSeccion("FILTRO DSP"), (JComponent) Box.createVerticalStrut(2), filtro,
+                (JComponent) Box.createVerticalStrut(5), rotuloSeccion("FUNCIONES"), (JComponent) Box.createVerticalStrut(2), funciones,
+                (JComponent) Box.createVerticalStrut(4), filaExtras(true)}   // 2.49
                 : new JComponent[]{mandos,
                 (JComponent) Box.createVerticalStrut(5), rotuloSeccion("FILTRO DSP"), (JComponent) Box.createVerticalStrut(2), filtro,
                 (JComponent) Box.createVerticalStrut(5), rotuloSeccion("FUNCIONES"), (JComponent) Box.createVerticalStrut(2), funciones};
@@ -5224,7 +5347,7 @@ public class ControlEmisora {
     }
 
     /** Panel que ocupa siempre el ancho de la ventana (para desplazarse solo hacia abajo). */
-    private static class PanelAnchoVentana extends JPanel implements Scrollable {
+    static class PanelAnchoVentana extends JPanel implements Scrollable {
         @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
         @Override public int getScrollableUnitIncrement(Rectangle r, int o, int d) { return 16; }
         @Override public int getScrollableBlockIncrement(Rectangle r, int o, int d) { return r.height; }
