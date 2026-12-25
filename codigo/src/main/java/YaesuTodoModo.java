@@ -122,7 +122,7 @@ final class YaesuTodoModo {
         aviso = new JLabel(" ", SwingConstants.CENTER);
         aviso.setFont(new Font("Arial", Font.BOLD, 13));
         aviso.setForeground(new Color(255, 84, 66));
-        JLabel nota = new JLabel("<html><div style='width:" + (LibroGuardiaUI.PANTALLA_PEQUENA ? 235 : 300) + "px'><b>" + corto + " · EN PRUEBAS.</b> El volumen, la potencia, el micrófono y los filtros no pasan por su cable: se manejan en la emisora.</div></html>");
+        JLabel nota = new JLabel("<html><div style='width:" + (LibroGuardiaUI.PANTALLA_PEQUENA ? 235 : 300) + "px'><b>" + corto + " · EN PRUEBAS.</b> &nbsp;El volumen, la potencia, el micrófono y los filtros no pasan por su cable: se manejan en la emisora.</div></html>");
         nota.setFont(new Font("Arial", Font.PLAIN, 11));
         nota.setForeground(new Color(143, 166, 200));
 

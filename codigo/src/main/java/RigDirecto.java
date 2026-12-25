@@ -1027,7 +1027,7 @@ final class RigDirecto implements RigCat {
             case ICOM -> v <= 120 ? v * 9 / 120.0 : 9 + (v - 120) * 6 / 121.0;      // 0120 = S9, 0241 = S9+60
             case YAESU_817 -> v & 15;
             default -> {
-                int tope = tipo.contains("TS-480") ? 20 : tipo.contains("TS-890") ? 70 : 30;
+                int tope = tipo.contains("TS-480") ? 20 : tipo.contains("TS-890") ? 70 : tipo.startsWith("K") ? 15 : 30;      // Elecraft (K2, K3, K4, KX): 0 a 15
                 double x = v * 30.0 / tope;
                 yield x <= 15 ? x * 9 / 15 : 9 + (x - 15) * 6 / 15;
             }
@@ -1110,7 +1110,7 @@ final class RigDirecto implements RigCat {
             medidaS = -1;
             if (fam == Familia.ICOM) { civ(0x15, 0x02); if (pf.leeTxIcom && turno % 5 == 4) civ(0x1C, 0x00); }
             else if (yaesu) preguntaMedidor((pf.dosReceptores && vfoB ? "SM1;" : "SM0;") + "TX;");
-            else preguntaMedidor((tipo.contains("TS-870") || tipo.contains("TS-570") || tipo.contains("TS-850") || tipo.contains("TS-450") || tipo.contains("TS-690") || tipo.contains("TS-50") ? "SM;" : "SM0;")
+            else preguntaMedidor((tipo.contains("TS-870") || tipo.contains("TS-570") || tipo.contains("TS-850") || tipo.contains("TS-450") || tipo.contains("TS-690") || tipo.contains("TS-50") || tipo.contains("TS-440") || tipo.startsWith("K") ? "SM;" : "SM0;")
                     + (turno % 4 == 3 ? pf.txPorTq ? "TQ;" : "IF;" : ""));
             for (long fin = System.currentTimeMillis() + 220; medidaS < 0; ) {
                 long q = fin - System.currentTimeMillis();
