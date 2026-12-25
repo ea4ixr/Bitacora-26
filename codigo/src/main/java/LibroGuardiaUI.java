@@ -1051,6 +1051,10 @@ public class LibroGuardiaUI extends JFrame {
                         itemPasar.addActionListener(a -> radioclub.pasarSeleccionadosAActividad());
                         menu.addSeparator();
                         menu.add(itemPasar);
+                        JMenuItem itemExportar = new JMenuItem(nSel > 1 ? "Exportar los " + nSel + " contactos seleccionados…" : "Exportar este contacto…");   // 2.49
+                        itemExportar.setToolTipText("Guarda en un archivo ADI los contactos seleccionados en la tabla");
+                        itemExportar.addActionListener(a -> exportarAdi(idsSeleccionados()));
+                        menu.add(itemExportar);
                     }
                 }
 
@@ -3834,7 +3838,7 @@ public class LibroGuardiaUI extends JFrame {
         itemImportarAdi.addActionListener(e -> importarFicheroAdi());
         menuArchivo.add(itemImportarAdi);
         JMenuItem itemExportarAdi = new JMenuItem("Exportar");
-        itemExportarAdi.setToolTipText("Exportar contactos a un archivo ADI");
+        itemExportarAdi.setToolTipText("Exportar contactos a un archivo ADI: todos, por días o solo los que marques");
         itemExportarAdi.addActionListener(e -> exportarFicheroAdi());
         menuArchivo.add(itemExportarAdi);
         menuArchivo.addSeparator();
@@ -7170,113 +7174,6 @@ public class LibroGuardiaUI extends JFrame {
         }
     }
 
-    /** Opciones de exportación: operador (null = todos) y bandas (null o vacío = todas). */
-    private record OpcionesExportAdi(String operador, List<String> bandas) {}
-
-    /** Pregunta qué se quiere exportar. Devuelve null si se cancela. */
-    private OpcionesExportAdi pedirOpcionesExportacionAdi(boolean esActividad) {
-        List<String> operadores = obtenerListaOperadores();
-        if (operadorActual != null && !operadorActual.isEmpty() && !operadores.contains(operadorActual)) {
-            operadores.add(0, operadorActual);
-        }
-        JComboBox<String> cbOperador = new JComboBox<>(operadores.toArray(new String[0]));
-        if (operadorActual != null && !operadorActual.isEmpty()) cbOperador.setSelectedItem(operadorActual);
-        cbOperador.setMaximumSize(new Dimension(300, cbOperador.getPreferredSize().height));
-
-        JPanel panel = new JPanel();
-        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-
-        if (esActividad) {
-            boolean deRadioclub = radioclub.esVistaRadioclubSeleccionada();
-            JRadioButton rbCompleta = new JRadioButton(deRadioclub
-                    ? "Todo el " + NOMBRE_VISTA_RC + " (todos los operadores)"
-                    : "Actividad completa (todos los contactos)", true);
-            JRadioButton rbOperador = new JRadioButton("Solo los contactos de un operador:");
-            ButtonGroup grupo = new ButtonGroup();
-            grupo.add(rbCompleta);
-            grupo.add(rbOperador);
-            cbOperador.setEnabled(false);
-            java.awt.event.ActionListener alternar = e -> cbOperador.setEnabled(rbOperador.isSelected());
-            rbCompleta.addActionListener(alternar);
-            rbOperador.addActionListener(alternar);
-
-            panel.add(rbCompleta);
-            panel.add(rbOperador);
-            panel.add(cbOperador);
-            for (Component comp : panel.getComponents()) ((JComponent) comp).setAlignmentX(Component.LEFT_ALIGNMENT);
-
-            int resp = JOptionPane.showConfirmDialog(this, panel, deRadioclub ? "Exportar " + NOMBRE_VISTA_RC : "Exportar actividad",
-                    JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE);
-            if (resp != JOptionPane.OK_OPTION) return null;
-
-            if (rbOperador.isSelected()) {
-                Object sel = cbOperador.getSelectedItem();
-                if (sel == null || sel.toString().isEmpty()) {
-                    JOptionPane.showMessageDialog(this, "No hay ningún operador seleccionado.",
-                            "Aviso", JOptionPane.WARNING_MESSAGE);
-                    return null;
-                }
-                return new OpcionesExportAdi(sel.toString(), null);
-            }
-            return new OpcionesExportAdi(null, null);
-        }
-
-        // LOG Principal: log de un operador, todo o solo algunas bandas
-        JRadioButton rbTodo = new JRadioButton("Todo el log del operador", true);
-        JRadioButton rbBandas = new JRadioButton("Solo estas bandas:");
-        ButtonGroup grupo = new ButtonGroup();
-        grupo.add(rbTodo);
-        grupo.add(rbBandas);
-
-        JPanel panelBandas = new JPanel(new GridLayout(0, 4));
-        List<JCheckBox> checks = new ArrayList<>();
-        for (String banda : BANDAS) {
-            if (banda.isEmpty()) continue;
-            JCheckBox chk = new JCheckBox(banda);
-            chk.setEnabled(false);
-            checks.add(chk);
-            panelBandas.add(chk);
-        }
-        java.awt.event.ActionListener alternarBandas = e -> {
-            for (JCheckBox chk : checks) chk.setEnabled(rbBandas.isSelected());
-        };
-        rbTodo.addActionListener(alternarBandas);
-        rbBandas.addActionListener(alternarBandas);
-
-        panel.add(new JLabel("Operador:"));
-        panel.add(cbOperador);
-        panel.add(Box.createVerticalStrut(8));
-        panel.add(rbTodo);
-        panel.add(rbBandas);
-        panel.add(panelBandas);
-        for (Component comp : panel.getComponents()) ((JComponent) comp).setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        int resp = JOptionPane.showConfirmDialog(this, panel, "Exportar log del operador",
-                JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE);
-        if (resp != JOptionPane.OK_OPTION) return null;
-
-        Object selOp = cbOperador.getSelectedItem();
-        if (selOp == null || selOp.toString().isEmpty()) {
-            JOptionPane.showMessageDialog(this, "No hay ningún operador seleccionado.",
-                    "Aviso", JOptionPane.WARNING_MESSAGE);
-            return null;
-        }
-
-        List<String> bandasElegidas = null;
-        if (rbBandas.isSelected()) {
-            bandasElegidas = new ArrayList<>();
-            for (JCheckBox chk : checks) {
-                if (chk.isSelected()) bandasElegidas.add(chk.getText());
-            }
-            if (bandasElegidas.isEmpty()) {
-                JOptionPane.showMessageDialog(this, "Marca al menos una banda.",
-                        "Aviso", JOptionPane.WARNING_MESSAGE);
-                return null;
-            }
-        }
-        return new OpcionesExportAdi(selOp.toString(), bandasElegidas);
-    }
-
     /** Importa a la lista BANDA CIUDADANA un fichero ADI (solo registros de CB / 11m, o sin banda). */
     private void importarListaBandaCiudadanaAdi() {
         // Importar la lista solo lo pueden el ordenador del radioclub, los administradores y los superadministradores.
@@ -7386,7 +7283,17 @@ public class LibroGuardiaUI extends JFrame {
                 "Exportar ADI", JOptionPane.INFORMATION_MESSAGE);
     }
 
-    private void exportarFicheroAdi() {
+    /** Los id de los contactos seleccionados en la tabla. */
+    private Set<Integer> idsSeleccionados() {
+        Set<Integer> r = new HashSet<>();
+        for (int f : tablaQSOs.getSelectedRows()) if (modeloTabla.getValueAt(tablaQSOs.convertRowIndexToModel(f), COL_ESTANDAR_ID) instanceof Integer id) r.add(id);
+        return r;
+    }
+
+    private void exportarFicheroAdi() { exportarAdi(null); }
+
+    /** 2.49: abre «Exportar contactos» con lo que se está viendo. soloEstos: los elegidos en la tabla con el botón derecho (null = todos). */
+    private void exportarAdi(Set<Integer> soloEstos) {
         if (esVistaBandaCiudadanaSeleccionada()) {
             exportarListaBandaCiudadanaAdi();
             return;
@@ -7395,149 +7302,107 @@ public class LibroGuardiaUI extends JFrame {
         // RADIOCLUB: desde el LOG Radioclub se exporta su log (completo o de un operador)
         boolean exportarRadioclub = radioclub.esVistaRadioclubSeleccionada();
         boolean filtrarPorActividad = !exportarRadioclub && (actividadSeleccionada != null && !actividadSeleccionada.equals("LOG Principal") && !actividadSeleccionada.startsWith("---"));
+        int numeralExport = filtrarPorActividad ? obtenerNumeralDeActividadDesdeSeleccion() : 0;
+        String donde = !filtrarPorActividad ? exportarRadioclub ? "radioclub = 1" : "1 = 1" : numeralExport > 0 ? "actividad_numeral = ?" : "actividad = ?";
+        List<Object> parametros = new ArrayList<>();
+        if (filtrarPorActividad) parametros.add(numeralExport > 0 ? (Object) numeralExport : actividadSeleccionada);
+        VentanaExportar.abrir(this, exportarRadioclub ? NOMBRE_VISTA_RC : filtrarPorActividad ? actividadSeleccionada : "LOG Principal",
+                donde, parametros, filtrarPorActividad || exportarRadioclub, soloEstos);
+    }
 
-        // Pregunta qué exportar (actividad completa / un operador / bandas concretas)
-        OpcionesExportAdi opciones = pedirOpcionesExportacionAdi(filtrarPorActividad || exportarRadioclub);
-        if (opciones == null) return;
+    static void ponerParametros(PreparedStatement ps, List<Object> parametros) throws java.sql.SQLException {
+        for (int i = 0; i < parametros.size(); i++) {
+            Object valor = parametros.get(i);
+            if (valor instanceof Integer n) ps.setInt(i + 1, n); else ps.setString(i + 1, String.valueOf(valor));
+        }
+    }
 
-        JFileChooser fileChooser = new JFileChooser();
-        fileChooser.setDialogTitle("Exportar " + NOMBRE_VISIBLE + " a ADIF");
-        fileChooser.setFileFilter(new FileNameExtensionFilter("Ficheros ADIF (*.adi)", "adi"));
-        String indExp = (operadorActual == null ? "" : operadorActual).toLowerCase().replaceAll("[^a-z0-9]+", "_").replaceAll("^_+|_+$", "");
-        fileChooser.setSelectedFile(new File(indExp.isEmpty() ? "libro_guardia.adi" : "libro_guardia_" + indExp + ".adi"));
-
-        int seleccion = fileChooser.showSaveDialog(this);
-        if (seleccion == JFileChooser.APPROVE_OPTION) {
-            File archivoDestino = fileChooser.getSelectedFile();
-            if (!archivoDestino.getName().toLowerCase().endsWith(".adi")) {
-                archivoDestino = new File(archivoDestino.getAbsolutePath() + ".adi");
-            }
-
-            int numeralExport = filtrarPorActividad ? obtenerNumeralDeActividadDesdeSeleccion() : 0;
-
-            StringBuilder sqlSb = new StringBuilder(
-                    "SELECT fecha, hora, indicativo, banda, modo, freq_tx, freq_rx, rst_sent, rst_rcvd, nombre, qth, grid, actividad, operador, estacion, COALESCE(comentario, '') AS comentario FROM qsos WHERE ");
-            List<Object> parametros = new ArrayList<>();
-            if (filtrarPorActividad) {
-                if (numeralExport > 0) {
-                    sqlSb.append("actividad_numeral = ?");
-                    parametros.add(numeralExport);
-                } else {
-                    sqlSb.append("actividad = ?");
-                    parametros.add(actividadSeleccionada);
+    /** Escribe en un fichero ADI los contactos elegidos en la ventana (los de esos id). Devuelve cuántos van. */
+    int exportarQsosAdi(File destino, String donde, List<Object> parametros, Set<Integer> cuales) throws Exception {
+        String sql = "SELECT fecha, hora, indicativo, banda, modo, freq_tx, freq_rx, rst_sent, rst_rcvd, nombre, qth, grid, actividad, operador, estacion, COALESCE(comentario, '') AS comentario, id FROM qsos WHERE " + donde
+                + " ORDER BY substr(fecha, 7, 4), substr(fecha, 4, 2), substr(fecha, 1, 2), hora, id";      // del más antiguo al último
+        int contador = 0;
+        try (Connection conn = DatabaseManager.conectar(); PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            ponerParametros(pstmt, parametros);
+            try (ResultSet rs = pstmt.executeQuery(); FileWriter writer = new FileWriter(destino)) {
+                writer.write("ADIF Export generated by Bitacora 26\n");
+                writer.write("<ADIF_VER:5>3.1.4\n");
+                writer.write("<EOH>\n\n");
+                while (rs.next()) {
+                    if (!cuales.contains(rs.getInt("id"))) continue;
+                    escribirQsoAdi(writer, rs);
+                    contador++;
                 }
-            } else if (exportarRadioclub) {
-                sqlSb.append("radioclub = 1");
-            } else {
-                sqlSb.append("1 = 1");
-            }
-            if (opciones.operador() != null) {
-                sqlSb.append(" AND operador = ?");
-                parametros.add(opciones.operador());
-            }
-            if (opciones.bandas() != null && !opciones.bandas().isEmpty()) {
-                sqlSb.append(" AND UPPER(banda) IN (");
-                for (int i = 0; i < opciones.bandas().size(); i++) {
-                    sqlSb.append(i == 0 ? "?" : ", ?");
-                    parametros.add(opciones.bandas().get(i).toUpperCase());
-                }
-                sqlSb.append(")");
-            }
-            String sql = sqlSb.toString();
-
-            try (Connection conn = DatabaseManager.conectar();
-                 PreparedStatement pstmt = conn.prepareStatement(sql)) {
-
-                for (int i = 0; i < parametros.size(); i++) {
-                    Object valor = parametros.get(i);
-                    if (valor instanceof Integer n) {
-                        pstmt.setInt(i + 1, n);
-                    } else {
-                        pstmt.setString(i + 1, String.valueOf(valor));
-                    }
-                }
-
-                try (ResultSet rs = pstmt.executeQuery();
-                     FileWriter writer = new FileWriter(archivoDestino)) {
-
-                    writer.write("ADIF Export generated by Bitacora 26\n");
-                    writer.write("<ADIF_VER:5>3.1.4\n");
-                    writer.write("<EOH>\n\n");
-
-                    int contador = 0;
-                    while (rs.next()) {
-                        String call = rs.getString("indicativo");
-                        String fechaRaw = rs.getString("fecha");
-                        String horaRaw = rs.getString("hora");
-                        String banda = rs.getString("banda");
-                        String modo = rs.getString("modo");
-                        String freqTx = rs.getString("freq_tx");
-                        String rstS = rs.getString("rst_sent");
-                        String rstR = rs.getString("rst_rcvd");
-                        String nombre = rs.getString("nombre");
-                        String qth = rs.getString("qth");
-                        String grid = rs.getString("grid");
-                        String actividad = rs.getString("actividad");
-
-                        String fechaAdi = "";
-                        if (fechaRaw != null && fechaRaw.contains("/")) {
-                            String[] partes = fechaRaw.split("/");
-                            if (partes.length == 3) {
-                                fechaAdi = partes[2] + partes[1] + partes[0];
-                            }
-                        }
-
-                        String horaAdi = "";
-                        if (horaRaw != null) {
-                            horaAdi = horaRaw.replace(":", "") + "00";
-                            if (horaAdi.length() > 6) horaAdi = horaAdi.substring(0, 6);
-                        }
-
-                        if (call != null && !call.isEmpty()) writer.write("<CALL:" + call.length() + ">" + call + " ");
-                        if (!fechaAdi.isEmpty()) writer.write("<QSO_DATE:8>" + fechaAdi + " ");
-                        if (!horaAdi.isEmpty()) writer.write("<TIME_ON:" + horaAdi.length() + ">" + horaAdi + " ");
-                        if (banda != null && !banda.isEmpty())
-                            writer.write("<BAND:" + banda.length() + ">" + banda + " ");
-                        if ("FT4".equalsIgnoreCase(modo)) writer.write("<MODE:4>MFSK <SUBMODE:3>FT4 ");   // FT4 en ADIF
-                        else if ("LSB".equalsIgnoreCase(modo) || "USB".equalsIgnoreCase(modo))
-                            writer.write("<MODE:3>SSB <SUBMODE:3>" + modo.toUpperCase() + " ");   // LSB/USB en ADIF: SSB + submodo
-                        else if ("DMR".equalsIgnoreCase(modo)) writer.write("<MODE:12>DIGITALVOICE <SUBMODE:3>DMR ");   // voz digital en ADIF
-                        else if ("DSTAR".equalsIgnoreCase(modo)) writer.write("<MODE:12>DIGITALVOICE <SUBMODE:5>DSTAR ");
-                        else if (modo != null && !modo.isEmpty()) writer.write("<MODE:" + modo.length() + ">" + modo + " ");
-                        if (freqTx != null && !freqTx.isEmpty())
-                            { String fa = freqAdif(freqTx); writer.write("<FREQ:" + fa.length() + ">" + fa + " "); }
-                        if (rstS != null && !rstS.isEmpty())
-                            writer.write("<RST_SENT:" + rstS.length() + ">" + rstS + " ");
-                        if (rstR != null && !rstR.isEmpty())
-                            writer.write("<RST_RCVD:" + rstR.length() + ">" + rstR + " ");
-                        if (nombre != null && !nombre.isEmpty())
-                            writer.write("<NAME:" + nombre.length() + ">" + nombre + " ");
-                        if (qth != null && !qth.isEmpty()) writer.write("<QTH:" + qth.length() + ">" + qth + " ");
-                        if (grid != null && !grid.isEmpty())
-                            writer.write("<GRIDSQUARE:" + grid.length() + ">" + grid + " ");
-                        if (actividad != null && !actividad.isEmpty())
-                            writer.write("<MY_SOTA_REF:" + actividad.length() + ">" + actividad + " ");
-
-                        String operadorRow = rs.getString("operador");
-                        if (operadorRow != null && !operadorRow.isEmpty())
-                            writer.write("<OPERATOR:" + operadorRow.length() + ">" + operadorRow + " ");
-                        String estacionRow = rs.getString("estacion");
-                        if (estacionRow != null && !estacionRow.isEmpty())
-                            writer.write("<STATION_CALLSIGN:" + estacionRow.length() + ">" + estacionRow + " ");
-                        String comentarioRow = rs.getString("comentario").replace('\r', ' ').replace('\n', ' ').trim();
-                        if (!comentarioRow.isEmpty())
-                            writer.write("<COMMENT:" + comentarioRow.length() + ">" + comentarioRow + " ");
-
-                        writer.write("<EOR>\n");
-                        contador++;
-                    }
-
-                    JOptionPane.showMessageDialog(this, "Se han exportado " + contador + " QSOs correctamente a:\n" + archivoDestino.getAbsolutePath(), "Exportación Exitosa", JOptionPane.INFORMATION_MESSAGE);
-                }
-            } catch (Exception ex) {
-                JOptionPane.showMessageDialog(this, "Error al exportar el fichero ADIF: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
             }
         }
+        return contador;
+    }
+
+    /** Un contacto en formato ADIF: la fecha y la hora, tal como están guardadas (UTC), y con su operador. */
+    private static void escribirQsoAdi(java.io.Writer writer, ResultSet rs) throws Exception {
+        String call = rs.getString("indicativo");
+        String fechaRaw = rs.getString("fecha");
+        String horaRaw = rs.getString("hora");
+        String banda = rs.getString("banda");
+        String modo = rs.getString("modo");
+        String freqTx = rs.getString("freq_tx");
+        String rstS = rs.getString("rst_sent");
+        String rstR = rs.getString("rst_rcvd");
+        String nombre = rs.getString("nombre");
+        String qth = rs.getString("qth");
+        String grid = rs.getString("grid");
+        String actividad = rs.getString("actividad");
+
+        String fechaAdi = "";
+        if (fechaRaw != null && fechaRaw.contains("/")) {
+            String[] partes = fechaRaw.split("/");
+            if (partes.length == 3) {
+                fechaAdi = partes[2] + partes[1] + partes[0];
+            }
+        }
+
+        String horaAdi = "";
+        if (horaRaw != null) {
+            horaAdi = horaRaw.replace(":", "") + "00";
+            if (horaAdi.length() > 6) horaAdi = horaAdi.substring(0, 6);
+        }
+
+        if (call != null && !call.isEmpty()) writer.write("<CALL:" + call.length() + ">" + call + " ");
+        if (!fechaAdi.isEmpty()) writer.write("<QSO_DATE:8>" + fechaAdi + " ");
+        if (!horaAdi.isEmpty()) writer.write("<TIME_ON:" + horaAdi.length() + ">" + horaAdi + " ");
+        if (banda != null && !banda.isEmpty())
+            writer.write("<BAND:" + banda.length() + ">" + banda + " ");
+        if ("FT4".equalsIgnoreCase(modo)) writer.write("<MODE:4>MFSK <SUBMODE:3>FT4 ");   // FT4 en ADIF
+        else if ("LSB".equalsIgnoreCase(modo) || "USB".equalsIgnoreCase(modo))
+            writer.write("<MODE:3>SSB <SUBMODE:3>" + modo.toUpperCase() + " ");   // LSB/USB en ADIF: SSB + submodo
+        else if ("DMR".equalsIgnoreCase(modo)) writer.write("<MODE:12>DIGITALVOICE <SUBMODE:3>DMR ");   // voz digital en ADIF
+        else if ("DSTAR".equalsIgnoreCase(modo)) writer.write("<MODE:12>DIGITALVOICE <SUBMODE:5>DSTAR ");
+        else if (modo != null && !modo.isEmpty()) writer.write("<MODE:" + modo.length() + ">" + modo + " ");
+        if (freqTx != null && !freqTx.isEmpty())
+            { String fa = freqAdif(freqTx); writer.write("<FREQ:" + fa.length() + ">" + fa + " "); }
+        if (rstS != null && !rstS.isEmpty())
+            writer.write("<RST_SENT:" + rstS.length() + ">" + rstS + " ");
+        if (rstR != null && !rstR.isEmpty())
+            writer.write("<RST_RCVD:" + rstR.length() + ">" + rstR + " ");
+        if (nombre != null && !nombre.isEmpty())
+            writer.write("<NAME:" + nombre.length() + ">" + nombre + " ");
+        if (qth != null && !qth.isEmpty()) writer.write("<QTH:" + qth.length() + ">" + qth + " ");
+        if (grid != null && !grid.isEmpty())
+            writer.write("<GRIDSQUARE:" + grid.length() + ">" + grid + " ");
+        if (actividad != null && !actividad.isEmpty())
+            writer.write("<MY_SOTA_REF:" + actividad.length() + ">" + actividad + " ");
+
+        String operadorRow = rs.getString("operador");
+        if (operadorRow != null && !operadorRow.isEmpty())
+            writer.write("<OPERATOR:" + operadorRow.length() + ">" + operadorRow + " ");
+        String estacionRow = rs.getString("estacion");
+        if (estacionRow != null && !estacionRow.isEmpty())
+            writer.write("<STATION_CALLSIGN:" + estacionRow.length() + ">" + estacionRow + " ");
+        String comentarioRow = rs.getString("comentario").replace('\r', ' ').replace('\n', ' ').trim();
+        if (!comentarioRow.isEmpty())
+            writer.write("<COMMENT:" + comentarioRow.length() + ">" + comentarioRow + " ");
+
+        writer.write("<EOR>\n");
     }
 
     /** Un contacto leído de un fichero ADI, ya normalizado. */
