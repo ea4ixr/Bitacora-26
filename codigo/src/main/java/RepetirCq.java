@@ -10,6 +10,7 @@ import java.awt.event.*;
 final class RepetirCq extends JDialog {
     static final int[] PAUSAS = {3, 6, 9, 15};
     static final int MAXIMO_MS = 10 * 60_000;
+    private static final int ANCHO_ESTADO = 376;
     private static RepetirCq abierta;
 
     private enum Fase { PARADO, LLAMANDO, ESCUCHANDO }
@@ -77,6 +78,7 @@ final class RepetirCq extends JDialog {
         arriba.add(aire, BorderLayout.WEST);
         lEstado.setFont(new Font("Arial", Font.BOLD, 15));
         lEstado.setForeground(new Color(230, 238, 252));
+        lEstado.setPreferredSize(new Dimension(ANCHO_ESTADO, 40));   // 2.50: siempre el mismo sitio (dos líneas): un aviso largo descolocaba la ventana
         arriba.add(lEstado, BorderLayout.CENTER);
         visor.add(arriba, BorderLayout.NORTH);
         visor.add(linea, BorderLayout.CENTER);
@@ -224,11 +226,20 @@ final class RepetirCq extends JDialog {
     }
 
     private void decir(String t, boolean aviso) {
-        lEstado.setText(t);
+        lEstado.setText(enDosLineas(t));
         lEstado.setForeground(aviso ? new Color(255, 170, 90) : new Color(230, 238, 252));
         lEstado.setToolTipText(t);
         aire.repaint();
         linea.repaint();
+    }
+
+    /** Lo que no cabe en una línea se parte por una palabra. */
+    private String enDosLineas(String t) {
+        FontMetrics m = lEstado.getFontMetrics(lEstado.getFont());
+        if (m.stringWidth(t) <= ANCHO_ESTADO) return t;
+        int corte = t.length();
+        while (corte > 0 && m.stringWidth(t.substring(0, corte)) > ANCHO_ESTADO) corte = t.lastIndexOf(' ', corte - 1);
+        return corte <= 0 ? t : "<html>" + t.substring(0, corte) + "<br>" + t.substring(corte + 1) + "</html>";
     }
 
     private void pintar() {

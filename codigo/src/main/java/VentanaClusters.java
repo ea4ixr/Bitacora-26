@@ -90,7 +90,12 @@ final class VentanaClusters extends JFrame {
                 }
                 cambios = true;
             }
+            // 2.50: al entrar en un clúster llegan muchas líneas (bienvenida, noticias…) y todas dicen «conectado»: solo se atiende la primera.
+            // Antes se repintaban las pestañas con cada una y el programa se quedaba parado unos 3 segundos.
+            private final Map<String, String> ultimo = new java.util.concurrent.ConcurrentHashMap<>();
             @Override public void estado(String id, boolean ok, String texto) {
+                String t = ok + "|" + texto;
+                if (t.equals(ultimo.put(id, t))) return;
                 SwingUtilities.invokeLater(() -> { estados.put(id, texto); conectados.put(id, ok); pintarPestanas(); });
             }
         };
@@ -403,10 +408,11 @@ final class VentanaClusters extends JFrame {
     }
 
     private void pintarPestanas() {
+        List<ClustersDX.Aviso> todos = todosLosAvisos();      // 2.50: una vez para todas
         for (int i = 0; i < pestanas.size(); i++) {
             Pestana pe = pestanas.get(i);
             String id = pe.id;
-            pe.cuenta = contar(id);
+            pe.cuenta = contar(id, todos);
             pe.estado = id.isEmpty() ? 0 : id.equals("B26") || (id.equals("CBB") && cluster.cbConectado) || Boolean.TRUE.equals(conectados.get(id)) ? 1 : 2;
             pe.setToolTipText(id.isEmpty() || id.equals("B26") || id.equals("CBB") ? null : fuente(id).host() + (SpotsParques.es(id) ? "" : ":" + fuente(id).puerto()) + " · " + estados.getOrDefault(id, ""));
             pe.revalidate();
@@ -495,8 +501,7 @@ final class VentanaClusters extends JFrame {
         }
     }
 
-    private int contar(String id) {
-        List<ClustersDX.Aviso> todos = todosLosAvisos();
+    private static int contar(String id, List<ClustersDX.Aviso> todos) {
         if (id.isEmpty()) {
             Set<String> unicos = new HashSet<>();
             for (ClustersDX.Aviso a : todos) unicos.add(a.dx() + "|" + a.banda());

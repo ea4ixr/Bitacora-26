@@ -780,12 +780,12 @@ class Cluster {
             final int tx = (int) miTx, rx = (int) miRx;
             final int codModo = app.cat.codigoModoOmniRig(modo, miRx);
             app.cat.enviarOrden("Cluster: " + o.op(), rig -> {
-                if (tx == rx) app.cat.ponerFrecuenciaEmisora(rig, rx);
-                else {
-                    try { rig.splitMode(rx, tx); }
-                    catch (Exception ex) { app.cat.ponerFrecuenciaEmisora(rig, rx); }
-                }
-                if (codModo != 0) rig.put("Mode", codModo);
+                if (tx != rx) try {
+                    rig.splitMode(rx, tx);
+                    if (codModo != 0) { rig.put("Mode", codModo); rig.splitMode(rx, tx); }   // 2.50: al cambiar de modo, la FT-891 mueve la frecuencia
+                    return;
+                } catch (Exception noTieneSplit) { }
+                ControlEmisora.ponerFrecuenciaYModo(rig, rx, codModo);
             });
         }
         app.cat.refrescarFrontal();

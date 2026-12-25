@@ -620,24 +620,27 @@ class CuentaBitacora {
     }
 
     private String enviarQslDeContacto(Connection conn, String uuid) {
-        try (PreparedStatement ps = conn.prepareStatement("SELECT COALESCE(indicativo,''), COALESCE(fecha,''), COALESCE(hora,''), COALESCE(banda,''), "
-                + "COALESCE(modo,''), COALESCE(rst_sent,''), COALESCE(b26_cuenta,''), COALESCE(b26_conf,''), COALESCE(freq_tx,'') FROM qsos WHERE uuid = ?")) {
-            ps.setString(1, uuid);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (!rs.next()) return "no está el contacto";
-                String cuenta = rs.getString(7);
-                if (!cuentasB26().contains(cuenta)) return "no tienes la cuenta de ese indicativo en este ordenador";
-                String hora = rs.getString(3);
-                byte[] jpg = qslAJpeg(dibujarQsl(cuenta, new String[]{rs.getString(1), rs.getString(2), hora.length() > 5 ? hora.substring(0, 5) : hora,
-                        rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(9), rs.getString(8).isEmpty() ? "0" : "1"}));
-                String[] r = firmadoB26(cuenta, "qsl_enviar", "{\"id\":\"" + app.jsonTexto(uuid) + "\",\"img\":\"" + java.util.Base64.getEncoder().encodeToString(jpg) + "\"}");
-                if (!"200".equals(r[0])) return errorJson(r);
-                try (PreparedStatement up = conn.prepareStatement("UPDATE qsos SET b26_qsl = b26_qsl | 1 WHERE uuid = ?")) {
-                    up.setString(1, uuid);
-                    up.executeUpdate();
+        try {
+            String[] c = null;   // 2.50: se lee y se cierra; luego, con calma, se dibuja y se manda (con la lectura abierta nadie más podía guardar)
+            try (PreparedStatement ps = conn.prepareStatement("SELECT COALESCE(indicativo,''), COALESCE(fecha,''), COALESCE(hora,''), COALESCE(banda,''), "
+                    + "COALESCE(modo,''), COALESCE(rst_sent,''), COALESCE(b26_cuenta,''), COALESCE(b26_conf,''), COALESCE(freq_tx,'') FROM qsos WHERE uuid = ?")) {
+                ps.setString(1, uuid);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) { c = new String[9]; for (int i = 0; i < 9; i++) c[i] = rs.getString(i + 1); }
                 }
-                return null;
             }
+            if (c == null) return "no está el contacto";
+            String cuenta = c[6], hora = c[2];
+            if (!cuentasB26().contains(cuenta)) return "no tienes la cuenta de ese indicativo en este ordenador";
+            byte[] jpg = qslAJpeg(dibujarQsl(cuenta, new String[]{c[0], c[1], hora.length() > 5 ? hora.substring(0, 5) : hora,
+                    c[3], c[4], c[5], c[8], c[7].isEmpty() ? "0" : "1"}));
+            String[] r = firmadoB26(cuenta, "qsl_enviar", "{\"id\":\"" + app.jsonTexto(uuid) + "\",\"img\":\"" + java.util.Base64.getEncoder().encodeToString(jpg) + "\"}");
+            if (!"200".equals(r[0])) return errorJson(r);
+            try (PreparedStatement up = conn.prepareStatement("UPDATE qsos SET b26_qsl = b26_qsl | 1 WHERE uuid = ?")) {
+                up.setString(1, uuid);
+                up.executeUpdate();
+            }
+            return null;
         } catch (Exception e) {
             return String.valueOf(e.getMessage());
         }

@@ -1488,7 +1488,7 @@ class Radioclub {
     }
 
     /** La primera vez (al actualizar a esta versión) se siguen viendo todas las que ya había. */
-    private void inicializarActividadesRcVisibles() {
+    void inicializarActividadesRcVisibles() {
         if ("1".equals(LibroGuardiaUI.ConfigApp.get(CFG_ACT_INI, ""))) return;
         java.util.Set<String> r = new java.util.LinkedHashSet<>();
         try (Connection c = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = c.createStatement();
@@ -4879,19 +4879,24 @@ class Radioclub {
 
     boolean puedeTocarQso(int idQso, boolean borrar) {
         // Los contactos de un operador solo los cambia ese operador (que ha entrado con su contraseña) o el ordenador del radioclub
+        String op;
         try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar();
              PreparedStatement ps = conn.prepareStatement("SELECT COALESCE(operador,'') FROM qsos WHERE id = ?")) {
             ps.setInt(1, idQso);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) return true;
-                String op = rs.getString(1);
-                if (op.isEmpty() || op.equalsIgnoreCase(app.operadorActual == null ? "" : app.operadorActual)) return true;
-                if (syncActivo() && tengoPermiso("CONTACTOS")) return true;
-                JOptionPane.showMessageDialog(app, "Este contacto es de " + op + ".\n\n"
-                                + "Solo lo puede " + (borrar ? "quitar o borrar" : "cambiar") + " " + op + " (entrando con su contraseña), el PC Radioclub o quien tenga ese permiso en el radioclub.",
-                        "Contacto de otro operador", JOptionPane.INFORMATION_MESSAGE);
-                return false;
+                op = rs.getString(1);
             }
+        } catch (Exception e) {
+            return true;
+        }
+        try {   // 2.50: con la lectura ya cerrada (con el aviso abierto no se podía guardar nada)
+            if (op.isEmpty() || op.equalsIgnoreCase(app.operadorActual == null ? "" : app.operadorActual)) return true;
+            if (syncActivo() && tengoPermiso("CONTACTOS")) return true;
+            JOptionPane.showMessageDialog(app, "Este contacto es de " + op + ".\n\n"
+                            + "Solo lo puede " + (borrar ? "quitar o borrar" : "cambiar") + " " + op + " (entrando con su contraseña), el PC Radioclub o quien tenga ese permiso en el radioclub.",
+                    "Contacto de otro operador", JOptionPane.INFORMATION_MESSAGE);
+            return false;
         } catch (Exception e) {
             return true;
         }
@@ -7321,6 +7326,7 @@ class Radioclub {
         }
         JComboBox<String> cbAct = new JComboBox<>();
         Map<String, String> subDe = new HashMap<>();
+        inicializarActividadesRcVisibles();   // 2.50: antes de abrir la lectura
         try (java.sql.Connection c = LibroGuardiaUI.DatabaseManager.conectar();
              java.sql.PreparedStatement ps = c.prepareStatement("SELECT numeral, nombre, COALESCE(uuid,'') FROM actividades WHERE COALESCE(radioclub,0) = ? AND numeral > 0 ORDER BY numeral")) {
             ps.setInt(1, delRadioclub ? 1 : 0);
@@ -8711,18 +8717,24 @@ class Radioclub {
             completarCuentasDeSocios();
             StringBuilder lista = new StringBuilder();
             int n = 0;
+            /*
+             * 2.50: primero se leen todos y luego se hacen las claves. Hacer cada clave vuelve a consultar los datos: con esta lectura a medias
+             * y otra parte del programa esperando para guardar, se esperaban unas a otras 30 segundos (con la pantalla parada: PC de Javier, 25-dic).
+             */
+            java.util.List<String[]> socios = new ArrayList<>();
             try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = conn.createStatement();
                  ResultSet rs = st.executeQuery("SELECT COALESCE(ind_hf,''), COALESCE(ind_cb,''), COALESCE(cuenta,'') FROM socios ORDER BY id")) {
-                while (rs.next()) {
-                    String cta = cuentaValida(rs.getString(3));
-                    if (cta.isEmpty()) continue;
-                    String hf = rs.getString(1).trim().toUpperCase(), cb = rs.getString(2).trim().toUpperCase();
-                    String ind = hf.isEmpty() ? cb : hf;
-                    if (ind.isEmpty() || esIndicativoDelRadioclub(ind)) continue;
-                    if (n++ > 0) lista.append(',');
-                    lista.append("{\"cuenta\":\"").append(app.jsonTexto(cta)).append("\",\"inv\":\"")
-                            .append(generarClaveInvitacion(ind, hf.isEmpty())).append("\"}");
-                }
+                while (rs.next()) socios.add(new String[]{rs.getString(1), rs.getString(2), rs.getString(3)});
+            }
+            for (String[] s : socios) {
+                String cta = cuentaValida(s[2]);
+                if (cta.isEmpty()) continue;
+                String hf = s[0].trim().toUpperCase(), cb = s[1].trim().toUpperCase();
+                String ind = hf.isEmpty() ? cb : hf;
+                if (ind.isEmpty() || esIndicativoDelRadioclub(ind)) continue;
+                if (n++ > 0) lista.append(',');
+                lista.append("{\"cuenta\":\"").append(app.jsonTexto(cta)).append("\",\"inv\":\"")
+                        .append(generarClaveInvitacion(ind, hf.isEmpty())).append("\"}");
             }
             String json = "{\"nombre\":\"" + app.jsonTexto(nombreRadioclub()) + "\""
                     + (soyPc ? "" : ",\"club\":\"" + app.jsonTexto(LibroGuardiaUI.ConfigApp.get("RC_ADMIN_PUB", "")) + "\"")

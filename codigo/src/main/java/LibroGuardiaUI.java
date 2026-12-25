@@ -343,8 +343,33 @@ public class LibroGuardiaUI extends JFrame {
     /** 2.34: el botón «Propuestas (n)» de BANDA CIUDADANA, solo para quien puede aceptarlas; y un aviso si llegan nuevas. */
     private void refrescarBotonPropuestasCB() {
         if (btnPropuestasCB == null || radioclub == null) return;
-        boolean puede = radioclub.puedeDecidirPropuestasCB();
-        int n = puede ? radioclub.propuestasCBPendientes().size() : 0;
+        btnPropuestasCB.setVisible(vistaCBVisible && puedePropuestasCB);
+        if (mirandoPropuestasCB) { otraVezPropuestasCB = true; return; }
+        mirandoPropuestasCB = true;
+        // 2.50: se mira en otro hilo: cada minuto, si otra parte del programa estaba guardando, la pantalla se quedaba parada
+        Thread t = new Thread(() -> {
+            boolean puede = false;
+            int n = 0;
+            try {
+                puede = radioclub.puedeDecidirPropuestasCB();
+                n = puede ? radioclub.propuestasCBPendientes().size() : 0;
+            } finally {
+                boolean si = puede;
+                int cuantas = n;
+                SwingUtilities.invokeLater(() -> {
+                    mirandoPropuestasCB = false;
+                    ponerBotonPropuestasCB(si, cuantas);
+                    if (otraVezPropuestasCB) { otraVezPropuestasCB = false; refrescarBotonPropuestasCB(); }
+                });
+            }
+        }, "PropuestasCB");
+        t.setDaemon(true);
+        t.start();
+    }
+    private boolean puedePropuestasCB, mirandoPropuestasCB, otraVezPropuestasCB;
+
+    private void ponerBotonPropuestasCB(boolean puede, int n) {
+        puedePropuestasCB = puede;
         btnPropuestasCB.setText("Propuestas (" + n + ")");
         btnPropuestasCB.setVisible(vistaCBVisible && puede);   // 2.38: siempre a la vista para quien puede aceptar (también con 0)
         btnPropuestasCB.setFont(btnPropuestasCB.getFont().deriveFont(n > 0 ? Font.BOLD : Font.PLAIN));
@@ -740,7 +765,9 @@ public class LibroGuardiaUI extends JFrame {
                     if (campoBD.equals("indicativo")) {
                         try (PreparedStatement ps2 = conn.prepareStatement("SELECT id FROM qsos WHERE actividad_numeral = ? AND indicativo = ? LIMIT 1")) {
                             ps2.setInt(1, numeralActividad); ps2.setString(2, textoNuevo);
-                            try (ResultSet rs2 = ps2.executeQuery()) { if (rs2.next()) cambiarIndicativoEnListaCB(rs2.getInt(1), indicativoActual); }
+                            int uno = 0;   // 2.50: primero se cierra la lectura (si no, el cambio de la lista esperaba 30 segundos y no se hacía)
+                            try (ResultSet rs2 = ps2.executeQuery()) { if (rs2.next()) uno = rs2.getInt(1); }
+                            if (uno > 0) cambiarIndicativoEnListaCB(uno, indicativoActual);
                         }
                     }
                     if (campoBD.equals("nombre") || campoBD.equals("qth")) {
@@ -1022,10 +1049,12 @@ public class LibroGuardiaUI extends JFrame {
                         if (conf.contains("REC")) {
                             JMenuItem itemVer = new JMenuItem("Ver la QSL de " + otro);
                             itemVer.addActionListener(a -> {
+                                String suya = null;   // 2.50: la ventana se abre con la lectura ya cerrada
                                 try (Connection c = DatabaseManager.conectar(); PreparedStatement ps = c.prepareStatement("SELECT uuid FROM qsos WHERE id = ?")) {
                                     ps.setInt(1, idSubir);
-                                    try (ResultSet rs = ps.executeQuery()) { if (rs.next()) cuentaB26.abrirBuzonQsl(rs.getString(1)); }
+                                    try (ResultSet rs = ps.executeQuery()) { if (rs.next()) suya = rs.getString(1); }
                                 } catch (Exception ignored) { }
+                                if (suya != null) cuentaB26.abrirBuzonQsl(suya);
                             });
                             menu.add(itemVer);
                         }
@@ -8128,10 +8157,7 @@ public class LibroGuardiaUI extends JFrame {
             int codigo = cat.codigoModoOmniRig(modo, hz);
             if (hz > 0) {
                 cat.ultimaCifraEscritaMs = System.currentTimeMillis();   // que la lectura del CAT no lo pise antes de cambiar
-                cat.enviarOrden("actividad: " + modo, rig -> {
-                    cat.ponerFrecuenciaEmisora(rig, (int) hz);
-                    if (codigo != 0) rig.put("Mode", codigo);
-                });
+                cat.enviarOrden("actividad: " + modo, rig -> ControlEmisora.ponerFrecuenciaYModo(rig, (int) hz, codigo));
             }
         }
         cat.refrescarFrontal();
@@ -8480,6 +8506,7 @@ public class LibroGuardiaUI extends JFrame {
 
     private void cargarActividadesEnTabla(DefaultTableModel modelo) {
         java.util.List<Object[]> mias = new ArrayList<>(), delRadioclub = new ArrayList<>();
+        if (radioclub != null) radioclub.inicializarActividadesRcVisibles();   // 2.50: antes de abrir la lectura
         String sql = "SELECT a.nombre, a.numeral, " +
                 "COALESCE(a.tipo, 'SIMPLE') AS tipo, " +
                 "(SELECT COUNT(*) FROM qsos q WHERE q.actividad_numeral = a.numeral) AS num_qsos, " +
@@ -9395,6 +9422,7 @@ public class LibroGuardiaUI extends JFrame {
 
         // Actividades propias y del radioclub, cada grupo con su título (los títulos no se pueden elegir)
         List<String> propias = new ArrayList<>(), delRadioclub = new ArrayList<>();
+        radioclub.inicializarActividadesRcVisibles();   // 2.50: antes de abrir la lectura
         String sql = "SELECT nombre, numeral, COALESCE(radioclub, 0) AS rc, COALESCE(uuid, '') AS uuid FROM actividades ORDER BY numeral ASC";
         try (Connection conn = DatabaseManager.conectar();
              Statement stmt = conn.createStatement();
@@ -10914,38 +10942,43 @@ public class LibroGuardiaUI extends JFrame {
      * Devuelve false si ese contacto no lleva diploma (la actividad no lo tiene configurado).
      */
     boolean rehacerDiplomaDeContacto(int idQso, boolean avisarSiNoHay) {
-        try (Connection conn = DatabaseManager.conectar();
-             PreparedStatement ps = conn.prepareStatement(
-                     "SELECT indicativo, fecha, hora, banda, modo, COALESCE(rst_sent,''), COALESCE(rst_rcvd,''), "
-                             + "COALESCE(qth,''), COALESCE(nombre,''), COALESCE(freq_tx,''), COALESCE(actividad,''), "
-                             + "COALESCE(actividad_numeral,0) FROM qsos WHERE id = ?")) {
-            ps.setInt(1, idQso);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (!rs.next()) return false;
-                int numeral = rs.getInt(12);
-                if (numeral <= 0 || ConfigApp.get("DIPLOMA_CFG_" + numeral, "").isEmpty()) {
-                    if (avisarSiNoHay) JOptionPane.showMessageDialog(this,
-                            "Este contacto no lleva diploma: su actividad no tiene ninguno configurado.",
-                            "Rehacer diploma", JOptionPane.INFORMATION_MESSAGE);
-                    return false;
+        try {
+            Map<String, String> q = new HashMap<>();
+            int numeral;
+            String actividad;
+            try (Connection conn = DatabaseManager.conectar();   // 2.50: se lee y se cierra; el diploma se hace después
+                 PreparedStatement ps = conn.prepareStatement(
+                         "SELECT indicativo, fecha, hora, banda, modo, COALESCE(rst_sent,''), COALESCE(rst_rcvd,''), "
+                                 + "COALESCE(qth,''), COALESCE(nombre,''), COALESCE(freq_tx,''), COALESCE(actividad,''), "
+                                 + "COALESCE(actividad_numeral,0) FROM qsos WHERE id = ?")) {
+                ps.setInt(1, idQso);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) return false;
+                    numeral = rs.getInt(12);
+                    actividad = rs.getString(11);
+                    q.put("CALL", rs.getString(1) == null ? "" : rs.getString(1).trim().toUpperCase());
+                    String f = rs.getString(2) == null ? "" : rs.getString(2);
+                    String[] fp = f.split("/");
+                    q.put("QSO_DATE", fp.length == 3 ? fp[2] + fp[1] + fp[0] : f.replace("-", ""));
+                    q.put("TIME_ON", rs.getString(3) == null ? "" : rs.getString(3).replace(":", ""));
+                    q.put("BAND", rs.getString(4) == null ? "" : rs.getString(4));
+                    q.put("MODE", rs.getString(5) == null ? "" : rs.getString(5));
+                    q.put("RST_SENT", rs.getString(6));
+                    q.put("RST_RCVD", rs.getString(7));
+                    q.put("QTH", rs.getString(8));
+                    q.put("NAME", rs.getString(9));
+                    if (!rs.getString(10).isBlank()) q.put("FREQ", rs.getString(10).trim());
                 }
-                Map<String, String> q = new HashMap<>();
-                q.put("CALL", rs.getString(1) == null ? "" : rs.getString(1).trim().toUpperCase());
-                String f = rs.getString(2) == null ? "" : rs.getString(2);
-                String[] fp = f.split("/");
-                q.put("QSO_DATE", fp.length == 3 ? fp[2] + fp[1] + fp[0] : f.replace("-", ""));
-                q.put("TIME_ON", rs.getString(3) == null ? "" : rs.getString(3).replace(":", ""));
-                q.put("BAND", rs.getString(4) == null ? "" : rs.getString(4));
-                q.put("MODE", rs.getString(5) == null ? "" : rs.getString(5));
-                q.put("RST_SENT", rs.getString(6));
-                q.put("RST_RCVD", rs.getString(7));
-                q.put("QTH", rs.getString(8));
-                q.put("NAME", rs.getString(9));
-                if (!rs.getString(10).isBlank()) q.put("FREQ", rs.getString(10).trim());
-                GeneradorDiplomaUI.generarAutomatico(numeral, nombreVisibleDeActividad(rs.getString(11)), q,
-                        msg -> SwingUtilities.invokeLater(() -> { if (lblEstado != null) lblEstado.setText(msg); }), true);
-                return true;
             }
+            if (numeral <= 0 || ConfigApp.get("DIPLOMA_CFG_" + numeral, "").isEmpty()) {
+                if (avisarSiNoHay) JOptionPane.showMessageDialog(this,
+                        "Este contacto no lleva diploma: su actividad no tiene ninguno configurado.",
+                        "Rehacer diploma", JOptionPane.INFORMATION_MESSAGE);
+                return false;
+            }
+            GeneradorDiplomaUI.generarAutomatico(numeral, nombreVisibleDeActividad(actividad), q,
+                    msg -> SwingUtilities.invokeLater(() -> { if (lblEstado != null) lblEstado.setText(msg); }), true);
+            return true;
         } catch (Exception ex) {
             if (avisarSiNoHay) JOptionPane.showMessageDialog(this,
                     "No se pudo rehacer el diploma: " + ex.getMessage(), "Rehacer diploma", JOptionPane.ERROR_MESSAGE);
@@ -11681,14 +11714,14 @@ public class LibroGuardiaUI extends JFrame {
                 ps.setString(2, nombre);
                 ps.setString(3, qth);
                 ps.setLong(4, id);
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) {
-                        JOptionPane.showMessageDialog(this,
-                                "Ya está en la lista " + ind + " con ese mismo QRA y QTH.",
-                                "Ficha repetida", JOptionPane.WARNING_MESSAGE);
-                        cargarVistaBandaCiudadana();
-                        return;
-                    }
+                boolean repetida;   // 2.50: el aviso, con la lectura ya cerrada
+                try (ResultSet rs = ps.executeQuery()) { repetida = rs.next(); }
+                if (repetida) {
+                    JOptionPane.showMessageDialog(this,
+                            "Ya está en la lista " + ind + " con ese mismo QRA y QTH.",
+                            "Ficha repetida", JOptionPane.WARNING_MESSAGE);
+                    cargarVistaBandaCiudadana();
+                    return;
                 }
             }
             quitarFichaFantasmaCB(conn, ind, nombre, qth, id);
@@ -11828,13 +11861,13 @@ public class LibroGuardiaUI extends JFrame {
                     ps.setString(1, ind);
                     ps.setString(2, nomNuevo);
                     ps.setString(3, qthNuevo);
-                    try (ResultSet rs = ps.executeQuery()) {
-                        if (rs.next()) {
-                            JOptionPane.showMessageDialog(this,
-                                    "Ya está en la lista " + ind + " con ese mismo QRA y QTH.",
-                                    "Ficha repetida", JOptionPane.WARNING_MESSAGE);
-                            continue;
-                        }
+                    boolean repetida;   // 2.50: el aviso, con la lectura ya cerrada
+                    try (ResultSet rs = ps.executeQuery()) { repetida = rs.next(); }
+                    if (repetida) {
+                        JOptionPane.showMessageDialog(this,
+                                "Ya está en la lista " + ind + " con ese mismo QRA y QTH.",
+                                "Ficha repetida", JOptionPane.WARNING_MESSAGE);
+                        continue;
                     }
                 }
                 upsertIndicativoCB(conn, ind, nomNuevo, qthNuevo);
@@ -14253,9 +14286,21 @@ public class LibroGuardiaUI extends JFrame {
             }
         }
 
+        /*
+         * 2.50: lo leído se queda en memoria. Antes, cada consulta leía del disco los dos archivos enteros (en el PC de Javier, 300 KB: varios
+         * milisegundos cada vez) y se consulta sin parar al refrescar las pantallas: abrir el Cluster dejaba el programa parado 3 segundos.
+         * Solo se vuelve a leer si el archivo ha cambiado por fuera (otra fecha u otro tamaño). Todo esto, siempre con el CANDADO.
+         */
+        private static java.util.Properties enMemoria;
+        private static long fechaLeido, tamanoLeido;
+        private static int lineasCopia = -1;      // las que tiene la copia (-1 = no se sabe todavía)
+
+        private static void apuntarLeido(File f, java.util.Properties p) { enMemoria = p; fechaLeido = f.lastModified(); tamanoLeido = f.length(); }
+
         private static java.util.Properties cargar() {
             synchronized (CANDADO) {
                 File f = obtenerFichero();
+                if (enMemoria != null && f.lastModified() == fechaLeido && f.length() == tamanoLeido) return enMemoria;
                 java.util.Properties props = leerArchivo(f);
                 java.util.Properties copia = leerArchivo(ficheroCopia());
                 if (copia != null && copia.size() >= 20 && (props == null || props.size() < copia.size() / 2)) {
@@ -14266,7 +14311,9 @@ public class LibroGuardiaUI extends JFrame {
                     System.err.println("[CONFIGURACION] " + FICHERO + (f.isFile() ? " incompleto" : " no estaba") + ": recuperadas " + recuperadas + " líneas de la copia");
                     escribir(props);
                 }
-                return props == null ? new java.util.Properties() : props;
+                lineasCopia = copia == null ? -1 : copia.size();
+                apuntarLeido(f, props == null ? new java.util.Properties() : props);
+                return enMemoria;
             }
         }
 
@@ -14289,10 +14336,13 @@ public class LibroGuardiaUI extends JFrame {
                 } catch (java.nio.file.AtomicMoveNotSupportedException sinAtomico) {
                     java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 }
+                apuntarLeido(f, props);
                 // La copia solo se actualiza si no se ha encogido mucho (así un fallo nunca estropea también la copia)
-                java.util.Properties copia = leerArchivo(ficheroCopia());
-                if (copia == null || props.size() >= copia.size() / 2)
+                if (lineasCopia < 0 || !ficheroCopia().isFile()) { java.util.Properties copia = leerArchivo(ficheroCopia()); lineasCopia = copia == null ? -1 : copia.size(); }
+                if (lineasCopia < 0 || props.size() >= lineasCopia / 2) {
                     java.nio.file.Files.copy(f.toPath(), ficheroCopia().toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    lineasCopia = props.size();
+                }
             } catch (Exception e) {
                 System.err.println("No se pudo escribir " + FICHERO + ": " + e.getMessage());
             }
@@ -14329,8 +14379,10 @@ public class LibroGuardiaUI extends JFrame {
         /** Toda la configuración (para mandar a mis otros ordenadores lo que viaja). */
         static Map<String, String> todas() {
             Map<String, String> r = new java.util.TreeMap<>();
-            java.util.Properties props = cargar();
-            for (String k : props.stringPropertyNames()) r.put(k, props.getProperty(k));
+            synchronized (CANDADO) {   // 2.50: lo leído es de todos: que nadie lo cambie mientras se copia
+                java.util.Properties props = cargar();
+                for (String k : props.stringPropertyNames()) r.put(k, props.getProperty(k));
+            }
             return r;
         }
 

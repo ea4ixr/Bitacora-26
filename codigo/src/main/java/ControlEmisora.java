@@ -4308,7 +4308,10 @@ public class ControlEmisora {
             String n = app.convertirModoOmniRig(modo);
             if (n.isEmpty() && nombreModo(modo).startsWith("CW")) n = "CW";
             if (comboContiene(app.cbModo, n)) app.cbModo.setSelectedItem(n);
-            if (app.catConectado) enviarOrden("modo " + nombreModo(modo), rig -> VentanaDigitales.ponerModoEmisora(rig, modo));
+            if (app.catConectado) enviarOrden("modo " + nombreModo(modo), rig -> {
+                VentanaDigitales.ponerModoEmisora(rig, modo);
+                if (hz > 0) ponerFrecuenciaEmisora(rig, (int) hz);   // 2.50: mira ponerFrecuenciaYModo
+            });
         }
         refrescarFrontal();
     }
@@ -4916,7 +4919,9 @@ public class ControlEmisora {
                 int m = rig.getInt("Mode");
                 if (m != RigDirecto.PM_DIG_L && m != RigDirecto.PM_DIG_U && m != 0) {
                     antes[0] = m;
+                    int f = rig.getInt("Freq");
                     rig.put("Mode", datos);
+                    if (f > 0) ponerFrecuenciaEmisora(rig, f);   // 2.50: mira ponerFrecuenciaYModo
                     registroCat("Probar el audio: modo " + (datos == RigDirecto.PM_DIG_L ? "DATA-L" : "DATA-U") + " (el sonido del ordenador entra por detrás)");
                 }
             } catch (Throwable ex) {
@@ -4934,7 +4939,12 @@ public class ControlEmisora {
     void volverModoPrueba(int antes) {
         if (antes == 0 || !app.catConectado) return;
         ordenesCat.add(rig -> {
-            try { rig.put("Mode", antes); registroCat("Probar el audio: otra vez el modo de antes"); } catch (Throwable ex) { registroCat("Probar el audio: no se pudo volver al modo de antes: " + ex.getMessage()); }
+            try {
+                int f = rig.getInt("Freq");
+                rig.put("Mode", antes);
+                if (f > 0) ponerFrecuenciaEmisora(rig, f);
+                registroCat("Probar el audio: otra vez el modo de antes");
+            } catch (Throwable ex) { registroCat("Probar el audio: no se pudo volver al modo de antes: " + ex.getMessage()); }
         });
     }
 
@@ -5566,6 +5576,7 @@ public class ControlEmisora {
         JPanel canales = crearPanelCanales();
         canales.setPreferredSize(new Dimension(tamMapa.width, 10));
         contenido.add(canales, "CANALES");
+        zonaCanales = canales;
         lblBuscando = new JLabel("", SwingConstants.CENTER);   // 2.48: mientras se mira si la emisora de esa pestaña contesta
         lblBuscando.setOpaque(true);
         lblBuscando.setBackground(new Color(15, 24, 38));
@@ -5588,7 +5599,7 @@ public class ControlEmisora {
         pestanasEmisoras = new JPanel();
         pestanasEmisoras.setLayout(new BoxLayout(pestanasEmisoras, BoxLayout.X_AXIS));
         pestanasEmisoras.setOpaque(false);
-        tCanales.addActionListener(e -> cartas.show(contenido, "CANALES"));
+        tCanales.addActionListener(e -> verCanalesCB());
         tCanales.setVisible(false);   // solo aparece con la banda CB
         tMapa.setSelected(true);
         tMapa.addActionListener(e -> cartas.show(contenido, "MAPA"));
@@ -5997,10 +6008,7 @@ public class ControlEmisora {
                     final String modo = modoPendienteEmisora;
                     modoPendienteEmisora = null;
                     int codigo = modo == null ? 0 : codigoModoOmniRig(modo, hzEnvio);
-                    enviarOrden(String.format(java.util.Locale.GERMANY, "QSY %,.3f kHz", hzEnvio / 1000.0), rig -> {
-                        ponerFrecuenciaEmisora(rig, hzEnvio);
-                        if (codigo != 0) rig.put("Mode", codigo);
-                    });
+                    enviarOrden(String.format(java.util.Locale.GERMANY, "QSY %,.3f kHz", hzEnvio / 1000.0), rig -> ponerFrecuenciaYModo(rig, hzEnvio, codigo));
                 });
                 envioFrecuenciaEscrita.setRepeats(false);
             }
@@ -6054,7 +6062,8 @@ public class ControlEmisora {
                 int k = e.getKeyCode();
                 boolean escribe = (k >= KeyEvent.VK_0 && k <= KeyEvent.VK_9) || (k >= KeyEvent.VK_NUMPAD0 && k <= KeyEvent.VK_NUMPAD9)
                         || k == KeyEvent.VK_BACK_SPACE || k == KeyEvent.VK_DELETE || (k == KeyEvent.VK_V && e.isControlDown());
-                if (escribe) ultimaTeclaTxMs = System.currentTimeMillis();
+                // 2.50: también «ultimaCifraEscritaMs», ya: con la pantalla ocupada, lo que dice la emisora llegaba antes y se perdía la cifra
+                if (escribe) ultimaTeclaTxMs = ultimaCifraEscritaMs = System.currentTimeMillis();
                 if (e.getKeyCode() != KeyEvent.VK_ENTER) return;
                 if (app.catConectado) { qsyDesdeCampo(); return; }
                 // Sin CAT: Intro confirma la frecuencia (pone banda y modo). Si aún no hay indicativo, salta a
@@ -8522,12 +8531,19 @@ public class ControlEmisora {
             tabCanales.setVisible(enCB);
             if (enCB) {
                 tabCanales.setSelected(true);
-                cartasDerecha.show(contenidoDerecha, "CANALES");
+                verCanalesCB();
             } else if (tabCanales.isSelected()) {
-                tabMapa.setSelected(true);
-                cartasDerecha.show(contenidoDerecha, "MAPA");
+                verPestanaEnUso(emisoraAntesDeCB);   // 2.50: antes iba siempre al MAPA, y había que volver a pinchar en la emisora
             }
         }
+    }
+
+    private JPanel zonaCanales;
+    private boolean emisoraAntesDeCB;   // 2.50: antes de los CANALES CB, ¿se veían los mandos de la emisora?
+
+    private void verCanalesCB() {
+        if (!zonaCanales.isVisible()) emisoraAntesDeCB = panelEmisoraActual != null && panelEmisoraActual.isVisible();
+        cartasDerecha.show(contenidoDerecha, "CANALES");
     }
 
     /** Inicio de cada banda (Región 1). */
@@ -8559,6 +8575,17 @@ public class ControlEmisora {
         rig.put(enB ? "FreqB" : "FreqA", hz);
     }
 
+    /**
+     * 2.50: a una frecuencia y en un modo. Al cambiar de modo, la FT-891 mueve la frecuencia lo que tenga puesto en PITCH (de 40 m en LSB
+     * al canal 19 en AM se quedaba 610 Hz por encima: visto con la de Javier). Por eso, después del modo, la frecuencia otra vez.
+     */
+    static void ponerFrecuenciaYModo(RigCat rig, int hz, int modo) {
+        ponerFrecuenciaEmisora(rig, hz);
+        if (modo == 0) return;
+        VentanaDigitales.ponerModoEmisora(rig, modo);
+        ponerFrecuenciaEmisora(rig, hz);
+    }
+
     /** Botón de banda: la pone en el contacto (inicio de banda y su modo) y, con CAT, en la emisora. */
     private void elegirBanda(String banda) {
         if (!comboContiene(app.cbBanda, banda)) return;
@@ -8575,12 +8602,22 @@ public class ControlEmisora {
         if (app.catConectado && info != null && inicio != null) {
             int hz = inicio;
             int modoBanda = codigoModoOmniRig(info.modo, hz);
-            enviarOrden("banda " + banda, rig -> {
-                ponerFrecuenciaEmisora(rig, hz);
-                if (modoBanda != 0) rig.put("Mode", modoBanda);
-            });
+            EmisoraConfig em = emisoraActiva();
+            if (em != null && hz > topeHz(em.modelo)) avisoCtrl("La " + em.nombre + " no llega a " + banda + ": no se le ha mandado nada");
+            else enviarOrden("banda " + banda, rig -> ponerFrecuenciaYModo(rig, hz, modoBanda));
         }
         refrescarFrontal();
+    }
+
+    /**
+     * 2.50: hasta dónde llegan las Yaesu que solo tienen HF y 6 m. Con los botones de 2 m y 70 cm no aceptaban la frecuencia, pero sí el modo:
+     * se quedaban en FM en la banda en la que estuvieran (visto con la FT-891 de Javier). De las demás no se sabe: se les manda, como siempre.
+     */
+    static int topeHz(String modelo) {
+        String m = modelo == null ? "" : modelo.toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z0-9]", "");
+        if (m.contains("FT891")) return 56_000_000;
+        if (m.contains("FT710") || m.contains("FTDX10")) return 75_000_000;   // también la FTDX101
+        return Integer.MAX_VALUE;
     }
 
     /** Botón de modo: lo pone en el contacto y, con CAT, en la emisora. */

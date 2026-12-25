@@ -1229,10 +1229,7 @@ class VentanaDigitales extends JFrame {
         if (LibroGuardiaUI.catConectado) {
             // CW manipulando por puerto COM: la emisora en CW; CW con tono de audio, FT8/FT4 y RTTY: como diga «Modo al transmitir»
             int codigo = enCw && cw != null && cw.manipulaPorCom() ? ControlEmisora.codigoModoOmniRig("CW", hz) : codigoModoTx(hz);
-            cat.enviarOrden("DIGITALES " + f, rig -> {
-                ControlEmisora.ponerFrecuenciaEmisora(rig, (int) hz);
-                if (codigo != 0) ponerModoEmisora(rig, codigo);
-            });
+            cat.enviarOrden("DIGITALES " + f, rig -> ControlEmisora.ponerFrecuenciaYModo(rig, (int) hz, codigo));
         }
         cat.refrescarFrontal();
         String nm = "DATOS".equals(modoTx) ? " (modo DATOS)" : "USB".equals(modoTx) ? " USB" : "";
@@ -1455,8 +1452,10 @@ class VentanaDigitales extends JFrame {
     private void prepararTransmision() {
         long hz = frecuenciaEmisora();
         int codigo = codigoModoTx(hz);
-        if (LibroGuardiaUI.catConectado && codigo != 0)
-            app.cat.enviarOrden("DIGITALES modo", rig -> ponerModoEmisora(rig, codigo));
+        if (LibroGuardiaUI.catConectado && codigo != 0) {
+            boolean cambia = hz > 0 && app.cat.modoCrudo != codigo;      // 2.50: al cambiar de modo, la FT-891 mueve la frecuencia: se deja donde estaba
+            app.cat.enviarOrden("DIGITALES modo", rig -> { ponerModoEmisora(rig, codigo); if (cambia) ControlEmisora.ponerFrecuenciaEmisora(rig, (int) hz); });
+        }
         if ("RTS".equals(metodoPtt) || "DTR".equals(metodoPtt)) {
             Thread t = new Thread(() -> {
                 try { serie(metodoPtt, puertoPtt); }
