@@ -87,7 +87,7 @@ public class ControlEmisora {
             // Kenwood
             "Kenwood TS-870", "Kenwood TS-570", "Kenwood TS-590S", "Kenwood TS-590SG", "Kenwood TS-2000", "Kenwood TS-480", "Kenwood TS-890S",
             "Kenwood TS-850", "Kenwood TS-450S", "Kenwood TS-690S", "Kenwood TS-950S / TS-950SDX", "Kenwood TS-50S", "Kenwood TS-140S",
-            "Kenwood TS-680S", "Kenwood TS-940S",
+            "Kenwood TS-680S", "Kenwood TS-940S", "Kenwood TS-440S", "Kenwood TS-790",
             // Yaesu de CAT nuevo (texto)
             "Yaesu FT-891", "Yaesu FT-991 / FT-991A", "Yaesu FT-710", "Yaesu FTX-1", "Yaesu FTDX10", "Yaesu FTDX101D", "Yaesu FTDX101MP",
             "Yaesu FT-DX3000", "Yaesu FT-DX1200", "Yaesu FT-DX5000", "Yaesu FT-DX9000", "Yaesu FT-2000", "Yaesu FT-950", "Yaesu FT-450 / FT-450D",
@@ -97,10 +97,13 @@ public class ControlEmisora {
             "Yaesu FT-840", "Yaesu FT-890", "Yaesu FT-900", "Yaesu FT-600", "Yaesu FT-920", "Yaesu FT-990 (ROM 1.3)", "Yaesu FT-1000D",
             "Yaesu FT-1000MP / MARK-V", "Yaesu FT-100 / FT-100D",
             // Icom
-            "Icom IC-7300", "Icom IC-7300MK2", "Icom IC-705", "Icom IC-9700", "Icom IC-7610", "Icom IC-7100", "Icom IC-905", "Icom IC-7851",
+            "Icom IC-7300", "Icom IC-7300MK2", "Icom IC-705", "Icom IC-9700", "Icom IC-7610", "Icom IC-7100", "Icom IC-905", "Icom IC-7851", "Icom IC-7850",
             "Icom IC-7760", "Icom IC-7000", "Icom IC-7200", "Icom IC-7410", "Icom IC-7600", "Icom IC-7700", "Icom IC-7800", "Icom IC-9100",
-            "Icom IC-718", "Icom IC-746", "Icom IC-746PRO", "Icom IC-756", "Icom IC-756PRO", "Icom IC-756PROII", "Icom IC-756PROIII",
+            "Icom IC-718", "Icom IC-746", "Icom IC-746PRO", "Icom IC-7400", "Icom IC-756", "Icom IC-756PRO", "Icom IC-756PROII", "Icom IC-756PROIII",
             "Icom IC-703", "Icom IC-706", "Icom IC-706MKII", "Icom IC-706MKIIG", "Icom IC-910", "Icom IC-735", "Icom IC-820H", "Icom IC-821H",
+            // 2.49: Icom más antiguas (frecuencia y modo)
+            "Icom IC-707", "Icom IC-725", "Icom IC-726", "Icom IC-728", "Icom IC-729", "Icom IC-736", "Icom IC-737", "Icom IC-738", "Icom IC-751", "Icom IC-761",
+            "Icom IC-765", "Icom IC-775", "Icom IC-781", "Icom IC-970", "Icom IC-271", "Icom IC-275", "Icom IC-471", "Icom IC-475", "Icom IC-575", "Icom IC-1275",
             // Xiegu (hablan como Icom)
             "Xiegu G90 (CI-V como Icom)", "Xiegu X6100 (CI-V como Icom)", "Xiegu X6200 (CI-V como Icom)", "Xiegu X5105 (CI-V como Icom)",
             "Xiegu X108G (CI-V como Icom)",
@@ -138,8 +141,21 @@ public class ControlEmisora {
     /** Icom (y Xiegu, que hablan como Icom): órdenes CI-V en bytes, no en texto. */
     static boolean esIcom(String m) { return m.startsWith("Icom") || m.startsWith("Xiegu"); }
 
-    /** Dirección CI-V de fábrica de cada modelo (la que viene puesta en el menú CI-V de la emisora), comprobada con Hamlib. */
-    static int direccionCiv(String m) { return RigDirecto.direccionCiv(m); }
+    /** Dirección CI-V: la de fábrica de cada modelo (comprobada con Hamlib) o, 2.49, la que se le ha encontrado a la emisora en uso. */
+    static int direccionCiv(String m) {
+        EmisoraConfig e = emisoraActiva();
+        int suya = e != null && e.modelo.equals(m) ? civDe(e.nombre) : 0;
+        return suya > 0 ? suya : RigDirecto.direccionCiv(m);
+    }
+    // 2.49: la dirección de una Icom, si no es la de fábrica. Se apunta aparte (como la antena), así la lista de emisoras no cambia de forma
+    private static String claveCiv(String nombre) { return "EMISORA_CIV_" + nombre.toUpperCase().replaceAll("[^A-Z0-9]", "_"); }
+    static int civDe(String nombre) {
+        try { return Integer.parseInt(LibroGuardiaUI.ConfigApp.get(claveCiv(nombre), "0"), 16); } catch (NumberFormatException e) { return 0; }
+    }
+    static void guardarCiv(EmisoraConfig e, int civ) {
+        String v = !esIcom(e.modelo) || civ <= 0 || civ == RigDirecto.direccionCiv(e.modelo) ? "0" : String.format("%02X", civ);
+        if (!v.equals(LibroGuardiaUI.ConfigApp.get(claveCiv(e.nombre), "0"))) LibroGuardiaUI.ConfigApp.put(claveCiv(e.nombre), v);
+    }
 
     /** Yaesu con el CAT «nuevo» (texto que acaba en ";", como la FT-891). Cada modelo con sus órdenes (ver RigDirecto). */
     static boolean esYaesuNuevo(String m) { return RigDirecto.esYaesuTexto(m); }
@@ -871,7 +887,7 @@ public class ControlEmisora {
                 String t = ninguno ? "No veo ningún puerto. Mira que el cable USB sea de datos y que esté puesto el driver de la emisora (en Yaesu, «Virtual COM Port Driver», de su web)."
                         : ahora.isEmpty() || !que.isEmpty() ? que
                         : "No contesta ninguna emisora. Mira que esté encendida."
-                        + (elegidos.isEmpty() ? "" : "<br>Las Icom y las Yaesu antiguas no dicen quiénes son: cancela y elige tú el modelo.");
+                        + (elegidos.isEmpty() ? "" : "<br>Las Yaesu todo modo y las emisoras antiguas no dicen quiénes son: cancela y elige tú el modelo.");
                 decir.accept(t.isEmpty() ? "&nbsp;" : t, ninguno || !ahora.isEmpty() || !que.isEmpty() ? rojo : null);
             });
         };
@@ -903,7 +919,8 @@ public class ControlEmisora {
     private static String textoEncontrada(RigDirecto.Encontrada e) {
         return (e.modelo() == null ? "Contesta una emisora que no conozco (ID " + e.id() + ")" : "Es una " + e.modelo()) + ", en el " + e.com() + " a " + e.baudios() + " baudios"
                 + (e.frecuencia() > 0 ? " · leo " + String.format(java.util.Locale.GERMANY, "%,d", e.frecuencia()) + " Hz" : "")
-                + ("017".equals(e.id()) ? ". Si es una Elecraft, elige tú el modelo" : "");
+                + ("017".equals(e.id()) ? ". Si es una Elecraft, elige tú el modelo" : "")
+                + (e.civ() > 0 && e.id().matches("CI-V (88|A4|70)h") ? ". Si es una Xiegu, elige tú el modelo" : "");      // 2.49: comparten número con una Icom
     }
 
     /** 2.47: mientras no se elija otro, propone el puerto del CAT: en las Yaesu nuevas y la TS-890S, el «Enhanced»; en las demás, uno que no sea de ellas. */
@@ -1293,7 +1310,7 @@ public class ControlEmisora {
         bProbar.setBackground(app.TEMA_AMBAR);
         bProbar.setForeground(new Color(27, 20, 4));
         final boolean[] probadaBien = {false};
-        final int[] baudiosEncontrados = {0};
+        final int[] baudiosEncontrados = {0}, civEncontrada = {0};   // 2.49: civEncontrada, la dirección de la Icom
         bProbar.addActionListener(e -> {
             bProbar.setEnabled(false);
             lblPrueba.setForeground(app.TEMA_TEXTO);
@@ -1350,6 +1367,7 @@ public class ControlEmisora {
                             SwingUtilities.invokeLater(() -> { cbPuertoA.setSelectedItem(u2); parejaA[0] = com.toString(); });
                         }
                         baudiosEncontrados[0] = (int) r[0];
+                        civEncontrada[0] = r.length > 2 ? (int) r[2] : 0;
                         bien = true;
                         res = "✓ Funciona: leo " + String.format(java.util.Locale.GERMANY, "%,d", r[1]) + " Hz (" + usado + " a " + r[0] + " baudios)";
                     } catch (Exception ex) {
@@ -1439,6 +1457,7 @@ public class ControlEmisora {
             cbPuertoA.setSelectedItem(enc.com());
             cbPuertoA.putClientProperty("elegido", true);
             baudiosEncontrados[0] = enc.baudios();
+            civEncontrada[0] = enc.civ();
             if (enc.modelo() == null) {   // no se sabe cuál es: se elige a mano, con el puerto ya puesto
                 paso[0] = 1;
                 verPaso.run();
@@ -1469,6 +1488,7 @@ public class ControlEmisora {
                 nueva.conexion = "D";
                 nueva.puerto = cbPuertoA.getSelectedItem().toString();
                 nueva.baudios = baudiosEncontrados[0] > 0 ? baudiosEncontrados[0] : RigDirecto.baudiosDeFabrica(nueva.modelo);
+                guardarCiv(nueva, civEncontrada[0]);
             }
             resultado[0] = nueva;
             d.dispose();
@@ -1527,6 +1547,7 @@ public class ControlEmisora {
         JComboBox<Integer> cbBaud = new JComboBox<>();
         for (int v : RigDirecto.VELOCIDADES) cbBaud.addItem(v);
         cbBaud.setSelectedItem(actual != null && actual.baudios > 0 ? actual.baudios : RigDirecto.baudiosDeFabrica(String.valueOf(cbModelo.getSelectedItem())));
+        int[] civHallada = {-1};      // 2.49: la dirección de la Icom (-1 = no se ha buscado)
         JButton bProbar = new JButton("Buscar velocidad y probar");
         // Resultado de la prueba: dos líneas que se parten por palabras (así el aviso se lee entero)
         JTextArea lblProbar = new JTextArea(" ");
@@ -1590,7 +1611,8 @@ public class ControlEmisora {
                     r = RigDirecto.buscarVelocidad(mod, com.toString(), cbBaud.getSelectedItem() == null ? 0 : (Integer) cbBaud.getSelectedItem(),
                             txt -> SwingUtilities.invokeLater(() -> lblProbar.setText(txt)));
                     bien = true;
-                    res = "✓ Contesta: " + String.format(java.util.Locale.GERMANY, "%,d", r[1]) + " Hz (" + r[0] + " baudios)";
+                    res = "✓ Contesta: " + String.format(java.util.Locale.GERMANY, "%,d", r[1]) + " Hz (" + r[0] + " baudios"
+                            + (r.length > 2 && r[2] != RigDirecto.direccionCiv(mod) ? String.format(", dirección CI-V %02Xh", r[2]) : "") + ")";
                 } catch (Exception ex) {
                     res = "✗ " + ex.getMessage();
                 }
@@ -1600,6 +1622,7 @@ public class ControlEmisora {
                 SwingUtilities.invokeLater(() -> {
                     bProbar.setEnabled(true);
                     if (fbien) cbBaud.setSelectedItem((int) fr[0]);
+                    if (fbien) civHallada[0] = fr.length > 2 ? (int) fr[2] : 0;
                     lblProbar.setForeground(fbien ? VERDE_ENCENDIDO : new Color(255, 120, 110));
                     lblProbar.setText(fres);
                     lblProbar.setToolTipText(fbien ? null : fres);
@@ -1727,6 +1750,7 @@ public class ControlEmisora {
             cbPuerto.setSelectedItem(enc.com());
             cbPuerto.putClientProperty("elegido", true);
             cbBaud.setSelectedItem(enc.baudios());
+            civHallada[0] = enc.civ();
             ponerNota.run();
             lblProbar.setForeground(enc.modelo() == null ? app.TEMA_AMBAR : VERDE_ENCENDIDO);
             lblProbar.setText((enc.modelo() == null ? "" : "✓ ") + textoEncontrada(enc) + (enc.modelo() == null ? ". Elige tú el modelo." : ""));
@@ -1763,6 +1787,7 @@ public class ControlEmisora {
             nueva.puerto = porRed ? datosRed.direccion() : cbPuerto.getSelectedItem() == null ? "" : cbPuerto.getSelectedItem().toString();
             nueva.baudios = porRed ? 0 : cbBaud.getSelectedItem() == null ? 0 : (Integer) cbBaud.getSelectedItem();
             if (porRed) guardarAccesoRed(nueva, datosRed.usuario.getText(), datosRed.clave());
+            guardarCiv(nueva, civHallada[0] >= 0 ? civHallada[0] : actual != null && actual.modelo.equals(nueva.modelo) ? civDe(actual.nombre) : 0);   // 2.49
             // La antena se apunta aparte (EMISORA_ANTENA_<nombre>), así la lista de emisoras no cambia de forma
             Object an = cbAntena.getSelectedItem();
             if (actual != null && !actual.nombre.equals(nombre)) MisAntenas.ponerAntenaDeEmisora(actual.nombre, "");
@@ -2058,8 +2083,8 @@ public class ControlEmisora {
 
     private static RigDirecto abrirConexion(EmisoraConfig e, java.util.function.Consumer<String> avance) throws Exception {
         RigDirecto.AVISOS = !"NO".equalsIgnoreCase(LibroGuardiaUI.ConfigApp.get("CAT_AVISOS", "SI"));   // 2.47
-        return e.red() ? RigDirecto.abrirRed(e.modelo, e.ipRed(), e.puertoRed(), usuarioRed(e), contrasenaRed(e), t -> avance.accept("Red: " + t))
-                : RigDirecto.abrir(e.modelo, e.puerto, e.baudios);
+        return e.red() ? RigDirecto.abrirRed(e.modelo, e.ipRed(), e.puertoRed(), usuarioRed(e), contrasenaRed(e), t -> avance.accept("Red: " + t), civDe(e.nombre), c -> guardarCiv(e, c))
+                : RigDirecto.abrir(e.modelo, e.puerto, e.baudios, civDe(e.nombre), c -> guardarCiv(e, c));
     }
 
     /** ¿Contesta? Espera como mucho «ms» (una emisora encendida contesta en menos de medio segundo). */
@@ -4772,14 +4797,14 @@ public class ControlEmisora {
             if (m.contains(y)) return "YAESU";
         if (m.contains("TS-570")) return "KENWOOD570";
         for (String k : new String[]{"TS-870", "TS-590", "TS-2000", "TS-480"}) if (m.contains(k)) return "KENWOOD";
-        for (String i : new String[]{"IC-7300", "IC-7610", "IC-7600", "IC-7410", "IC-9100", "IC-746", "IC-756", "IC-7700", "IC-7800", "IC-7851"})
+        for (String i : new String[]{"IC-7300", "IC-7610", "IC-7600", "IC-7410", "IC-9100", "IC-746", "IC-756", "IC-7700", "IC-7800", "IC-785", "IC-7400"})
             if (m.contains(i)) return "ICOM";
         return null;
     }
 
     /** Potencia máxima de las Icom con acoplador (para saber qué nivel son 10 W). */
     static int vatiosMaxIcom(String m) {
-        return m.contains("IC-7700") || m.contains("IC-7800") || m.contains("IC-7851") ? 200 : 100;
+        return m.contains("IC-7700") || m.contains("IC-7800") || m.contains("IC-785") ? 200 : 100;
     }
 
     /** La fila con el botón ACOPLAR, debajo de las funciones (solo si la emisora lleva acoplador dentro). */

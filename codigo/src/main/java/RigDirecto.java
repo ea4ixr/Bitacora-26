@@ -72,6 +72,70 @@ final class RigDirecto implements RigCat {
         boolean pacing = false, pttEstado = true, vfoEstado = true, splitEstado = true;
     }
 
+    /** Icom y Xiegu: modelo, dirección CI-V de fábrica, frecuencia de 4 bytes, lee si transmite, PTT, split, RIT/XIT, mandos. */
+    private static final Object[][] ICOM = {
+            // modelo, dirección, 4 bytes, lee TX, PTT, split, RIT/XIT, mandos
+            {"IC-7300MK2", 0xB6, false, true, true, true, true, true},
+            {"IC-7300", 0x94, false, true, true, true, true, true},
+            {"IC-705", 0xA4, false, true, true, true, true, true},
+            {"IC-9700", 0xA2, false, true, true, true, true, true},
+            {"IC-905", 0xAC, false, true, true, true, true, true},
+            {"IC-7610", 0x98, false, true, true, true, true, true},
+            {"IC-7851", 0x8E, false, true, true, true, true, true},
+            {"IC-7850", 0x8E, false, true, true, true, true, true},      // 2.49: es como la 7851
+            {"IC-7760", 0xB2, false, true, true, true, true, true},
+            {"IC-7100", 0x88, false, true, true, true, false, true},
+            {"IC-7000", 0x70, false, true, true, true, false, true},
+            {"IC-7200", 0x76, false, true, true, true, false, true},
+            {"IC-7410", 0x80, false, true, true, true, false, true},
+            {"IC-7600", 0x7A, false, true, true, true, true, true},
+            {"IC-7700", 0x74, false, true, true, true, true, true},
+            {"IC-7800", 0x6A, false, true, true, true, true, true},
+            {"IC-9100", 0x7C, false, true, true, true, false, true},
+            {"IC-746PRO", 0x66, false, true, true, true, false, false},
+            {"IC-7400", 0x66, false, true, true, true, false, false},      // 2.49: es la 746PRO con otro nombre
+            {"IC-746", 0x56, false, true, true, true, false, false},
+            {"IC-756PROIII", 0x6E, false, false, true, true, false, false},
+            {"IC-756PROII", 0x64, false, false, true, true, false, false},
+            {"IC-756PRO", 0x5C, false, false, true, true, false, false},
+            {"IC-756", 0x50, false, false, false, true, false, false},
+            {"IC-718", 0x5E, false, false, false, true, false, false},
+            {"IC-703", 0x68, false, true, true, true, false, false},
+            {"IC-706MKIIG", 0x58, false, false, false, true, false, false},
+            {"IC-706MKII", 0x4E, false, false, false, true, false, false},
+            {"IC-706", 0x48, false, false, false, true, false, false},
+            {"IC-910", 0x60, false, true, true, true, false, false},
+            {"IC-735", 0x04, true, false, false, false, false, false},
+            {"IC-820H", 0x42, true, false, false, false, false, false},
+            {"IC-821H", 0x4C, true, false, false, false, false, false},
+            {"G90", 0x88, false, true, true, true, false, false},
+            {"X6100", 0xA4, false, true, true, true, false, false},
+            {"X6200", 0xA4, false, true, true, true, false, false},
+            {"X5105", 0x70, false, true, true, false, false, false},
+            {"X108G", 0x70, false, true, true, true, false, false},
+            // 2.49: Icom más antiguas (Hamlib): frecuencia y modo; no dejan transmitir por el cable. Van detrás: «IC-7610» lleva dentro «IC-761», y «IC-9700», «IC-970»
+            {"IC-775", 0x46, false, false, false, false, false, false},
+            {"IC-736", 0x40, false, false, false, true, false, false},
+            {"IC-737", 0x3C, false, false, false, true, false, false},
+            {"IC-738", 0x44, false, false, false, true, false, false},
+            {"IC-765", 0x2C, false, false, false, true, false, false},
+            {"IC-781", 0x26, false, false, false, true, false, false},
+            {"IC-761", 0x1E, false, false, false, false, false, false},
+            {"IC-751", 0x1C, false, false, false, false, false, false},
+            {"IC-725", 0x28, false, false, false, true, false, false},
+            {"IC-726", 0x30, false, false, false, true, false, false},
+            {"IC-728", 0x38, false, false, false, true, false, false},
+            {"IC-729", 0x3A, false, false, false, true, false, false},
+            {"IC-707", 0x3E, false, false, false, true, false, false},
+            {"IC-970", 0x2E, false, false, false, false, false, false},
+            {"IC-1275", 0x18, false, false, false, false, false, false},
+            {"IC-275", 0x10, false, false, false, false, false, false},
+            {"IC-475", 0x14, false, false, false, false, false, false},
+            {"IC-575", 0x16, false, false, false, false, false, false},
+            {"IC-271", 0x20, false, false, false, false, false, false},
+            {"IC-471", 0x22, false, false, false, false, false, false},
+    };
+
     /** La ficha del modelo, o null si todavía no se puede conectar sin OmniRig. */
     static Perfil perfil(String m) {
         if (m == null) return null;
@@ -87,6 +151,8 @@ final class RigDirecto implements RigCat {
             if (m.contains("TS-950")) { p.baudios = 4800; p.bitsParada = 2; return p; }
             if (m.contains("TS-50")) { p.baudios = 4800; p.bitsParada = 2; p.ordenVfo = "FN"; p.ordenSplit = "SP"; return p; }
             if (m.contains("TS-940")) { p.baudios = 4800; p.bitsParada = 2; p.rts = 1; p.ordenVfo = "FN"; p.ordenSplit = "SP"; return p; }
+            if (m.contains("TS-440")) { p.baudios = 4800; p.bitsParada = 2; p.ordenVfo = "FN"; p.ordenSplit = "SP"; return p; }   // 2.49
+            if (m.contains("TS-790")) { p.baudios = 4800; p.bitsParada = 2; p.rts = 1; p.ordenVfo = "FN"; p.ordenSplit = "SP"; return p; }
             if (m.contains("TS-140")) { p.baudios = 4800; p.bitsParada = 2; p.ordenVfo = "FN"; p.ordenSplit = ""; return p; }
             if (m.contains("TS-680")) { p.baudios = 4800; p.bitsParada = 2; p.rts = 1; p.ordenVfo = "FN"; p.ordenSplit = ""; return p; }
             if (m.contains("K2")) { p.baudios = 4800; p.bitsParada = 2; p.rts = 2; return p; }
@@ -182,52 +248,15 @@ final class RigDirecto implements RigCat {
             p.fam = Familia.ICOM;
             p.rts = 2;
             p.baudios = 19200;
-            Object[][] icom = {
-                    // modelo, dirección, 4 bytes, lee TX, PTT, split, RIT/XIT, mandos
-                    {"IC-7300MK2", 0xB6, false, true, true, true, true, true},
-                    {"IC-7300", 0x94, false, true, true, true, true, true},
-                    {"IC-705", 0xA4, false, true, true, true, true, true},
-                    {"IC-9700", 0xA2, false, true, true, true, true, true},
-                    {"IC-905", 0xAC, false, true, true, true, true, true},
-                    {"IC-7610", 0x98, false, true, true, true, true, true},
-                    {"IC-7851", 0x8E, false, true, true, true, true, true},
-                    {"IC-7760", 0xB2, false, true, true, true, true, true},
-                    {"IC-7100", 0x88, false, true, true, true, false, true},
-                    {"IC-7000", 0x70, false, true, true, true, false, true},
-                    {"IC-7200", 0x76, false, true, true, true, false, true},
-                    {"IC-7410", 0x80, false, true, true, true, false, true},
-                    {"IC-7600", 0x7A, false, true, true, true, true, true},
-                    {"IC-7700", 0x74, false, true, true, true, true, true},
-                    {"IC-7800", 0x6A, false, true, true, true, true, true},
-                    {"IC-9100", 0x7C, false, true, true, true, false, true},
-                    {"IC-746PRO", 0x66, false, true, true, true, false, false},
-                    {"IC-746", 0x56, false, true, true, true, false, false},
-                    {"IC-756PROIII", 0x6E, false, false, true, true, false, false},
-                    {"IC-756PROII", 0x64, false, false, true, true, false, false},
-                    {"IC-756PRO", 0x5C, false, false, true, true, false, false},
-                    {"IC-756", 0x50, false, false, false, true, false, false},
-                    {"IC-718", 0x5E, false, false, false, true, false, false},
-                    {"IC-703", 0x68, false, true, true, true, false, false},
-                    {"IC-706MKIIG", 0x58, false, false, false, true, false, false},
-                    {"IC-706MKII", 0x4E, false, false, false, true, false, false},
-                    {"IC-706", 0x48, false, false, false, true, false, false},
-                    {"IC-910", 0x60, false, true, true, true, false, false},
-                    {"IC-735", 0x04, true, false, false, false, false, false},
-                    {"IC-820H", 0x42, true, false, false, false, false, false},
-                    {"IC-821H", 0x4C, true, false, false, false, false, false},
-                    {"G90", 0x88, false, true, true, true, false, false},
-                    {"X6100", 0xA4, false, true, true, true, false, false},
-                    {"X6200", 0xA4, false, true, true, true, false, false},
-                    {"X5105", 0x70, false, true, true, false, false, false},
-                    {"X108G", 0x70, false, true, true, true, false, false},
-            };
-            for (Object[] f : icom) {
+            for (Object[] f : ICOM) {
                 if (!m.contains((String) f[0])) continue;
                 p.civ = (Integer) f[1]; p.frec4 = (Boolean) f[2]; p.leeTxIcom = (Boolean) f[3]; p.pttIcom = (Boolean) f[4];
                 p.splitIcom = (Boolean) f[5]; p.ritIcom = (Boolean) f[6]; p.mandosIcom = (Boolean) f[7];
                 if (m.contains("7300") || m.contains("7610") || m.contains("905") || m.contains("9700")) p.baudios = 115200;
-                if (m.contains("IC-705") || m.contains("IC-7760") || m.contains("IC-7851")) p.baudios = 115200;   // 2.27: su espectro necesita 115200
+                if (m.contains("IC-705") || m.contains("IC-7760") || m.contains("IC-785")) p.baudios = 115200;   // 2.27: su espectro necesita 115200
                 if (p.frec4 || m.contains("IC-735")) p.baudios = 9600;
+                if (m.matches(".*IC-(73[678]|775|970)")) p.baudios = 9600;   // 2.49
+                if (m.matches(".*IC-(72\\d|751|707|76[15]|781|1?[245]7[15])")) p.baudios = 1200;   // así salen de fábrica
                 return p;
             }
             return null;
@@ -274,7 +303,7 @@ final class RigDirecto implements RigCat {
     static boolean tieneEspectro(String m) {
         if (m != null && m.contains("TS-890") && familia(m) == Familia.KENWOOD) return true;   // 2.27: DD0 5 / DD4, a 115200
         if (m == null || familia(m) != Familia.ICOM) return false;
-        for (String x : new String[]{"IC-7300", "IC-705", "IC-9700", "IC-7610", "IC-905", "IC-7760", "IC-7851"}) if (m.contains(x)) return true;
+        for (String x : new String[]{"IC-7300", "IC-705", "IC-9700", "IC-7610", "IC-905", "IC-7760", "IC-785"}) if (m.contains(x)) return true;
         return false;
     }
 
@@ -334,9 +363,13 @@ final class RigDirecto implements RigCat {
     }
 
     /** Abre el puerto y empieza a leer la emisora. */
-    static RigDirecto abrir(String modelo, String com, int baudios) throws Exception {
+    static RigDirecto abrir(String modelo, String com, int baudios) throws Exception { return abrir(modelo, com, baudios, 0, null); }
+    /** 2.49: civ = la dirección de esa Icom si no es la de fábrica (0 = la de fábrica); alHallarCiv: se le dice cuál es, si contesta en otra. */
+    static RigDirecto abrir(String modelo, String com, int baudios, int civ, java.util.function.IntConsumer alHallarCiv) throws Exception {
         Perfil pf = perfil(modelo);
         if (pf == null) throw new Exception("la " + modelo + " todavía no se puede conectar sin OmniRig");
+        int fabrica = pf.civ;
+        if (civ > 0) pf.civ = civ;
         PuertoSerie ps = PuertoSerie.nuevo.call();
         try {
             ps.abrir(com, baudios, pf.bitsParada, pf.rts, pf.dtr);
@@ -346,6 +379,8 @@ final class RigDirecto implements RigCat {
         }
         RigDirecto r = new RigDirecto(ps, modelo, pf);
         r.velocidad = baudios;
+        r.civFabrica = fabrica;
+        r.alHallarCiv = alHallarCiv;
         ControlEmisora.registroCat("CAT directo: " + modelo + " · familia " + pf.fam + " · " + com + " " + baudios + " baudios, "
                 + pf.bitsParada + " bit(s) de parada, RTS " + (pf.rts == 1 ? "RTS/CTS" : pf.rts == 2 ? "apagada" : "encendida")
                 + ", DTR " + (pf.dtr ? "encendida" : "apagada") + (pf.fam == Familia.ICOM ? String.format(", CI-V %02Xh", pf.civ) : ""));
@@ -378,16 +413,21 @@ final class RigDirecto implements RigCat {
     /** 2.27: ¿Tiene esta emisora conexión por red (el «idioma de red» de Icom)? */
     static boolean admiteRed(String m) {
         if (m == null || familia(m) != Familia.ICOM) return false;
-        for (String x : new String[]{"IC-705", "IC-9700", "IC-7610", "IC-905", "IC-7760", "IC-7851", "IC-7300MK2", "X6100"}) if (m.contains(x)) return true;
+        for (String x : new String[]{"IC-705", "IC-9700", "IC-7610", "IC-905", "IC-7760", "IC-785", "IC-7300MK2", "X6100"}) if (m.contains(x)) return true;
         return false;
     }
 
     /** 2.27: abre la emisora POR RED (WiFi o cable de red) y empieza a leerla, igual que por el puerto COM. */
-    static RigDirecto abrirRed(String modelo, String ip, int puerto, String usuario, String clave, Consumer<String> avance) throws Exception {
+    static RigDirecto abrirRed(String modelo, String ip, int puerto, String usuario, String clave, Consumer<String> avance) throws Exception { return abrirRed(modelo, ip, puerto, usuario, clave, avance, 0, null); }
+    static RigDirecto abrirRed(String modelo, String ip, int puerto, String usuario, String clave, Consumer<String> avance, int civ, java.util.function.IntConsumer alHallarCiv) throws Exception {
         Perfil pf = perfil(modelo);
         if (pf == null || pf.fam != Familia.ICOM) throw new Exception("la " + modelo + " no se puede conectar por red");
+        int fabrica = pf.civ;
+        if (civ > 0) pf.civ = civ;
         IcomRed red = IcomRed.conectar(ip, puerto, usuario, clave, avance);
         RigDirecto r = new RigDirecto(red, modelo, pf);
+        r.civFabrica = fabrica;
+        r.alHallarCiv = alHallarCiv;
         ControlEmisora.registroCat("CAT por red: " + modelo + " · " + ip + ":" + (puerto <= 0 ? IcomRed.PUERTO_DE_FABRICA : puerto)
                 + String.format(" · CI-V %02Xh", pf.civ));
         Thread sondeo = new Thread(r::sondear, "CatRed-" + ip);
@@ -419,12 +459,70 @@ final class RigDirecto implements RigCat {
         return buscarVelocidad(modelo, com, 0, avance);
     }
 
+    /** 2.49: Icom: a cada velocidad, primero en su dirección y luego «¿quién eres?» a cualquiera; si no, una a una las direcciones conocidas. Devuelve {baudios, Hz, dirección}. */
+    private static long[] buscarIcom(PuertoSerie ps, Perfil pf, String com, java.util.List<Integer> orden, Consumer<String> avance) throws Exception {
+        java.io.ByteArrayOutputStream llega = new java.io.ByteArrayOutputStream();
+        ps.alRecibir(b -> { synchronized (llega) { llega.write(b, 0, b.length); } });
+        for (int vez = 0; vez < (pf.leeTxIcom ? 1 : 2); vez++) for (int baud : orden) {      // la segunda vuelta, solo con las antiguas, que no saben decir quiénes son
+            if (vez == 1 && baud > 19200) continue;      // van como mucho a 19200
+            int lento = baud < 4800 ? 260 : baud < 9600 ? 80 : 0;
+            if (avance != null) avance.accept("Probando " + com + " a " + baud + " baudios" + (vez == 1 ? ", buscando su dirección" : "") + "…");
+            ps.abrir(com, baud, pf.bitsParada, pf.rts, pf.dtr);
+            Thread.sleep(100);
+            java.util.List<Integer> otras = new java.util.ArrayList<>();
+            if (vez == 0) {
+                long f = preguntarFrecuenciaCiv(ps, llega, pf.civ, 420 + lento);
+                if (f > 0) return new long[]{baud, f, pf.civ};
+                synchronized (llega) { llega.reset(); }
+                ps.escribir(tramaCiv(0x00, 0x19, 0x00));
+                Thread.sleep(200 + lento);
+                otras.addAll(contestan(llega));
+            } else {
+                for (int d : direccionesCiv(true)) {
+                    synchronized (llega) { llega.reset(); }
+                    ps.escribir(tramaCiv(d, 0x03));
+                    Thread.sleep(45 + lento);
+                    otras.addAll(contestan(llega));
+                    if (!otras.isEmpty()) break;
+                }
+            }
+            for (int d : otras) {
+                long f = preguntarFrecuenciaCiv(ps, llega, d, 420 + lento);
+                if (f > 0) { ControlEmisora.registroCat(String.format("Buscar velocidad: %s a %d contesta en %02Xh", com, baud, d)); return new long[]{baud, f, d}; }
+            }
+            byte[] s;
+            synchronized (llega) { s = llega.toByteArray(); }
+            ControlEmisora.registroCat("Buscar velocidad: " + com + " a " + baud + " → " + (s.length == 0 ? "nada" : "«" + verBytes(s, Familia.ICOM) + "»"));
+        }
+        throw new Exception("La emisora no contesta al puerto " + com + " a ninguna velocidad, asegúrese de que la emisora está encendida, está conectada al PC y ha elegido el puerto COM correcto.");
+    }
+    private static long preguntarFrecuenciaCiv(PuertoSerie ps, java.io.ByteArrayOutputStream llega, int dir, long ms) throws Exception {
+        synchronized (llega) { llega.reset(); }
+        ps.escribir(tramaCiv(dir, 0x03));
+        for (long fin = System.currentTimeMillis() + ms; System.currentTimeMillis() < fin; ) {
+            Thread.sleep(25);
+            byte[] s;
+            synchronized (llega) { s = llega.toByteArray(); }
+            long f = frecuenciaCivDe(s, dir);
+            if (f > 0) return f;
+        }
+        return 0;
+    }
+    /** Quiénes han contestado al ordenador (sus direcciones). */
+    private static java.util.List<Integer> contestan(java.io.ByteArrayOutputStream llega) {
+        java.util.List<Integer> l = new java.util.ArrayList<>();
+        byte[] s;
+        synchronized (llega) { s = llega.toByteArray(); }
+        for (byte[] t : tramasCiv(s, null)) if ((t[2] & 0xFF) == 0xE0 && (t[3] & 0xFF) != 0xE0 && !l.contains(t[3] & 0xFF)) l.add(t[3] & 0xFF);
+        return l;
+    }
+
     /** Igual, probando primero «preferida» (la que está elegida en la ventana). */
     static long[] buscarVelocidad(String modelo, String com, int preferida, Consumer<String> avance) throws Exception {
         Perfil pf = perfil(modelo);
         if (pf == null) throw new Exception("la " + modelo + " todavía no se puede conectar sin OmniRig");
         Familia f = pf.fam;
-        PuertoSerie ps = new PuertoSerie();
+        PuertoSerie ps = PuertoSerie.nuevo.call();
         try {
             java.io.ByteArrayOutputStream llega = new java.io.ByteArrayOutputStream();
             ps.alRecibir(b -> { synchronized (llega) { llega.write(b, 0, b.length); } });
@@ -434,15 +532,11 @@ final class RigDirecto implements RigCat {
             for (int v : VELOCIDADES) if (!orden.contains(v)) orden.add(v);
             ControlEmisora.registroCat("Buscar velocidad: " + modelo + " · familia " + f + " · " + pf.bitsParada + " bit(s) de parada · RTS "
                     + pf.rts + " · DTR " + pf.dtr + (f == Familia.ICOM ? String.format(" · CI-V %02Xh", pf.civ) : ""));
+            if (f == Familia.ICOM) return buscarIcom(ps, pf, com, orden, avance);   // 2.49
             for (int baud : orden) {
                 if (avance != null) avance.accept("Probando " + com + " a " + baud + " baudios…");
                 ps.abrir(com, baud, pf.bitsParada, pf.rts, pf.dtr);
                 switch (f) {
-                    case ICOM -> {
-                        Thread.sleep(100);
-                        synchronized (llega) { llega.reset(); }
-                        ps.escribir(tramaCiv(pf.civ, 0x03));
-                    }
                     case YAESU_817 -> {
                         if (pf.ft847) { escribirDespacio(ps, new byte[]{0, 0, 0, 0, 0x00}, pf.retardoByte); Thread.sleep(100); }   // CAT ON
                         Thread.sleep(100);
@@ -471,7 +565,6 @@ final class RigDirecto implements RigCat {
                     Thread.sleep(50);
                     synchronized (llega) { s = llega.toByteArray(); }
                     long fr = switch (f) {
-                        case ICOM -> frecuenciaCivDe(s, pf.civ);
                         case YAESU_817 -> frecuencia817De(s);
                         case YAESU_ESTADO -> frecuenciaEstadoDe(s, pf);
                         case YAESU -> frecuenciaFaDe(new String(s, StandardCharsets.US_ASCII));
@@ -485,10 +578,8 @@ final class RigDirecto implements RigCat {
                 }
                 ControlEmisora.registroCat("Buscar velocidad: " + com + " a " + baud + " → " + (s.length == 0 ? "nada" : "«" + verBytes(s, f) + "»"));
             }
-            String pista = f == Familia.ICOM ? " En el menú CI-V de la emisora, la dirección tiene que ser "
-                    + String.format("%02Xh", pf.civ) + "." : "";
             throw new Exception("La emisora no contesta al puerto " + com + " a ninguna velocidad, asegúrese de que la emisora está encendida, "
-                    + "está conectada al PC y ha elegido el puerto COM correcto." + pista);
+                    + "está conectada al PC y ha elegido el puerto COM correcto.");
         } finally {
             ps.close();
         }
@@ -496,7 +587,9 @@ final class RigDirecto implements RigCat {
 
     // ---------------- 2.47: ¿quién hay en este puerto? («Buscar mi emisora»)
     /** Una emisora encontrada: puerto, velocidad, lo que contesta a «ID;», su modelo de la lista (null = no se conoce) y su frecuencia (0 = no leída). */
-    record Encontrada(String com, int baudios, String id, String modelo, long frecuencia) { }
+    record Encontrada(String com, int baudios, String id, String modelo, long frecuencia, int civ) {      // 2.49: civ = dirección de las Icom (0 = no es una Icom)
+        Encontrada(String com, int baudios, String id, String modelo, long frecuencia) { this(com, baudios, id, modelo, frecuencia, 0); }
+    }
 
     /** Modelo de la lista según el número que da la emisora al preguntarle «ID;» (manuales CAT de Yaesu y Kenwood, y Hamlib). null = no se conoce. */
     static String modeloPorId(String id) {
@@ -523,7 +616,9 @@ final class RigDirecto implements RigCat {
             case "023" -> "Kenwood TS-590SG";
             case "024" -> "Kenwood TS-890S";
             case "001" -> "Kenwood TS-940S";
+            case "004" -> "Kenwood TS-440S";
             case "006" -> "Kenwood TS-140S";
+            case "007" -> "Kenwood TS-790";
             case "008", "012" -> "Kenwood TS-950S / TS-950SDX";
             case "009" -> "Kenwood TS-850";
             case "010" -> "Kenwood TS-450S";
@@ -533,8 +628,12 @@ final class RigDirecto implements RigCat {
         };
     }
 
-    /** ¿Este modelo dice quién es al preguntarle? (las Yaesu nuevas y las Kenwood; las Icom y las Yaesu antiguas, no). */
-    static boolean seReconoce(String modelo) { return modelo != null && (modelo.startsWith("Kenwood") || esYaesuTexto(modelo)); }
+    /** ¿Este modelo dice quién es al preguntarle? (las Yaesu nuevas, las Kenwood y, 2.49, las Icom que no son muy antiguas; las demás Yaesu, no). */
+    static boolean seReconoce(String modelo) {
+        if (modelo == null) return false;
+        if (modelo.startsWith("Icom")) { Perfil p = perfil(modelo); return p != null && p.leeTxIcom; }
+        return modelo.startsWith("Kenwood") || esYaesuTexto(modelo);
+    }
 
     /**
      * Pregunta «ID;» en un puerto a cada velocidad hasta que contesta alguien. Solo lee: no le cambia nada a la emisora.
@@ -543,6 +642,25 @@ final class RigDirecto implements RigCat {
     static Encontrada quienHay(PuertoSerie ps, String com, boolean enhanced, java.util.function.BooleanSupplier seguir, Consumer<String> avance) throws Exception {
         java.io.ByteArrayOutputStream llega = new java.io.ByteArrayOutputStream();
         ps.alRecibir(b -> { synchronized (llega) { llega.write(b, 0, b.length); } });
+        // 2.49: primero, ¿es una Icom? Con las líneas RTS y DTR apagadas: en algunas, esas líneas las ponen a transmitir
+        if (!enhanced) for (int baud : new int[]{19200, 9600, 115200, 4800, 38400, 57600}) {
+            if (!seguir.getAsBoolean()) return null;
+            avance.accept(com + " a " + baud + " baudios (Icom)…");
+            ps.abrir(com, baud, 1, 2, false);
+            Thread.sleep(80);
+            synchronized (llega) { llega.reset(); }
+            ps.escribir(tramaCiv(0x00, 0x19, 0x00));
+            Thread.sleep(baud < 9600 ? 320 : 240);
+            byte[] s;
+            synchronized (llega) { s = llega.toByteArray(); }
+            for (byte[] t : tramasCiv(s, null)) {
+                if ((t[2] & 0xFF) != 0xE0 || (t[3] & 0xFF) == 0xE0) continue;
+                int dir = t[3] & 0xFF, quien = (t[4] & 0xFF) == 0x19 ? t[t.length - 2] & 0xFF : dir;
+                Encontrada e = new Encontrada(com, baud, String.format("CI-V %02Xh", quien), modeloPorCiv(quien), preguntarFrecuenciaCiv(ps, llega, dir, 420), dir);
+                ControlEmisora.registroCat("Buscar mi emisora: " + e);
+                return e;
+            }
+        }
         // Primero las de fábrica: las Yaesu, 38400 o 4800; las Kenwood, 57600, 9600 o 115200
         for (int baud : enhanced ? new int[]{38400, 4800, 9600, 19200, 115200, 57600} : new int[]{57600, 9600, 38400, 4800, 115200, 19200}) {
             if (!seguir.getAsBoolean()) return null;
@@ -670,6 +788,7 @@ final class RigDirecto implements RigCat {
                 int v = vuelta++;
                 switch (fam) {
                     case ICOM -> {
+                        if (!suyaContesta && v > 0) { vueltasSinElla++; escribirBytes(tramaCiv(0x00, 0x19, 0x00)); Thread.sleep(90); }   // 2.49: «¿quién eres?», a cualquier dirección
                         escribirBytes(tramaCiv(pf.civ, 0x03));
                         Thread.sleep(40);
                         escribirBytes(tramaCiv(pf.civ, 0x04));
@@ -1122,10 +1241,45 @@ final class RigDirecto implements RigCat {
         return l;
     }
 
+    // ---------------- 2.49: una Icom con la dirección CI-V cambiada en su menú se encuentra sola ----------------
+    private volatile boolean suyaContesta = false;
+    private int vueltasSinElla = 0, civFabrica = 0;
+    private java.util.function.IntConsumer alHallarCiv;
+
+    /**
+     * Contesta una desde otra dirección, y la nuestra no dice nada. «quien»: lo que ha dicho de sí misma (su número es la dirección de fábrica de su modelo,
+     * aunque se haya cambiado); -1 = es de las antiguas, que no lo saben decir. Si es la que se busca, se queda con esa dirección; si es otra emisora, no (false).
+     */
+    private boolean otraDireccion(int de, int quien) {
+        if (vueltasSinElla < 1) return false;
+        boolean esElla = quien == civFabrica || tipo.startsWith("G90") || tipo.startsWith("X") || quien == -1 && !direccionesCiv(false).contains(de);
+        ControlEmisora.registroCat(String.format("CI-V: no contesta en %02Xh; contesta en %02Xh (%s)%s", pf.civ, de, quien < 0 ? "no dice cuál es" : String.format("dice que es %02Xh", quien), esElla ? ": se usa esa" : ": es otra emisora"));
+        if (!esElla) { vueltasSinElla = -30; return false; }      // no se apunta en cada vuelta
+        pf.civ = de;
+        suyaContesta = true;
+        if (alHallarCiv != null) alHallarCiv.accept(de);
+        return true;
+    }
+
+    /** Las direcciones de fábrica de todas las que se conocen (o solo las de las antiguas). */
+    static java.util.List<Integer> direccionesCiv(boolean soloAntiguas) {
+        java.util.List<Integer> l = new java.util.ArrayList<>();
+        for (Object[] f : ICOM) if (!l.contains((Integer) f[1]) && !(soloAntiguas && (Boolean) f[3])) l.add((Integer) f[1]);
+        return l;
+    }
+    /** El modelo de Icom que lleva de fábrica esa dirección (null = no se conoce). En las que comparten número con una Xiegu, la Icom. */
+    static String modeloPorCiv(int dir) {
+        for (Object[] f : ICOM) if ((Integer) f[1] == dir && !((String) f[0]).matches("G90|X\\d.*")) return "Icom " + f[0];
+        return null;
+    }
+
     private void leerCiv(byte[] t) {
         int a = t[2] & 0xFF, de = t[3] & 0xFF, cmd = t[4] & 0xFF;
         if (de == 0xE0) return;              // es lo que hemos mandado nosotros (eco del cable CI-V)
         if (a != 0xE0 && a != 0x00) return;  // no es para el ordenador
+        if (de == pf.civ) { if (a == 0xE0) suyaContesta = true; }
+        else if (suyaContesta) return;       // 2.49: hay otra emisora en el mismo cable
+        else if (a == 0xE0 && !otraDireccion(de, cmd == 0x19 ? t[t.length - 2] & 0xFF : -1)) return;
         ultimaRespuestaMs = System.currentTimeMillis();
         int datos = t.length - 6;            // FE FE a de orden [datos] FD
         try {
@@ -1301,6 +1455,14 @@ final class RigDirecto implements RigCat {
 
     private void civ(int... datos) { escribirBytes(tramaCiv(pf.civ, datos)); }
 
+    /** 2.49: Icom con el cable lento (las antiguas, a 1200): va todo por un solo hilo, así que no se habla mientras ella contesta. */
+    private long cableLibreMs = 0;
+    private synchronized void esperarCable(int cuantos) throws InterruptedException {
+        long falta = cableLibreMs - System.currentTimeMillis();
+        if (falta > 0) Thread.sleep(falta);
+        cableLibreMs = System.currentTimeMillis() + (cuantos + 12) * 10_000L / velocidad + 30;
+    }
+
     /** Yaesu de 5 bytes: orden (los 4 primeros son datos y el último la orden). */
     private int cinco(int b0, int b1, int b2, int b3, int orden) {
         // 2.49: las todo modo contestan un byte cuando han acabado (00 hecho, F0 ya estaba así): se espera a ese byte, como hace Hamlib.
@@ -1333,6 +1495,7 @@ final class RigDirecto implements RigCat {
 
     private void escribirBytes(byte[] b) {
         try {
+            if (fam == Familia.ICOM && velocidad > 0 && velocidad < 9600) esperarCable(b.length);
             ultimaEscrituraMs = System.currentTimeMillis();
             if (pf.retardoByte > 0 && b.length > 1) {
                 for (byte x : b) { puerto.escribir(new byte[]{x}); Thread.sleep(pf.retardoByte); }
