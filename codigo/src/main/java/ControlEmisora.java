@@ -3255,6 +3255,56 @@ public class ControlEmisora {
         t.start();
     }
 
+    // ============= 2.49: LOS FILTROS DE CADA BANDA Y EL WIDTH CLAVADO DE LA FT-891 =============
+    final FiltrosBanda filtrosBanda = new FiltrosBanda(this);
+    String bandaDe(long hz) { return app.bandaPorFrecuencia(hz); }
+    private static int modoCat(RigCat rig) { try { return rig.getInt("Mode"); } catch (Exception e) { return 0; } }
+
+    void filtrosPuestos(String banda) {
+        SwingUtilities.invokeLater(() -> {
+            if (lblCtrlEstado == null) return;
+            lblCtrlEstado.setForeground(new Color(140, 230, 140));
+            lblCtrlEstado.setText("✓ " + banda + ": tus filtros, como los dejaste");
+        });
+    }
+
+    private boolean avisoAnchoPuesto = false;
+    /** El WIDTH no hace caso ni a la segunda: es un fallo de la propia FT-891, y se arregla pulsando A/B dos veces. */
+    void anchoClavado(String pedido) {
+        registroCat("WIDTH: la emisora no hace caso (se pidió SH0" + pedido + ")");
+        SwingUtilities.invokeLater(() -> {
+            if (avisoAnchoPuesto || !app.catConectado || modoSinAncho()) return;
+            avisoAnchoPuesto = true;
+            try {
+                Object[] op = {"Arreglarlo", "Ahora no"};
+                int r = JOptionPane.showOptionDialog(app, "<html><div style='width:330px'>Es un fallo de la propia emisora: a veces, después de cambiarlo muchas veces seguidas, "
+                        + "deja de hacer caso.<br><br>Bitácora 26 puede arreglarlo: pulsa <b>A/B dos veces</b> por ti y se queda donde estaba.</div></html>",
+                        "El WIDTH no responde", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, op, op[0]);
+                if (r != 0 || !app.catConectado) return;
+                if (transmiteEnPantalla()) { avisoCtrl("Está transmitiendo: vuelve a mover el WIDTH cuando acabe"); return; }
+                enviarOrden("A/B dos veces, para arreglar el WIDTH", rig -> {
+                    filtrosBanda.arreglando(pedido);
+                    registroCat("WIDTH: SV; dos veces");
+                    rig.orden("SV;");
+                    dormirUnPoco(350);
+                    rig.orden("SV;");
+                    dormirUnPoco(350);
+                    rig.orden("SH0" + pedido + ";");
+                });
+            } finally { avisoAnchoPuesto = false; }
+        });
+    }
+    private static void dormirUnPoco(int ms) { try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } }
+
+    void anchoArreglado(boolean si) {
+        registroCat("WIDTH: " + (si ? "arreglado" : "sigue sin hacer caso"));
+        SwingUtilities.invokeLater(() -> {
+            if (lblCtrlEstado == null) return;
+            if (si) { lblCtrlEstado.setForeground(new Color(140, 230, 140)); lblCtrlEstado.setText("✓ Arreglado: el WIDTH vuelve a moverse"); }
+            else avisoCtrl("El WIDTH sigue sin hacer caso: apaga la emisora y vuelve a encenderla");
+        });
+    }
+
     /** 2.49: los menús de la emisora (FT-891): lo que tiene puesto y lo que falta por preguntar. La ventana es VentanaMenus. */
     final MenusEmisora menus = new MenusEmisora();
 
@@ -3574,6 +3624,8 @@ public class ControlEmisora {
             String carga = r.substring(2);
             if (prefijo.equals("AC")) { ultimoAc = carga; ultimoAcMs = System.currentTimeMillis(); }   // 2.04: ACOPLAR
             if (prefijo.equals("EX")) menus.llega(r);   // 2.49
+            java.util.List<String> poner = filtrosBanda.llega(r);   // 2.49: filtros de cada banda
+            if (poner != null) for (String o : poner) { registroCat("Filtros de la banda: " + o); ordenesCat.add(rig -> rig.orden(o)); }
             if (prefijo.equals("PC")) {
                 String d = carga.replaceAll("[^0-9]", "");
                 if (!d.isEmpty() && d.length() <= 3) { ultimaPotencia = Integer.parseInt(d); ultimaPotenciaMs = System.currentTimeMillis(); }
@@ -3680,6 +3732,7 @@ public class ControlEmisora {
                 }
                 trafico = 0;
                 menus.olvidar(emisoraActiva() == null ? "" : emisoraActiva().modelo);   // 2.49: conexión nueva: los menús se vuelven a leer
+                filtrosBanda.empezar(emisoraActiva());
                 String tipo = "?", estado = "?";
                 try { tipo = rig.getTexto("RigType"); } catch (Exception ignored) { }
                 try { estado = rig.getTexto("StatusStr"); } catch (Exception ignored) { }
@@ -3769,6 +3822,15 @@ public class ControlEmisora {
                     }
                     esperaMax = 1500;
                     if (ahora - ultimoEnvio < 50) { Thread.sleep(tipoMed > 0 ? 5 : 15); continue; }   // sin saturar el cable
+                    String preguntaFiltros = tx || txPedidoSend ? null : filtrosBanda.siguiente(ahora, ultimaFreqCatHz, modoCat(rig));   // 2.49
+                    if (preguntaFiltros != null) {
+                        consultasPendientes = 1;
+                        ultimoEnvio = ahora;
+                        registroCatTrafico("Rig " + numeroRig + " <- " + preguntaFiltros);
+                        if (directo != null) consultarEmisora(rig, preguntaFiltros);
+                        else for (String una : preguntaFiltros.split("(?<=;)")) { consultarEmisora(rig, una); Thread.sleep(120); }   // por OmniRig, de una en una
+                        continue;
+                    }
                     String pm = tx ? null : menus.siguiente(directo == null ? 1 : 4, ahora);   // 2.49: con su ventana abierta, los menús (en tandas de 4)
                     if (pm != null) {
                         consultasPendientes = 1;
@@ -4320,6 +4382,7 @@ public class ControlEmisora {
                     boolean estrecho = hz <= (cw ? 500 : 1800);
                     ordenDirecta("WIDTH " + hzTexto(hz), "NA0" + (estrecho ? 1 : 0) + ";");
                     ordenDirecta("WIDTH " + hzTexto(hz), String.format("SH01%02d;", idx + 1));
+                    filtrosBanda.anchoMandado(String.format("1%02d", idx + 1));   // 2.49: a ver si hace caso
                 } else {
                     ordenDirecta("SHIFT " + textoShift(hz), String.format("IS0%d%s%04d;", hz == 0 ? 0 : 1, hz < 0 ? "-" : "+", Math.abs(hz)));
                 }
