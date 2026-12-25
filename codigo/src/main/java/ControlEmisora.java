@@ -2951,21 +2951,15 @@ public class ControlEmisora {
 
         if (es991) lectoresEmisora.put("FA", this::respuestaFaFt891);   // VFO A/B como en la FT-891 (no tiene VS)
         // ACOPLAR y, a su lado, el aviso de que está en pruebas
-        JLabel nota = new JLabel("<html>EN PRUEBAS: si algo no responde, avísanos.</html>");
+        JLabel nota = new JLabel("EN PRUEBAS: si algo no responde, avísanos.");
         nota.setToolTipText("Los mandos de la " + corto + " están hechos según el manual de Yaesu, sin haberla probado: si alguno no responde, avísanos");
         nota.setFont(new Font("Arial", Font.PLAIN, 10));
         nota.setForeground(new Color(143, 166, 200));
-        JPanel ultima = new JPanel(new GridLayout(1, 2, 8, 0));
+        JPanel ultima = new JPanel(new BorderLayout());   // 2.49: ACOPLAR va en la fila de REPETIR CQ, y aquí solo el aviso
         ultima.setOpaque(false);
-        if (acopladorInterno(modelo) != null) {
-            JButton ac = botonAcoplar(modelo, "ACOPLAR  (a " + POTENCIA_ACOPLAR + " W)");
-            ac.setMargin(new Insets(3, 0, 3, 0));
-            ac.setFont(new Font("Arial", Font.BOLD, 10));
-            ultima.add(ac);
-        }
         ultima.add(nota);
         for (JComponent c : new JComponent[]{mandos, (JComponent) Box.createVerticalStrut(3), filtro, (JComponent) Box.createVerticalStrut(4), funciones,
-                (JComponent) Box.createVerticalStrut(4), filaMensajes(), (JComponent) Box.createVerticalStrut(4), filaExtras(true), (JComponent) Box.createVerticalStrut(4), ultima}) {
+                (JComponent) Box.createVerticalStrut(4), filaMensajes(), (JComponent) Box.createVerticalStrut(4), filaExtras(true, acopladorInterno(modelo) == null ? null : botonAcoplar(modelo, "ACOPLAR")), (JComponent) Box.createVerticalStrut(2), ultima}) {
             c.setAlignmentX(Component.LEFT_ALIGNMENT);
             c.setMaximumSize(new Dimension(Integer.MAX_VALUE, c.getPreferredSize().height));
             p.add(c);
@@ -4099,7 +4093,7 @@ public class ControlEmisora {
     private JButton btnRepetirCq, btnPausaCq;
 
     /** Debajo de los mensajes de voz: REPETIR CQ y su pausa y, si tenemos los de su modelo, los menús de la emisora. */
-    private JPanel filaExtras(boolean voz) {
+    private JPanel filaExtras(boolean voz, JButton otro) {
         JPanel f = new JPanel(new GridBagLayout());
         f.setOpaque(false);
         java.util.List<JComponent> l = new ArrayList<>();
@@ -4133,6 +4127,7 @@ public class ControlEmisora {
             b.addActionListener(e -> VentanaMenus.abrir(app));
             l.add(b); peso.add(1.1);
         }
+        if (otro != null) { l.add(otro); peso.add(1.1); }
         GridBagConstraints g = new GridBagConstraints();
         g.fill = GridBagConstraints.BOTH;
         for (int i = 0; i < l.size(); i++) {
@@ -5266,11 +5261,11 @@ public class ControlEmisora {
         JComponent[] bloques = es891
                 ? new JComponent[]{mandos, (JComponent) Box.createVerticalStrut(2), filtro, (JComponent) Box.createVerticalStrut(3), funciones,
                 (JComponent) Box.createVerticalStrut(3), filaMensajes(),   // 2.47: mensajes de voz
-                (JComponent) Box.createVerticalStrut(3), filaExtras(true)}   // 2.49
+                (JComponent) Box.createVerticalStrut(3), filaExtras(true, null)}   // 2.49
                 : ts870 ? new JComponent[]{mandos,
                 (JComponent) Box.createVerticalStrut(5), rotuloSeccion("FILTRO DSP"), (JComponent) Box.createVerticalStrut(2), filtro,
                 (JComponent) Box.createVerticalStrut(5), rotuloSeccion("FUNCIONES"), (JComponent) Box.createVerticalStrut(2), funciones,
-                (JComponent) Box.createVerticalStrut(4), filaExtras(true)}   // 2.49
+                (JComponent) Box.createVerticalStrut(4), filaExtras(true, null)}   // 2.49
                 : new JComponent[]{mandos,
                 (JComponent) Box.createVerticalStrut(5), rotuloSeccion("FILTRO DSP"), (JComponent) Box.createVerticalStrut(2), filtro,
                 (JComponent) Box.createVerticalStrut(5), rotuloSeccion("FUNCIONES"), (JComponent) Box.createVerticalStrut(2), funciones};
