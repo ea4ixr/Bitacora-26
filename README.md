@@ -32,7 +32,7 @@ También puedes ver todas las versiones y sus novedades en [Descargas](https://g
 - La hora se guarda siempre en **UTC**. Puedes elegir verla en UTC o en hora local.
 - Busca los datos del corresponsal en **QRZ.com** con tu propia cuenta (para ver todos los datos, QRZ.com pide su suscripción *XML Logbook Data*, que es de pago). En CB nunca se consulta QRZ.com.
 - Muestra la estación en un **mapa** (mapa de © colaboradores de OpenStreetMap), junto con la bandera del país.
-- Permite **importar y exportar ficheros ADIF** (`.adi`) para pasarlos a otros programas.
+- Permite **importar y exportar ficheros ADIF** (`.adi`) para pasarlos a otros programas: todo, por días o solo los contactos que marques.
 - Permite **varios operadores** en el mismo ordenador, cada uno con su contraseña y su log.
 - Permite **unificar tus logs** aunque utilices la aplicación en distintos ordenadores: no perderás ningún contacto.
 
@@ -106,9 +106,9 @@ También puedes ver todas las versiones y sus novedades en [Descargas](https://g
 | Necesario | Para qué |
 |---|---|
 | Windows 10 u 11 de 64 bits | Siempre |
-| [OmniRig](https://www.dxatlas.com/omnirig/) | Solo si quieres conectar la emisora (CAT) |
+| [OmniRig](https://www.dxatlas.com/omnirig/) | Solo si tu emisora no se puede conectar con su propio cable ([mira la tuya](https://bitacora26.es/emisoras.html)) |
 | Receptor RTL-SDR | Solo si quieres usar la cascada |
-| [WSJT-X](https://wsjt.sourceforge.io/wsjtx.html) | Solo para FT8 / FT4 |
+| [WSJT-X](https://wsjt.sourceforge.io/wsjtx.html) | Solo si lo prefieres: FT8 y FT4 ya van dentro |
 
 ---
 
@@ -141,7 +141,10 @@ Tus contactos y tu configuración se guardan en **Documentos\Libro de Guardia**.
 No, es gratuito.
 
 **¿Puedo usar WSJT-X y Bitácora 26 a la vez con la misma emisora?**
-Sí. Los dos tienen que usar el mismo OmniRig. Se elige en *Configurar Emisoras* (OmniRig 1).
+Sí. Enciéndelo en *Mi Estación → Compartir la emisora*: la ventana te dice qué poner en WSJT-X.
+
+**¿Qué emisoras se pueden conectar?**
+109 modelos de Yaesu, Kenwood, Icom, Elecraft, Xiegu y otras. En [Emisoras compatibles](https://bitacora26.es/emisoras.html) eliges la tuya y ves qué puedes hacer con ella.
 
 **¿Dónde están mis datos?**
 En **Documentos\Libro de Guardia**. Haz copia de esa carpeta de vez en cuando.
