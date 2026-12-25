@@ -1680,7 +1680,9 @@ public class ControlEmisora {
             }
             if (tgDirecta.isSelected()) {
                 nota.setText("<html>Conexión directa: Bitácora 26 habla con la emisora por su cable, sin OmniRig."
-                        + "<br>Ningún otro programa puede tener abierto ese puerto a la vez." + lineaPruebas + "</html>");
+                        + "<br>Ningún otro programa puede tener abierto ese puerto a la vez."
+                        + (!RigDirecto.todoModo(m) ? "" : m.contains("817") ? "<br>En la emisora: menú 14 (CAT RATE), con la misma velocidad que aquí."      // 2.49
+                        : "<br>En la emisora: menú 019 (CAT RATE), con la misma velocidad que aquí, y menú 020 (CAT/LIN/TUN), en CAT.") + lineaPruebas + "</html>");
                 return;
             }
             boolean sinMandos = RigDirecto.esYaesuViejo(m);
@@ -3411,9 +3413,10 @@ public class ControlEmisora {
     volatile MedidoresEmisora medidores;
     PantallaVfo pantallaVfo;
 
-    /** Medidores que se pueden leer (solo con conexión directa): 0 ninguno, 1 Yaesu de órdenes de texto, 2 Kenwood TS-870. */
+    /** Medidores que se pueden leer (solo con conexión directa): 0 ninguno, 1 Yaesu de órdenes de texto, 2 Kenwood TS-870, 3 Yaesu todo modo. */
     static int tipoMedidores(EmisoraConfig e) {
         if (e == null || !e.directa() || e.red()) return 0;
+        if (RigDirecto.todoModo(e.modelo)) return 3;   // 2.49
         if (e.modelo.contains("TS-870")) return 2;
         for (String m : new String[]{"FT-891", "991", "FT-710", "FTDX10", "FTX-1"}) if (e.modelo.contains(m)) return 1;   // FTDX10 incluye FTDX101
         return 0;
@@ -3776,6 +3779,13 @@ public class ControlEmisora {
                         registroCat("Rig " + numeroRig + " según OmniRig: modelo=" + t + " · estado=" + e + " · frecuencia=" + f);
                     }
                     if (directo != null && directo.barriendo()) { consultasPendientes = 0; Thread.sleep(30); continue; }   // 2.49
+                    if (tipoMed == 3) {   // 2.49: a las todo modo les pregunta la conexión directa; aquí solo se enseña
+                        emisoraTransmitiendo = directo.transmite();
+                        medidores.transmite(emisoraTransmitiendo);
+                        todoModo.medir(directo, medidores, emisoraTransmitiendo);
+                        Thread.sleep(35);
+                        continue;
+                    }
                     if (!leerMandosDeEmisora()) { Thread.sleep(300); continue; }
                     if ((slPotencias891 != null || lblPwr991 != null) && ahora - ultimoGrupoPotenciaMs > 1000) {   // 2.33
                         ultimoGrupoPotenciaMs = ahora;
@@ -5136,6 +5146,7 @@ public class ControlEmisora {
         panelFtx1 = activaPanel != null && activaPanel.modelo.contains("FTX-1");
         panelModelo = activaPanel == null ? "" : activaPanel.modelo;
         panelKenwoodNuevo = esKenwoodNuevo(panelModelo);
+        if (YaesuTodoModo.vale(activaPanel)) return todoModo.crear(activaPanel);   // 2.49
         if (activaPanel != null && !activaPanel.conMandos()) {
             // Emisoras cuyo CAT no tiene órdenes para volumen, filtros... (FT-857 u otras): solo un aviso
             JPanel aviso = new JPanel(new BorderLayout());
@@ -5144,7 +5155,8 @@ public class ControlEmisora {
             JLabel txt = new JLabel("<html><div style='text-align:center;width:330px'>" + activaPanel.modelo + "<br><br>"
                     + "El CAT de esta emisora solo permite controlar desde el ordenador<br>"
                     + "la frecuencia, el modo, el VFO, el SPLIT y el RIT.<br><br>"
-                    + "Volumen, potencia, filtros y demás se manejan en la propia emisora.</div></html>");
+                    + "Volumen, potencia, filtros y demás se manejan en la propia emisora."
+                    + (RigDirecto.todoModo(activaPanel.modelo) ? "<br><br>Con la conexión directa (sin OmniRig) tendrás además la señal,<br>los repetidores y los subtonos." : "") + "</div></html>");
             txt.setFont(new Font("Arial", Font.BOLD, 13));
             txt.setForeground(app.TEMA_TEXTO);
             txt.setHorizontalAlignment(SwingConstants.CENTER);
@@ -5431,7 +5443,7 @@ public class ControlEmisora {
     }
 
     /** Pestaña con muchos mandos: si la ventana es baja, se puede desplazar hacia abajo. */
-    private static JPanel conBarra(JPanel p) {
+    static JPanel conBarra(JPanel p) {
         JPanel envoltura = new JPanel(new BorderLayout());
         envoltura.setOpaque(false);
         JPanel ajustable = new PanelAnchoVentana();
@@ -6591,6 +6603,7 @@ public class ControlEmisora {
             ultimoCatVisto = app.catConectado;
             if (!reconectandoCat) rehacerPestanasEmisora();   // las pestañas de emisora solo con el CAT conectado
             for (JComponent c : controlesSoloCat) c.setEnabled(app.catConectado);
+            todoModo.habilitar(app.catConectado);
             if (!app.catConectado) {
                 lblCtrlEstado.setText(" ");
                 otraHz = 0;
@@ -6957,6 +6970,7 @@ public class ControlEmisora {
 
     /** Crea el panel de la cascada (oculto hasta que se pulsa el botón "Cascada"). */
     final Barrido barrido = new Barrido(this);   // 2.49
+    final YaesuTodoModo todoModo = new YaesuTodoModo(this);   // 2.49: la pestaña de las FT-817, 818, 857 y 897
     LibroGuardiaUI.PanelCascada crearCascada() {
         panelCascada = new LibroGuardiaUI.PanelCascada();
         panelCascada.barrido = barrido;

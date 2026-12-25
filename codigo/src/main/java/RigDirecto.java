@@ -256,6 +256,9 @@ final class RigDirecto implements RigCat {
         return f == Familia.YAESU_817 || f == Familia.YAESU_ESTADO;
     }
 
+    /** 2.49: las Yaesu todo modo con pestaña propia (YaesuTodoModo): FT-817, 818, 857 y 897. La FT-847 habla distinto. */
+    static boolean todoModo(String m) { Perfil p = perfil(m); return p != null && p.fam == Familia.YAESU_817 && !p.ft847; }
+
     /** Dirección CI-V de fábrica (Icom y Xiegu). */
     static int direccionCiv(String m) { Perfil p = perfil(m); return p != null && p.fam == Familia.ICOM ? p.civ : 0x94; }
 
@@ -673,7 +676,10 @@ final class RigDirecto implements RigCat {
                         if (pf.leeTxIcom && v % 2 == 0) { Thread.sleep(40); escribirBytes(tramaCiv(pf.civ, 0x1C, 0x00)); }
                         Thread.sleep(200);
                     }
-                    case YAESU_817 -> { preguntar817(pf.txLectura > 0 && v % 2 == 0); mirarNovedad(); Thread.sleep(200); }
+                    case YAESU_817 -> {
+                        if (pf.ft847) { preguntar817(pf.txLectura > 0 && v % 2 == 0); mirarNovedad(); Thread.sleep(200); }
+                        else rondaTodoModo(v);   // 2.49
+                    }
                     case YAESU_ESTADO -> { preguntarEstado(); mirarNovedad(); Thread.sleep(250); }
                     case YAESU -> {
                         escribir("IF;");
@@ -723,6 +729,7 @@ final class RigDirecto implements RigCat {
                 if (f > 0) {
                     freq = f * 10;
                     int c = r[r.length - 1] & 0xFF;
+                    if (!pf.ft847) modoByte = c;
                     int m = modo817(pf.ft847 ? c : c & 0x7F);
                     if (m != 0) modo = m;
                     ultimaRespuestaMs = System.currentTimeMillis();
@@ -738,6 +745,67 @@ final class RigDirecto implements RigCat {
                 }
             }
         }
+    }
+
+    // ---------------- 2.49: FT-817, 818, 857 y 897 (con pestaña propia) ----------------
+    /** Lo último que ha dicho cada una: E7 (señal), F7 (transmisión) y el modo tal cual (-1 = nada todavía). «estadoMs»: cuándo llegó la última medida. */
+    volatile int estadoRx = -1, estadoTx = -1, modoByte = -1;
+    volatile long estadoMs = 0;
+    /** Órdenes que esperan su turno: van antes que las preguntas de siempre. */
+    private final java.util.concurrent.atomic.AtomicInteger enEspera = new java.util.concurrent.atomic.AtomicInteger();
+    private int sinAcuse = 0;
+
+    boolean transmite() { return tx; }
+    boolean vfoEsB() { return vfoB; }
+
+    /** Una vuelta: frecuencia y modo; si transmite, y la señal (al transmitir, la potencia y el aviso de ROE alta). */
+    private void rondaTodoModo(int v) throws InterruptedException {
+        if (!tx || v % 4 == 0) preguntar817(false);
+        if ((tx || v % 2 == 0) && enEspera.get() == 0) {
+            int b = unByte(0xF7);
+            boolean t = b >= 0 && (pf.txLectura == 1 ? b != 0xFF : (b & 0x80) == 0);   // FT-817: FF = recepción; las demás, bit 7 a 0 = transmite
+            if (b >= 0 && t != tx) {      // se le pregunta otra vez: un acuse de recibo atrasado (00) parecería que transmite
+                int otra = unByte(0xF7);
+                if (otra < 0 || t != (pf.txLectura == 1 ? otra != 0xFF : (otra & 0x80) == 0)) b = -1; else b = otra;
+            }
+            if (b >= 0) { tx = t; if (t) { estadoTx = b; estadoMs = System.currentTimeMillis(); } }
+        }
+        if (!tx && enEspera.get() == 0) {
+            int b = unByte(0xE7);
+            if (b >= 0) { estadoRx = b; estadoMs = System.currentTimeMillis(); }
+        }
+        mirarNovedad();
+        Thread.sleep(50);
+    }
+
+    /** Pregunta que se contesta con un solo byte; -1 = no ha contestado. */
+    private int unByte(int orden) throws InterruptedException {
+        synchronized (cerrojoViejo) {
+            synchronized (bytes) { bytes.reset(); }
+            escribirBytes(new byte[]{0, 0, 0, 0, (byte) orden});
+            byte[] r = llegan(1, 300);
+            return r.length == 0 ? -1 : r[r.length - 1] & 0xFF;
+        }
+    }
+
+    /** Espera a que lleguen esos bytes, sin dormir de más. */
+    private byte[] llegan(int cuantos, int msMax) throws InterruptedException {
+        long fin = System.currentTimeMillis() + msMax;
+        synchronized (bytes) {
+            for (long q; bytes.size() < cuantos && (q = fin - System.currentTimeMillis()) > 0; ) bytes.wait(q);
+            return bytes.toByteArray();
+        }
+    }
+
+    /**
+     * Las órdenes de la pestaña de las todo modo: bloqueo (00, 80), modo (07), repetidor (09, F9) y subtono (0A, 0B, 0C).
+     * Solo esas. Las que tocan la memoria interna de la emisora (BB, BC) o la borran entera (BE) no se mandan nunca.
+     * Devuelve lo que contesta: 00 = hecho, F0 = ya estaba así, -1 = nada.
+     */
+    int ordenTodoModo(int b0, int b1, int b2, int b3, int orden) {
+        if (fam != Familia.YAESU_817 || pf.ft847 || !java.util.Set.of(0x00, 0x80, 0x07, 0x09, 0xF9, 0x0A, 0x0B, 0x0C).contains(orden))
+            throw new IllegalArgumentException(String.format("orden %02X no permitida", orden));
+        return cinco(b0, b1, b2, b3, orden);
     }
 
     /** Yaesu de estado: pide el bloque (orden 10) y lee frecuencia y modo. */
@@ -867,7 +935,7 @@ final class RigDirecto implements RigCat {
             for (int i = 0; i < lista.length; i++) {
                 if (dejarBarrido || parar) return "Parado";
                 irPara(lista[i]);
-                Thread.sleep(i == 0 ? 150 : switch (fam) { case YAESU, KENWOOD -> 32; case ICOM -> 45; default -> 20; });
+                Thread.sleep(i == 0 ? 150 : switch (fam) { case YAESU, KENWOOD -> 32; default -> 45; });
                 int v = medirS(i);
                 if (tx) return "Has pulsado el PTT";
                 if (v < 0) { if (++fallos >= 4) return "La emisora no dice la señal"; } else fallos = 0;
@@ -913,15 +981,11 @@ final class RigDirecto implements RigCat {
     private int medirS(int turno) throws InterruptedException {
         if (fam == Familia.YAESU_817) synchronized (cerrojoViejo) {
             if (turno % 6 == 5) {
-                synchronized (bytes) { bytes.reset(); }
-                escribirBytes(new byte[]{0, 0, 0, 0, (byte) 0xF7});
-                byte[] t = esperarBytes(1, 200);
-                if (t.length >= 1) tx = pf.txLectura == 1 ? (t[t.length - 1] & 0xFF) != 0xFF : (t[t.length - 1] & 0x80) == 0;
+                int t = unByte(0xF7);
+                if (t >= 0) tx = pf.txLectura == 1 ? t != 0xFF : (t & 0x80) == 0;
             }
-            synchronized (bytes) { bytes.reset(); }
-            escribirBytes(new byte[]{0, 0, 0, 0, (byte) 0xE7});
-            byte[] r = esperarBytes(1, 200);
-            return r.length < 1 ? -1 : r[r.length - 1] & 15;
+            int r = unByte(0xE7);
+            return r < 0 ? -1 : r & 15;
         }
         for (int k = 0; k < 2; k++) synchronized (medida) {
             medidaS = -1;
@@ -1011,6 +1075,7 @@ final class RigDirecto implements RigCat {
             synchronized (bytes) {
                 bytes.write(b, 0, b.length);
                 if (bytes.size() > 4000) bytes.reset();
+                bytes.notifyAll();
             }
             return;
         }
@@ -1237,11 +1302,23 @@ final class RigDirecto implements RigCat {
     private void civ(int... datos) { escribirBytes(tramaCiv(pf.civ, datos)); }
 
     /** Yaesu de 5 bytes: orden (los 4 primeros son datos y el último la orden). */
-    private void cinco(int b0, int b1, int b2, int b3, int orden) {
-        synchronized (cerrojoViejo) {
-            escribirBytes(new byte[]{(byte) b0, (byte) b1, (byte) b2, (byte) b3, (byte) orden});
-            try { Thread.sleep(60); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        }
+    private int cinco(int b0, int b1, int b2, int b3, int orden) {
+        // 2.49: las todo modo contestan un byte cuando han acabado (00 hecho, F0 ya estaba así): se espera a ese byte, como hace Hamlib.
+        // Si alguna no lo manda, un momento fijo, como siempre
+        boolean acuse = fam == Familia.YAESU_817 && !pf.ft847 && sinAcuse < 3;
+        enEspera.incrementAndGet();
+        try {
+            synchronized (cerrojoViejo) {
+                if (acuse) synchronized (bytes) { bytes.reset(); }
+                escribirBytes(new byte[]{(byte) b0, (byte) b1, (byte) b2, (byte) b3, (byte) orden});
+                if (!acuse) { Thread.sleep(60); return -1; }
+                byte[] r = llegan(1, 220);
+                sinAcuse = r.length > 0 ? 0 : sinAcuse + 1;
+                if (orden == 0x81) Thread.sleep(100);   // al cambiar de VFO necesita un momento
+                return r.length == 0 ? -1 : r[0] & 0xFF;
+            }
+        } catch (InterruptedException e) { Thread.currentThread().interrupt(); return -1; }
+        finally { enEspera.decrementAndGet(); }
     }
 
     // ---------------- Escritura ----------------
@@ -1535,10 +1612,18 @@ final class RigDirecto implements RigCat {
                 };
                 if (quiereB != vfoB) { cinco(0, 0, 0, 0, 0x81); vfoB = quiereB; }   // la orden 81 cambia de A a B y al revés
             }
-            case "RitOffset" -> throw new IllegalStateException("el desplazamiento se ajusta en la emisora");
+            case "RitOffset" -> {   // 2.49: F5: signo (00 = más) y, en los dos últimos, el desplazamiento de 10 en 10 Hz, hasta 9,99 kHz
+                if (pf.ft847) throw new IllegalStateException("el desplazamiento se ajusta en la emisora");
+                int o = Math.max(-9990, Math.min(9990, v)) / 10 * 10, d = Math.abs(o) / 10;
+                cinco(o < 0 ? 1 : 0, 0, dosCifras(d / 100), dosCifras(d % 100), 0xF5);
+                ritOffset = o;
+            }
             default -> throw new IllegalArgumentException("la conexión directa no tiene " + p);
         }
     }
+
+    /** 57 → 0x57 */
+    static int dosCifras(int n) { return n / 10 << 4 | n % 10; }
 
     /** Yaesu de HF antiguas: 0A frecuencia, 0C modo, 0F transmitir, 05 VFO A/B, 01 split (el valor va en el 4.º byte). */
     private void putEstado(String p, int v) {
@@ -1583,7 +1668,7 @@ final class RigDirecto implements RigCat {
         }
     }
 
-    @Override public boolean seEscribe(int parametro) { return parametro != PM_PARAM_RITOFFSET; }
+    @Override public boolean seEscribe(int parametro) { return parametro != PM_PARAM_RITOFFSET || fam == Familia.YAESU_817 && !pf.ft847; }
 
     /** Órdenes de texto («NB1;»…): solo para las que hablan en texto. A las de bytes no se les manda nada. */
     @Override public void orden(String comando) {
@@ -1611,7 +1696,8 @@ final class RigDirecto implements RigCat {
     @Override public void borrarRit() {
         switch (fam) {
             case ICOM -> { if (!pf.ritIcom) throw noTiene("poner el RIT a 0"); civ(0x21, 0x00, 0x00, 0x00, 0x00); }
-            case YAESU_817, YAESU_ESTADO -> throw new IllegalStateException("el RIT se pone a 0 en la emisora");
+            case YAESU_817 -> { if (pf.ft847) throw new IllegalStateException("el RIT se pone a 0 en la emisora"); put("RitOffset", 0); }   // 2.49
+            case YAESU_ESTADO -> throw new IllegalStateException("el RIT se pone a 0 en la emisora");
             default -> escribir("RC;");
         }
     }

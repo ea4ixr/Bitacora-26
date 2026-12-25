@@ -28,7 +28,7 @@ final class Ajustes {
     }
 
     /** Lo que puede llevar un ajuste: clave y nombre. Solo sale lo que tiene la emisora. */
-    static final String[][] COSAS = {{"FREC", "Frecuencia"}, {"MODO", "Modo"}, {"POT", "Potencia"}, {"FIL", "Filtro"}, {"MIC", "Micrófono"}, {"PROC", "Procesador"},
+    static final String[][] COSAS = {{"FREC", "Frecuencia"}, {"MODO", "Modo"}, {"REP", "Repetidor y subtono"}, {"POT", "Potencia"}, {"FIL", "Filtro"}, {"MIC", "Micrófono"}, {"PROC", "Procesador"},
             {"EQ", "Ecualizador del micro"}, {"NR", "Reductor de ruido"}, {"NB", "NB (chasquidos)"}, {"AGC", "AGC"}, {"PRE", "Preamplificador"}, {"ATT", "Atenuador"}, {"PIT", "Quitar pitidos"}};
     static String nombreDe(String clave) { for (String[] c : COSAS) if (c[0].equals(clave)) return c[1]; return clave; }
 
@@ -90,6 +90,18 @@ final class Ajustes {
     private static Cosa frecuencia(long hz) { Cosa c = new Cosa(); c.texto = String.format(Locale.GERMANY, "%,d", hz); c.mandos.put("hz", "" + hz); return c; }
     private static Cosa modo(int codigo) { Cosa c = new Cosa(); c.texto = ControlEmisora.nombreModo(codigo); c.mandos.put("modo", "" + codigo); return c; }
 
+    private static Cosa repetidor(String cod) { Cosa c = new Cosa(); c.texto = YaesuTodoModo.decir(cod); c.mandos.put("rep", cod); return c; }
+
+    /** Para una memoria con repetidor: frecuencia, modo y, cuando la emisora ya está ahí, la separación y el subtono. */
+    static Ajuste deMemoria(String nombre, long hz, int modo, String rep) {
+        Ajuste a = new Ajuste(nombre);
+        a.cosas.put("FREC", frecuencia(hz));
+        a.cosas.put("MODO", modo(modo));
+        a.cosas.put("REP", repetidor(rep));
+        for (Cosa c : a.cosas.values()) c.si = true;
+        return a;
+    }
+
     // ------------------------------------------------------------------ cómo está ahora la emisora
     /** Los mandos y botones de la pestaña: «s.MIC» (barra), «b.PROC» (encender y apagar) y «c.AGC OFF» (los que dan vueltas). */
     private static LinkedHashMap<String, JComponent> mandos(ControlEmisora cat) {
@@ -142,6 +154,8 @@ final class Ajustes {
         if (hz > 0) r.put("FREC", frecuencia(hz));
         if (modo != 0) r.put("MODO", modo(modo));
         if (!cat.catConectado()) return r;
+        String[] rep = cat.todoModo.ahora();      // FT-817, 857 y 897
+        if (rep != null) r.put("REP", repetidor(rep[0]));
         LinkedHashMap<String, JComponent> m = mandos(cat);
         JComponent pot = potencia(m, modo);
         if (pot != null && cat.seSabe(pot) && !letrero(pot).equals("—")) { Cosa c = new Cosa(); c.mandos.put("pot", valor(pot)); c.texto = letrero(pot); r.put("POT", c); }
@@ -223,6 +237,7 @@ final class Ajustes {
             for (Map.Entry<String, Cosa> c : a.cosas.entrySet()) {
                 if (!c.getValue().si || c.getKey().equals("FREC") || c.getKey().equals("MODO")) continue;
                 for (Map.Entry<String, String> x : c.getValue().mandos.entrySet()) {
+                    if (x.getKey().equals("rep")) { cat.todoModo.poner(x.getValue()); cuantos++; continue; }
                     JComponent donde = x.getKey().equals("pot") ? potencia(m, cat.modoDeAhora()) : m.get(x.getKey());
                     if (donde != null && donde.isEnabled()) { ponerUno(donde, x.getValue()); cuantos++; }
                 }

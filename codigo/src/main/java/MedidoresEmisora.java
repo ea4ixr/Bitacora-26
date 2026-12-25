@@ -68,6 +68,9 @@ class MedidoresEmisora extends JComponent {
     void potenciaW(double w) { poner(1, sitioVatios(w), (w < 9.95 ? coma(w) : String.valueOf(Math.round(w))) + " W", 0); }
     void potenciaPorCiento(double x) { poner(1, x, Math.round(x * 100) + " %", 0); }
     void roe(double x) { poner(2, Math.max(.02, sitioRoe(x)), x >= 9.9 ? "∞" : x > 5 ? "> 5" : coma(x), x >= 3 ? 2 : x >= 2 ? 1 : 0); }
+    /** 2.49: FT-817, 857 y 897: la potencia, a saltos (ocho rayas), y de la ROE solo dicen si es alta o no. */
+    void potenciaAprox(double w) { poner(1, sitioVatios(w), "≈" + (w < 9.95 ? coma(w) : String.valueOf(Math.round(w))) + " W", 0); }
+    void roeAlta(boolean si) { poner(2, si ? 1 : .05, si ? "ALTA" : "BIEN", si ? 2 : 0); }
     void alc(double x) { poner(3, x, Math.round(x * 100) + " %", 0); }
     void compDb(double db) { poner(4, db / 20, Math.round(db) + " dB", 0); }
     void compPorCiento(double x) { poner(4, x, Math.round(x * 100) + " %", 0); }

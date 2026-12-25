@@ -18,6 +18,7 @@ final class Memorias extends JDialog {
         String nombre;
         long hz;
         int modo;
+        String rep = "";      // repetidor y subtono (YaesuTodoModo), si lo lleva
         Memoria(String nombre, long hz, int modo) { this.nombre = nombre; this.hz = hz; this.modo = modo; }
     }
 
@@ -29,14 +30,20 @@ final class Memorias extends JDialog {
                 new Memoria("EMERGENCIAS EN 40 METROS", 7_110_000, ControlEmisora.MODO_LSB)));
         for (String l : t.split("\\|")) {
             String[] c = l.split(";", -1);
-            try { if (c.length == 3) r.add(new Memoria(URLDecoder.decode(c[0], StandardCharsets.UTF_8), Long.parseLong(c[1]), Integer.parseInt(c[2]))); }
+            try {
+                if (c.length < 3) continue;
+                Memoria m = new Memoria(URLDecoder.decode(c[0], StandardCharsets.UTF_8), Long.parseLong(c[1]), Integer.parseInt(c[2]));
+                if (c.length > 3) m.rep = URLDecoder.decode(c[3], StandardCharsets.UTF_8);
+                r.add(m);
+            }
             catch (IllegalArgumentException estropeada) { System.err.println("[Memorias] una no se entiende: " + estropeada); }
         }
         return r;
     }
     static void guardar(List<Memoria> l) {
         StringBuilder sb = new StringBuilder();
-        for (Memoria m : l) sb.append(sb.isEmpty() ? "" : "|").append(URLEncoder.encode(m.nombre, StandardCharsets.UTF_8)).append(';').append(m.hz).append(';').append(m.modo);
+        for (Memoria m : l) sb.append(sb.isEmpty() ? "" : "|").append(URLEncoder.encode(m.nombre, StandardCharsets.UTF_8)).append(';').append(m.hz).append(';').append(m.modo)
+                .append(m.rep.isEmpty() ? "" : ";" + URLEncoder.encode(m.rep, StandardCharsets.UTF_8));
         LibroGuardiaUI.ConfigApp.put(CLAVE, sb.toString());
     }
 
@@ -93,7 +100,7 @@ final class Memorias extends JDialog {
         barra.setBorder(BorderFactory.createLineBorder(EstiloB26.LINEA));
         barra.getViewport().setBackground(EstiloB26.FONDO);
         barra.getVerticalScrollBar().setUnitIncrement(18);
-        barra.setPreferredSize(new Dimension(560, 330));
+        barra.setPreferredSize(new Dimension(620, 330));
         barra.setColumnHeaderView(cabecera());
         todo.add(barra, BorderLayout.CENTER);
 
@@ -174,10 +181,10 @@ final class Memorias extends JDialog {
         final JPanel panel;
         Fila(Memoria m) {
             this.m = m;
-            n = letra(m.nombre);
+            n = letra(m.rep.isEmpty() ? m.nombre : "<html><nobr>" + m.nombre.replace("&", "&amp;").replace("<", "&lt;") + " &nbsp;<span style='color:#8fa6c8;font-size:9px'>" + YaesuTodoModo.decir(m.rep) + "</span></nobr></html>");
             f = letra(String.format(Locale.GERMANY, "%,d", m.hz));
             o = letra(ControlEmisora.nombreModo(m.modo));
-            n.setToolTipText(m.nombre);
+            n.setToolTipText(m.nombre + (m.rep.isEmpty() ? "" : " · repetidor y subtono: " + YaesuTodoModo.decir(m.rep)));
             f.setForeground(EstiloB26.AMBAR);
             ir.setUI(new ControlEmisora.BotonEmisoraUI());
             ir.setFont(new Font("Arial", Font.BOLD, 13));
@@ -238,6 +245,10 @@ final class Memorias extends JDialog {
 
     private void ir(Memoria m) {
         if (cat.transmiteEnPantalla()) { decir("Está transmitiendo: espera a que acabe", NARANJA); return; }
+        if (!m.rep.isEmpty() && cat.todoModo.enUso()) {
+            Ajustes.poner(cat, Ajustes.deMemoria(m.nombre, m.hz, m.modo, m.rep), t -> decir("En la emisora: " + m.nombre + " · " + YaesuTodoModo.decir(m.rep), VERDE_CLARO), t -> decir(t, NARANJA));
+            return;
+        }
         cat.irA(m.hz, m.modo == ControlEmisora.MODO_DATOS ? ControlEmisora.modoParaDatos(ControlEmisora.emisoraActiva()) : m.modo);
         decir(cat.catConectado() ? "En la emisora: " + m.nombre : "En la pantalla: " + m.nombre + " (sin CAT)", VERDE_CLARO);
         verAhora();
@@ -247,8 +258,10 @@ final class Memorias extends JDialog {
     private void anadir() {
         long hz = cat.dialParaCq();
         int mo = cat.modoDeAhora();
-        for (Memoria m : lista) if (hz > 0 && esEsa(m, hz, mo)) { decir("Esa ya la tienes: " + m.nombre, NARANJA); return; }
+        String[] rep = cat.todoModo.ahora();
         Memoria n = new Memoria("", hz, mo);
+        if (rep != null) n.rep = rep[0];
+        for (Memoria m : lista) if (hz > 0 && esEsa(m, hz, mo) && m.rep.equals(n.rep)) { decir("Esa ya la tienes: " + m.nombre, NARANJA); return; }
         if (!ficha(n, "Nueva memoria")) return;
         lista.add(0, n);
         guardar(lista);
@@ -295,6 +308,8 @@ final class Memorias extends JDialog {
         String[] que = {"Nombre:", "Frecuencia:", "Modo:"};
         JComponent[] c = {nombre, frec, modos};
         for (int i = 0; i < 3; i++) { g.gridy = i; g.gridx = 0; p.add(new JLabel(que[i]), g); g.gridx = 1; p.add(c[i], g); }
+        JCheckBox conRep = new JCheckBox(YaesuTodoModo.decir(m.rep), true);
+        if (!m.rep.isEmpty()) { g.gridy = 3; g.gridx = 0; p.add(new JLabel("Repetidor:"), g); g.gridx = 1; p.add(conRep, g); }
         nombre.addAncestorListener(new javax.swing.event.AncestorListener() {      // que se pueda escribir el nombre directamente
             @Override public void ancestorAdded(javax.swing.event.AncestorEvent e) { SwingUtilities.invokeLater(nombre::requestFocusInWindow); }
             @Override public void ancestorRemoved(javax.swing.event.AncestorEvent e) { }
@@ -309,6 +324,7 @@ final class Memorias extends JDialog {
             if (hz < 100_000 || hz > 470_000_000) { JOptionPane.showMessageDialog(this, "Escribe la frecuencia, por ejemplo 7.100.000", titulo, JOptionPane.PLAIN_MESSAGE); continue; }
             m.nombre = n;
             m.hz = hz;
+            if (!conRep.isSelected()) m.rep = "";
             int elegido = MODOS[modos.getSelectedIndex()];
             if (!ControlEmisora.nombreModo(m.modo).startsWith(ControlEmisora.nombreModo(elegido))) m.modo = elegido;      // CW-R y DATA-L se quedan como estaban
             return true;
