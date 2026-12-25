@@ -3689,7 +3689,7 @@ public class ControlEmisora {
                 // cola: le tocaba cada varios segundos, y al transmitir no se preguntaba nada; por eso iba a tirones)
                 final int tipoMed = directo == null ? 0 : tipoMedidores(emisoraActiva());
                 final int cadaMed = directo != null && emisoraActiva() != null && emisoraActiva().baudios >= 19200 ? 70 : 110;
-                long ultimoMedidor = 0, esperaMax = 1500;
+                long ultimoMedidor = 0, ultimoTono = 0, esperaMax = 1500;
                 int turnoMed = 0, sinVoltaje = 0;
                 boolean voltaje = directo != null && daVoltaje(emisoraActiva()), pedidoVoltaje = false;   // 2.47
                 boolean tx = false;
@@ -3766,7 +3766,8 @@ public class ControlEmisora {
                     // abierta, despacio: si no, el cable va lleno y OmniRig tarda en leer la frecuencia (la cascada iba a tirones).
                     boolean seVenMandos = panelEmisoraActual != null && panelEmisoraActual.isShowing();
                     boolean conCascada = panelCascada != null && panelCascada.isShowing();
-                    if (consultaExtra == null && !tx) {
+                    boolean tocaTono = preguntarTono && !tx && ahora - ultimoTono > 5000;   // 2.49: en CW, el PITCH, para que la línea roja caiga en la señal
+                    if (consultaExtra == null && !tx && !tocaTono) {
                         if (!seVenMandos) { Thread.sleep(tipoMed > 0 ? 10 : 200); continue; }
                         if (conCascada && ahora - ultimoEnvio < 500) { Thread.sleep(20); continue; }
                     }
@@ -3782,6 +3783,9 @@ public class ControlEmisora {
                         }
                         Thread.sleep(tipoMed > 0 ? 10 : 100);   // al transmitir no se pregunta nada más
                         continue;
+                    } else if (tocaTono) {
+                        ultimoTono = ahora;
+                        orden = "KP;";
                     } else {
                         // Recepción: dos mandos (AF, PWR...), una tecla; y vuelta a empezar
                         int fase = turno++ % 3 + 1;
@@ -6938,7 +6942,9 @@ public class ControlEmisora {
     }
 
     // ---- 2.46: el sonido de la emisora: cascada pequeña y ecualizador (siempre) y la cascada grande, si va por audio
-    private static final int TONO_CW_CASCADA = 650;
+    /** 2.49: a qué tono suena en CW una señal bien sintonizada: el PITCH de la emisora, si lo dice; si no, 650 Hz. Ahí cae la línea roja. */
+    private static volatile int tonoCw = 650;
+    private volatile boolean preguntarTono = false;   // en CW, con el sonido abierto: hay que preguntarle el PITCH de vez en cuando
     /** La cascada pequeña y el ecualizador (a la derecha del VFO B o debajo del mapa). */
     final VisorAudio visorAudio = new VisorAudio();
     private String audioAbierto = null;         // la entrada de sonido que se ha mandado abrir (null = ninguna)
@@ -6968,7 +6974,7 @@ public class ControlEmisora {
         double hz = CascadaAudio.HZ_CASILLA, punto = (v[1] - v[0]) / w;
         float[] linea = new float[w];
         for (int x = 0; x < w; x++) {
-            double off = v[0] + (x + 0.5) * punto, fa = cw ? off + TONO_CW_CASCADA : abajo ? -off : off;   // Hz de sonido
+            double off = v[0] + (x + 0.5) * punto, fa = cw ? off + tonoCw : abajo ? -off : off;   // Hz de sonido
             if (fa < 0 || fa >= CascadaAudio.MAX_HZ) { linea[x] = -200; continue; }
             if (punto > hz * 1.2) {   // caben varias casillas en cada punto: la más fuerte
                 int k0 = Math.max(0, (int) Math.round((fa - punto / 2) / hz)), k1 = Math.min(db.length - 1, (int) Math.round((fa + punto / 2) / hz));
@@ -7010,6 +7016,9 @@ public class ControlEmisora {
             audioIntentoMs = ahora;
             cascadaAudio.arrancar(quiero, cascadaConAudio());
         }
+        JSlider pitch = mandoDelFiltro.get("PITCH");   // 2.49
+        tonoCw = pitch != null && Boolean.TRUE.equals(pitch.getClientProperty("tocado")) ? 300 + pitch.getValue() * 10 : 650;
+        preguntarTono = pitch != null && quiero != null && "CW".equals(app.cbModo.getSelectedItem());
         Runnable elegir = () -> ConfigAudio.abrir(app);
         if (!app.catConectado) visorAudio.poner("Sin emisora", null);
         else if (!hay) visorAudio.poner("Elige la entrada de sonido de la " + (em == null ? "emisora" : em.nombre), elegir);
@@ -7824,8 +7833,14 @@ public class ControlEmisora {
         private double anguloRaton, acumulado;
         private long ultimoMovimiento;
         private boolean girando;
-        private java.awt.image.BufferedImage metal;   // la cara del mando (no gira: solo gira el hoyuelo, como los brillos de verdad)
-        private String firmaMetal = "";
+        private java.awt.image.BufferedImage metal, resplandor;   // la cara del mando (no gira: solo gira el hoyuelo, como los brillos de verdad) y la luz
+        private String firma = "";
+        /** 2.49 (elegida por Javier el 25-dic-2026): la luz es azul, está apagada y solo se enciende al girar. */
+        static final Color LUZ = new Color(65, 151, 255);
+        private static final double BRILLO = .95;
+        private float luz;   // de 0 (apagada) a 1
+        private long ultimaLuz;
+        private final javax.swing.Timer tiempoLuz = new javax.swing.Timer(20, e -> pasoLuz());
 
         DialEmisora(java.util.function.IntConsumer alGirar) {
             this.alGirar = alGirar;
@@ -7841,6 +7856,7 @@ public class ControlEmisora {
                     girando = true;
                     anguloRaton = anguloDe(e);
                     ultimoMovimiento = System.currentTimeMillis();
+                    encender();
                     repaint();
                 }
                 @Override public void mouseDragged(MouseEvent e) {
@@ -7855,14 +7871,34 @@ public class ControlEmisora {
                     girar(d);
                 }
                 @Override public void mouseReleased(MouseEvent e) { girando = false; repaint(); }
+                @Override public void mouseMoved(MouseEvent e) { girando = false; }   // sin el botón pulsado no se gira (por si se soltó encima de otra ventana)
                 @Override public void mouseWheelMoved(java.awt.event.MouseWheelEvent e) {
                     // Cada "clic" de la rueda: 10 pasos (hacia arriba sube)
+                    luz = 1;
+                    encender();
                     girar(-e.getWheelRotation() * 10 * 2 * Math.PI / PASOS_POR_VUELTA);
                 }
             };
             addMouseListener(raton);
             addMouseMotionListener(raton);
             addMouseWheelListener(raton);
+        }
+
+        /** Mientras se gira, la luz sube en una décima de segundo; al soltar se apaga poco a poco (unas ocho décimas). */
+        private void pasoLuz() {
+            long ahora = System.nanoTime();
+            float dt = Math.min(.05f, (ahora - ultimaLuz) / 1e9f);
+            ultimaLuz = ahora;
+            if (!isShowing()) girando = false;
+            luz = girando ? Math.min(1, luz + dt * 9) : Math.max(0, luz - dt * 1.3f);
+            if (!girando && luz <= 0) tiempoLuz.stop();
+            repaint();
+        }
+
+        private void encender() {
+            if (tiempoLuz.isRunning()) return;
+            ultimaLuz = System.nanoTime();
+            tiempoLuz.start();
         }
 
         private double anguloDe(MouseEvent e) {
@@ -7884,28 +7920,49 @@ public class ControlEmisora {
             if (pasos != 0 && alGirar != null) alGirar.accept(pasos * multiplicador);
         }
 
-        /** 2.46 (dibujo de Javier): mando de metal cepillado con una luz ámbar por detrás. */
+        /** 2.46 (dibujo de Javier): mando de metal cepillado. 2.49: con una línea de luz azul que solo se enciende al girarlo. */
         @Override protected void paintComponent(Graphics g0) {
             Graphics2D g = (Graphics2D) g0.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
             int lado = Math.min(getWidth(), getHeight());
-            double cx = getWidth() / 2.0, cy = getHeight() / 2.0, r = lado / 2.0, rm = r * .815, esc = Math.max(1, g.getTransform().getScaleX());
-            // La luz: sale de detrás del mando y se pierde hacia fuera (más viva mientras se gira)
-            Color a = LibroGuardiaUI.TEMA_AMBAR;
-            float canto = (float) (rm / r);
-            g.setPaint(new RadialGradientPaint((float) cx, (float) cy, (float) r, new float[]{canto - .03f, canto + .01f, canto + (1 - canto) * .45f, 1f},
-                    new Color[]{new Color(255, 236, 190), girando ? new Color(255, 214, 120) : a, new Color(a.getRed(), a.getGreen() - 20, a.getBlue() - 20, girando ? 150 : 90),
-                            new Color(a.getRed(), a.getGreen(), a.getBlue(), 0)}));
-            g.fill(new java.awt.geom.Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
+            double cx = getWidth() / 2.0, cy = getHeight() / 2.0, u = lado / 118.0, esc = Math.max(1, g.getTransform().getScaleX());   // medidas pensadas para 118 puntos
+            double linea = Math.max(1.3, 1.5 * u), halo = 7 * u, rl = 58.6 * u - halo - linea / 2, rm = rl - linea / 2 - 2 * u;   // grosor, resplandor, radio de la línea y del mando
+            String ahora = lado + "@" + esc;
+            if (!ahora.equals(firma)) {
+                metal = caraMetal(rm, esc);
+                resplandor = resplandor(lado, rl, rm, halo + linea / 2, esc);
+                firma = ahora;
+            }
+            // El hueco oscuro que rodea al mando y la línea apagada
+            double f = BRILLO * luz;
+            g.setColor(new Color(8, 12, 19));
+            g.fill(circulo(cx, cy, rl));
+            aro(g, cx, cy, rl, linea, new Color(70, 82, 104), .55 * (1 - f));
+            // El resplandor, hacia fuera y dentro del hueco
+            if (luz > 0) {
+                Composite antes = g.getComposite();
+                g.setComposite(AlphaComposite.SrcOver.derive(Math.min(1f, luz)));
+                double w = resplandor.getWidth() / esc;
+                g.drawImage(resplandor, new java.awt.geom.AffineTransform(1 / esc, 0, 0, 1 / esc, cx - w / 2, cy - w / 2), null);
+                g.setComposite(antes);
+            }
+            // La sombra del mando, hacia abajo a la derecha
+            Shape corte = g.getClip();
+            g.clip(circulo(cx, cy, rl - linea / 2));
+            g.setColor(new Color(0, 0, 0, 71));
+            for (int k = 4; k > 0; k--) g.fill(circulo(cx + 1.1 * u, cy + 1.7 * u, rm + k * .8 * u));
+            g.setClip(corte);
+            // La línea de luz, más clara por el centro
+            if (luz > 0) {
+                aro(g, cx, cy, rl, linea, LUZ, f);
+                aro(g, cx, cy, rl, linea * .45, new Color(170, 208, 255), f * (.45 + .55 * luz));
+            }
             // Mando de metal
-            String firma = lado + "@" + esc;
-            if (metal == null || !firma.equals(firmaMetal)) { metal = caraMetal(rm, esc); firmaMetal = firma; }
             g.setPaint(new TexturePaint(metal, new java.awt.geom.Rectangle2D.Double(cx - rm, cy - rm, 2 * rm, 2 * rm)));
-            g.fill(new java.awt.geom.Ellipse2D.Double(cx - rm, cy - rm, 2 * rm, 2 * rm));
-            g.setColor(new Color(20, 24, 32, 190));
-            g.setStroke(new BasicStroke(1f));
-            g.draw(new java.awt.geom.Ellipse2D.Double(cx - rm, cy - rm, 2 * rm, 2 * rm));
+            g.fill(circulo(cx, cy, rm));
+            aro(g, cx, cy, rm, 1, new Color(20, 24, 32), .75);
             // Hoyuelo para el dedo
             double rd = rm * 0.155, dd = rm * 0.68;
             double hx = cx + Math.cos(angulo) * dd, hy = cy + Math.sin(angulo) * dd;
@@ -7914,10 +7971,31 @@ public class ControlEmisora {
             g.setColor(new Color(90, 94, 104, 150));
             g.setStroke(new BasicStroke(1f));
             g.draw(new java.awt.geom.Ellipse2D.Double(hx - rd - 1, hy - rd - 1, 2 * rd + 2, 2 * rd + 2));
-            g.setColor(girando ? a.darker() : Color.WHITE);
+            g.setColor(Color.WHITE);
             g.setStroke(new BasicStroke(1.7f));
             g.draw(new java.awt.geom.Ellipse2D.Double(hx - rd, hy - rd, 2 * rd, 2 * rd));
             g.dispose();
+        }
+
+        private static java.awt.geom.Ellipse2D circulo(double x, double y, double r) { return new java.awt.geom.Ellipse2D.Double(x - r, y - r, 2 * r, 2 * r); }
+
+        private static void aro(Graphics2D g, double x, double y, double r, double grosor, Color c, double alfa) {
+            g.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), (int) Math.round(255 * Math.max(0, Math.min(1, alfa)))));
+            g.setStroke(new BasicStroke((float) grosor));
+            g.draw(circulo(x, y, r));
+        }
+
+        /** El resplandor, punto a punto: con el degradado redondo de Java se ve una rayita en el centro. */
+        private static java.awt.image.BufferedImage resplandor(double lado, double rl, double rm, double halo, double esc) {
+            int n = 2 * (int) Math.ceil((lado * esc + 2) / 2);
+            java.awt.image.BufferedImage im = new java.awt.image.BufferedImage(n, n, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+                double d = Math.hypot(x + .5 - n / 2.0, y + .5 - n / 2.0) / esc, t = (d - rl) / halo, a = 0;
+                if (t >= 0 && t < 1) a = .75 * Math.exp(-3.2 * t * t) * (1 - t);
+                else if (t < 0 && d > rm - 1) a = .4 * (d - rm + 1) / (rl - rm + 1);
+                im.setRGB(x, y, (int) Math.round(255 * BRILLO * a) << 24 | LUZ.getRGB() & 0xFFFFFF);
+            }
+            return im;
         }
 
         /** Un brillo (o una sombra) en abanico, centrado en un ángulo. */
