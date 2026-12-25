@@ -18,6 +18,7 @@ final class VentanaClusters extends JFrame {
     private final LibroGuardiaUI app;
     private final Cluster cluster;
     private final ClustersDX dx;
+    private final SpotsParques parques;   // 2.49: POTA y SOTA
 
     /** Las conexiones de esta ventana (para que ON AIR anuncie por la misma y no abra otra con el mismo indicativo). */
     ClustersDX conexiones() { return dx; }
@@ -25,7 +26,8 @@ final class VentanaClusters extends JFrame {
     private final Map<String, String> estados = new HashMap<>();   // fuente -> texto
     private final Map<String, Boolean> conectados = new HashMap<>();
     // Pestañas dibujadas como en la maqueta: punto de estado, nombre y contador en una pastilla
-    private final JPanel barraPestanas = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+    private final JPanel barraPestanas = new JPanel(new LibroGuardiaUI.FilaQueSeParte(FlowLayout.LEFT, 4, 0));   // 2.49: con más pestañas, en pantallas pequeñas los botones bajan (antes se escondían)
+    private final JPanel botones = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
     private final JButton btnElegir = new JButton("Elegir clústeres…");
     private final JButton btnAnunciar = new JButton("Anunciar en el cluster");
     { CuentaBitacora.pintarCrearCuenta(btnAnunciar); }
@@ -72,7 +74,7 @@ final class VentanaClusters extends JFrame {
         setLayout(new BorderLayout());
 
         LibroGuardiaUI.ConfigApp.quitar("CLUSTERDX_SPIDER");   // DX Spider ya no está
-        dx = new ClustersDX(new ClustersDX.Oyente() {
+        ClustersDX.Oyente oyente = new ClustersDX.Oyente() {
             @Override public void aviso(ClustersDX.Aviso a) {
                 synchronized (avisos) {
                     // El mismo aviso repetido (p. ej. el historial al volver a conectar) no se apunta dos veces
@@ -91,7 +93,9 @@ final class VentanaClusters extends JFrame {
             @Override public void estado(String id, boolean ok, String texto) {
                 SwingUtilities.invokeLater(() -> { estados.put(id, texto); conectados.put(id, ok); pintarPestanas(); });
             }
-        });
+        };
+        dx = new ClustersDX(oyente);
+        parques = new SpotsParques(oyente, () -> cambios = true);
 
         // ---- Pestañas (encima de los filtros)
         JPanel arriba = new JPanel(new BorderLayout());
@@ -110,6 +114,10 @@ final class VentanaClusters extends JFrame {
         pd.setOpaque(false);
         btnAnunciar.setFocusable(false);
         btnAnunciar.addActionListener(e -> ventanaAnunciar());
+        botones.setOpaque(false);
+        botones.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 0));
+        botones.add(btnElegir);
+        botones.add(btnAnunciar);
         filaPest.add(pd, BorderLayout.EAST);
         pd.add(ProximasActividades.boton(app), 0);   // Próximas actividades anunciadas por los usuarios
         arriba.add(filaPest, BorderLayout.NORTH);
@@ -135,20 +143,24 @@ final class VentanaClusters extends JFrame {
         y = filaChips(filtros, g, y, "Continente", ids, nombres, chipsCont, "Todos");
         g.gridy = y; g.gridx = 0; g.anchor = GridBagConstraints.WEST; g.weightx = 0; g.fill = GridBagConstraints.NONE;
         filtros.add(etiqueta("Frecuencia"), g);
-        JPanel otros = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        JPanel otros = new JPanel(new LibroGuardiaUI.FilaQueSeParte(FlowLayout.LEFT, 8, 0));
         otros.setOpaque(false);
         buscar.setBackground(new Color(14, 21, 33));
         buscar.setForeground(Color.WHITE);
         buscar.setCaretColor(Color.WHITE);
         buscar.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(BORDE), BorderFactory.createEmptyBorder(3, 6, 3, 6)));
-        buscar.putClientProperty("JTextField.placeholderText", "Indicativo, país o frecuencia…");
+        buscar.putClientProperty("JTextField.placeholderText", "Indicativo, país o frecuencia…");   // y, en POTA y SOTA, el parque o la referencia
         buscar.setToolTipText("Escribe un indicativo, parte de él, un país o una frecuencia (7.150 o 27.555): salen los avisos a 3 kHz o menos");
         otros.add(buscar);
         for (JCheckBox c : new JCheckBox[]{soloNuevos, conEqsl, conLotw, soloB26}) { c.setOpaque(false); c.setForeground(TEXTO); c.setFocusable(false); c.addActionListener(e -> cambios = true); otros.add(c); }
-        otros.add(etiqueta("Últimos"));
+        JPanel cuanto = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        cuanto.setOpaque(false);
+        cuanto.add(etiqueta("Últimos"));
+        cuanto.add(Box.createHorizontalStrut(8));
         ultimos.setSelectedItem(LibroGuardiaUI.ConfigApp.get("CLUSTERDX_ULTIMOS", "30 min"));
         ultimos.addActionListener(e -> { LibroGuardiaUI.ConfigApp.put("CLUSTERDX_ULTIMOS", String.valueOf(ultimos.getSelectedItem())); cambios = true; });
-        otros.add(ultimos);
+        cuanto.add(ultimos);
+        otros.add(cuanto);
         JButton quitar = new JButton("Quitar filtros");
         quitar.addActionListener(e -> {
             for (Map<String, JToggleButton> m : List.of(chipsBanda, chipsModo, chipsCont)) for (Map.Entry<String, JToggleButton> b : m.entrySet()) b.getValue().setSelected(b.getKey().equals("*"));
@@ -190,6 +202,7 @@ final class VentanaClusters extends JFrame {
         JTableHeader cab = tabla.getTableHeader();
         cab.setDefaultRenderer(new DefaultTableCellRenderer() {
             @Override public Component getTableCellRendererComponent(JTable t, Object v, boolean s, boolean f, int r, int c) {
+                if (c == 6 && SpotsParques.es(pestanaElegida())) v = "Parque o cima";
                 super.getTableCellRendererComponent(t, v + (t.convertColumnIndexToModel(c) == ordenCol ? (ordenAsc ? "  ▲" : "  ▼") : ""), false, false, r, c);
                 setFont(new Font("Dialog", Font.BOLD, 12));
                 setForeground(Color.WHITE);
@@ -203,6 +216,7 @@ final class VentanaClusters extends JFrame {
         tabla.getTableHeader().setReorderingAllowed(false);
         int[] anchos = {52, 86, 110, 62, 200, 92, 250, 90, 200};
         for (int i = 0; i < anchos.length; i++) tabla.getColumnModel().getColumn(i).setPreferredWidth(anchos[i]);
+        tabla.getColumnModel().getColumn(0).setMinWidth(62);
         tabla.getColumnModel().getColumn(2).setCellRenderer(new DefaultTableCellRenderer() {
             @Override public Component getTableCellRendererComponent(JTable t, Object v, boolean s, boolean f, int r, int c) {
                 super.getTableCellRendererComponent(t, v, s, f, r, c);
@@ -221,7 +235,16 @@ final class VentanaClusters extends JFrame {
                 return this;
             }
         };
-        for (int c : new int[]{0, 1, 6, 7}) tabla.getColumnModel().getColumn(c).setCellRenderer(normal);
+        for (int c : new int[]{0, 1, 7}) tabla.getColumnModel().getColumn(c).setCellRenderer(normal);
+        tabla.getColumnModel().getColumn(6).setCellRenderer((t, v, s, f, r, c) -> {   // 2.49: en POTA y SOTA, el parque o la cima delante del comentario
+            JLabel l = (JLabel) normal.getTableCellRendererComponent(t, v, s, f, r, c);
+            ClustersDX.Aviso a = r < visibles.size() ? visibles.get(r) : null;
+            if (a == null || a.ref().isEmpty()) return l;
+            String mas = a.comentario().isBlank() ? "" : " · " + a.comentario();
+            l.setText("<html><nobr><b><font color='" + (s ? "#3a2805" : "#ffbe3c") + "'>" + esc(a.ref()) + "</font></b> <b>" + esc(a.lugar()) + "</b>" + esc(mas) + "</nobr></html>");
+            l.setToolTipText(a.ref() + " " + a.lugar() + mas);
+            return l;
+        });
         tabla.getColumnModel().getColumn(8).setCellRenderer(new Etiquetas(Etiquetas.CLUSTER));
         tabla.getColumnModel().getColumn(3).setCellRenderer(new Etiquetas(true));
         tabla.getColumnModel().getColumn(5).setCellRenderer(new Etiquetas(false));
@@ -296,7 +319,7 @@ final class VentanaClusters extends JFrame {
         add(abajo, BorderLayout.SOUTH);
 
         construirPestanas();
-        setSize(1260, 640);
+        setSize(1340, 660);
         setLocationRelativeTo(app);
 
         refresco = new javax.swing.Timer(1000, e -> { if (++segundos % 15 == 0) cluster.pedirLectura(); if (cambios && isShowing()) { cambios = false; rellenar(); } });
@@ -363,20 +386,18 @@ final class VentanaClusters extends JFrame {
         idsPestana.add("");
         idsPestana.add("B26");
         idsPestana.add("CBB");   // Cluster CB (anuncios de banda ciudadana de los usuarios de Bitácora 26)
-        for (ClustersDX.Fuente f : ClustersDX.FUENTES) if (ClustersDX.activa(f)) idsPestana.add(f.id());
+        for (ClustersDX.Fuente f : todas()) if (ClustersDX.activa(f)) idsPestana.add(f.id());
         if (pestanaSel >= idsPestana.size()) pestanaSel = 0;
         for (int i = 0; i < idsPestana.size(); i++) {
             final int n = i;
             Pestana pe = new Pestana(idsPestana.get(i));
             pe.addMouseListener(new MouseAdapter() {
-                @Override public void mousePressed(MouseEvent e) { pestanaSel = n; cambios = true; barraPestanas.repaint(); }
+                @Override public void mousePressed(MouseEvent e) { pestanaSel = n; cambios = true; barraPestanas.repaint(); tabla.getTableHeader().repaint(); }
             });
             pestanas.add(pe);
             barraPestanas.add(pe);
         }
-        barraPestanas.add(Box.createHorizontalStrut(10));
-        barraPestanas.add(btnElegir);   // justo detrás de las pestañas, para que se vea
-        barraPestanas.add(btnAnunciar);
+        barraPestanas.add(botones);   // justo detrás de las pestañas, para que se vean
         barraPestanas.revalidate();
         pintarPestanas();
     }
@@ -387,7 +408,7 @@ final class VentanaClusters extends JFrame {
             String id = pe.id;
             pe.cuenta = contar(id);
             pe.estado = id.isEmpty() ? 0 : id.equals("B26") || (id.equals("CBB") && cluster.cbConectado) || Boolean.TRUE.equals(conectados.get(id)) ? 1 : 2;
-            pe.setToolTipText(id.isEmpty() || id.equals("B26") || id.equals("CBB") ? null : fuente(id).host() + ":" + fuente(id).puerto() + " · " + estados.getOrDefault(id, ""));
+            pe.setToolTipText(id.isEmpty() || id.equals("B26") || id.equals("CBB") ? null : fuente(id).host() + (SpotsParques.es(id) ? "" : ":" + fuente(id).puerto()) + " · " + estados.getOrDefault(id, ""));
             pe.revalidate();
         }
         barraPestanas.repaint();
@@ -493,15 +514,19 @@ final class VentanaClusters extends JFrame {
     }
 
     private static ClustersDX.Fuente fuente(String id) {
-        for (ClustersDX.Fuente f : ClustersDX.FUENTES) if (f.id().equals(id)) return f;
+        for (ClustersDX.Fuente f : todas()) if (f.id().equals(id)) return f;
         return ClustersDX.FUENTES.get(0);
     }
+    /** Los clústeres de telnet y, detrás, POTA y SOTA. */
+    private static List<ClustersDX.Fuente> todas() { List<ClustersDX.Fuente> l = new ArrayList<>(ClustersDX.FUENTES); l.addAll(SpotsParques.FUENTES); return l; }
+    private String pestanaElegida() { return pestanaSel < 0 || pestanaSel >= idsPestana.size() ? "" : idsPestana.get(pestanaSel); }
 
     /** Los avisos de internet más los operadores de Bitácora 26 que están en el aire. */
     private List<ClustersDX.Aviso> todosLosAvisos() {
         List<ClustersDX.Aviso> l = new ArrayList<>(cluster.avisosBitacora26());
         l.addAll(cluster.avisosClusterCb());
         l.addAll(cluster.avisosClusterDx());
+        l.addAll(parques.avisos());   // antes que los demás: si la misma estación sale en varios, se queda el que dice el parque o la cima
         synchronized (avisos) { l.addAll(avisos); }
         return l;
     }
@@ -523,7 +548,7 @@ final class VentanaClusters extends JFrame {
     }
 
     private void rellenar() {
-        String pest = pestanaSel < 0 || pestanaSel >= idsPestana.size() ? "" : idsPestana.get(pestanaSel);
+        String pest = pestanaElegida();
         String fuentePest = pest.isEmpty() ? null : pest.equals("B26") ? "Bitácora 26" : pest.equals("CBB") ? "Cluster CB" : fuente(pest).nombre();
         Set<String> bandas = seleccion(chipsBanda), modos = seleccion(chipsModo), conts = seleccion(chipsCont);
         String q = buscar.getText().trim().toUpperCase(Locale.ROOT);
@@ -555,7 +580,8 @@ final class VentanaClusters extends JFrame {
             if (!modos.isEmpty() && !(modos.contains(a.modo()) || modos.contains("Fonía") && ClustersDX.esFonia(a.modo()))) continue;
             if (!conts.isEmpty() && !conts.contains(a.continente())) continue;
             if (khzBuscada > 0) { if (Math.abs(a.hz() / 1000.0 - khzBuscada) > MARGEN_KHZ) continue; }
-            else if (!q.isEmpty() && !a.dx().contains(q) && !nombrePais(a).toUpperCase(Locale.ROOT).contains(q) && !a.pais().toUpperCase(Locale.ROOT).contains(q)) continue;
+            else if (!q.isEmpty() && !a.dx().contains(q) && !nombrePais(a).toUpperCase(Locale.ROOT).contains(q) && !a.pais().toUpperCase(Locale.ROOT).contains(q)
+                    && !a.ref().contains(q) && !a.lugar().toUpperCase(Locale.ROOT).contains(q)) continue;
             if (soloNuevos.isSelected() && !esNuevo(a)) continue;
             if (conEqsl.isSelected() && !conEqsl(a.dx())) continue;
             if (conLotw.isSelected() && !conLotw(a.dx())) continue;
@@ -597,7 +623,7 @@ final class VentanaClusters extends JFrame {
             case 3 -> Comparator.comparing(ClustersDX.Aviso::modo, col);
             case 4 -> Comparator.comparing(this::nombrePais, col);
             case 5 -> Comparator.comparing(this::qsl, col);
-            case 6 -> Comparator.comparing(ClustersDX.Aviso::comentario, col);
+            case 6 -> Comparator.comparing(a -> a.ref().isEmpty() ? a.comentario() : a.lugar() + " " + a.ref(), col);
             case 7 -> Comparator.comparing(ClustersDX.Aviso::avisa, col);
             case 8 -> Comparator.comparing(a -> todos ? String.join(" ", quienAvisa.getOrDefault(a.dx() + "|" + a.banda(), Set.of(a.fuente()))) : a.fuente(), col);
             default -> Comparator.comparingLong(ClustersDX.Aviso::ms);
@@ -736,6 +762,7 @@ final class VentanaClusters extends JFrame {
             if (ClustersDX.activa(f)) dx.conectar(f, f.cb() ? indicativoCb() : indicativoHf());
             else dx.parar(f.id());
         }
+        parques.arrancar();
         ClustersDX.cargarListas(Path.of(System.getProperty("user.home"), "Documents", CarpetaDatos.NOMBRE, "listas"), () -> cambios = true);
         new Thread(() -> { paisesTrabajados = calcularPaisesTrabajados(); cambios = true; }, "PaisesTrabajados").start();
         refresco.start();
@@ -745,6 +772,7 @@ final class VentanaClusters extends JFrame {
     private void parar() {
         refresco.stop();
         dx.pararTodo();
+        parques.parar();
     }
 
     /** Entidades DXCC ya trabajadas (todas las bandas), para marcar los países nuevos. */
@@ -769,6 +797,12 @@ final class VentanaClusters extends JFrame {
             JCheckBox c = new JCheckBox("<html><b>" + f.nombre() + "</b> <font color='#a9bad3'>· " + f.host() + ":" + f.puerto()
                     + (f.cb() ? " · Banda Ciudadana (entra con tu indicativo de CB)" : "") + (f.id().equals("RBN") ? " · avisos automáticos de CW y FT8" : "") + "</font></html>",
                     ClustersDX.activa(f));
+            m.put(f, c);
+            p.add(c);
+        }
+        for (ClustersDX.Fuente f : SpotsParques.FUENTES) {
+            JCheckBox c = new JCheckBox("<html><b>" + f.nombre() + "</b> <font color='#a9bad3'>· " + (f.id().equals("POTA") ? "parques en el aire (Parks on the Air)" : "cimas en el aire (Summits on the Air)")
+                    + " · " + f.host() + ", una vez por minuto</font></html>", ClustersDX.activa(f));
             m.put(f, c);
             p.add(c);
         }

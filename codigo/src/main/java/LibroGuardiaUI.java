@@ -123,7 +123,7 @@ public class LibroGuardiaUI extends JFrame {
     JTextField txtNombre;
     JTextField txtQth;
     JTextField txtGrid;
-    private JTextField txtComentario;   // comentario del contacto (no se envía a los servicios online)
+    JTextField txtComentario;   // comentario del contacto (no se envía a los servicios online)
 
     private JPanel panelNombreContenedor;
     private CardLayout cardLayoutNombre;

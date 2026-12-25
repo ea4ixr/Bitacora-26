@@ -23,7 +23,11 @@ final class ClustersDX {
 
     /** Un aviso. ms = hora UTC del aviso; hz = frecuencia. */
     record Aviso(long ms, long hz, String dx, String modo, String comentario, String avisa, String fuente,
-                 String iso, String pais, String continente, String banda) { }
+                 String iso, String pais, String continente, String banda, String ref, String lugar) {   // 2.49: ref y lugar, en POTA y SOTA
+        Aviso(long ms, long hz, String dx, String modo, String comentario, String avisa, String fuente, String iso, String pais, String continente, String banda) {
+            this(ms, hz, dx, modo, comentario, avisa, fuente, iso, pais, continente, banda, "", "");
+        }
+    }
 
     interface Oyente {
         void aviso(Aviso a);

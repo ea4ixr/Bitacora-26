@@ -739,6 +739,10 @@ class Cluster {
         }
         String modo = "Otros digitales".equals(a.modo()) ? "" : a.modo();
         irAOperadorCluster(new OpCluster(a.dx(), "", "", "", a.hz(), a.hz(), a.banda(), modo, 0, a.iso(), a.comentario()));
+        // 2.49: en POTA y SOTA, el parque o la cima va al comentario del contacto (sin pisar lo que haya escrito el usuario)
+        String ya = app.txtComentario.getText().trim();
+        if (ya.isEmpty() || ya.matches("(POTA|SOTA) \\S+")) app.txtComentario.setText(a.ref().isEmpty() ? "" : a.fuente() + " " + a.ref());
+        if (!a.ref().isEmpty()) app.lblEstado.setText(app.lblEstado.getText().replace(" preparado", " preparado (" + a.fuente() + " " + a.ref() + ")"));
     }
 
     /**
