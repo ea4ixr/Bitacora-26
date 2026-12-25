@@ -127,9 +127,9 @@ final class MenusEmisora {
     // número | nombre en la emisora | nombre en castellano | valores | de fábrica       (! = solo se lee)
     // Tablas del manual CAT (orden EX) y del manual de usuario de Yaesu. 17-01 (RESET) no está: borra ajustes y se hace en la emisora.
     private static final String FT891 = """
-            0101|AGC FAST DELAY|AGC rápido: cuánto tarda en recuperarse|N,4,20,4000,20,ms|0300
-            0102|AGC MID DELAY|AGC medio: cuánto tarda en recuperarse|N,4,20,4000,20,ms|0700
-            0103|AGC SLOW DELAY|AGC lento: cuánto tarda en recuperarse|N,4,20,4000,20,ms|3000
+            0101|AGC FAST DELAY|AGC rápido: lo que tarda en soltar|N,4,20,4000,20,ms|0300
+            0102|AGC MID DELAY|AGC medio: lo que tarda en soltar|N,4,20,4000,20,ms|0700
+            0103|AGC SLOW DELAY|AGC lento: lo que tarda en soltar|N,4,20,4000,20,ms|3000
             0201|LCD CONTRAST|Contraste de la pantalla|N,2,1,15,1|08
             0202|DIMMER BACKLIT|Brillo de la luz de las teclas|N,2,1,15,1|08
             0203|DIMMER LCD|Brillo de la pantalla|N,2,1,15,1|08
@@ -137,8 +137,8 @@ final class MenusEmisora {
             0205|PEAK HOLD|Cuánto se queda el pico en el medidor|L,1,0,apagado/0,5 s/1 s/2 s|0
             0206|ZIN LED|Luz de sintonía (ZIN)|L,1,0,no/sí|0
             0207|POP-UP MENU|Dónde sale el menú rápido|L,1,0,arriba/abajo|1
-            0301|DVS RX OUT LVL|Mensajes de voz: volumen al escucharlos|N,3,0,100,1|050
-            0302|DVS TX OUT LVL|Mensajes de voz: volumen al transmitirlos|N,3,0,100,1|050
+            0301|DVS RX OUT LVL|Mensajes de voz: volumen al oírlos|N,3,0,100,1|050
+            0302|DVS TX OUT LVL|Mensajes de voz: volumen al emitirlos|N,3,0,100,1|050
             0401|KEYER TYPE|Tipo de manipulador|L,1,0,apagado/BUG/ELEKEY-A/ELEKEY-B/ELEKEY-Y/ACS|3
             0402|KEYER DOT/DASH|Palas del manipulador|L,1,0,normal/al revés|0
             0403|CW WEIGHT|Proporción entre raya y punto|N,2,25,45,1,,,1|30
@@ -160,12 +160,12 @@ final class MenusEmisora {
             0508|CAT RTS|Señal RTS del CAT|!L,1,0,no/sí|1
             0509|MEM GROUP|Memorias por grupos|L,1,0,no/sí|0
             0510|FM SETTING|Ver la lista FM SETTING|L,1,0,no/sí|0
-            0511|REC SETTING|Ver la lista REC SETTING (mensajes de voz)|L,1,0,no/sí|0
+            0511|REC SETTING|Ver la lista REC SETTING (voz)|L,1,0,no/sí|0
             0512|ATAS SETTING|Ver la lista ATAS SETTING|L,1,0,no/sí|0
             0513|QUICK SPL FREQ|SPLIT rápido: cuánto se separa|S,3,-20,20,1,kHz|+05
             0514|TX TOT|Tiempo máximo transmitiendo|N,2,0,30,1,min,sin límite|10/00
             0515|MIC SCAN|Buscar señales con las teclas del micro|L,1,0,no/sí|1
-            0516|MIC SCAN RESUME|Al encontrar una señal buscando|L,1,0,se queda en ella/sigue a los 5 s|1
+            0516|MIC SCAN RESUME|Al encontrar una señal buscando|L,1,0,se queda/sigue a los 5 s|1
             0517|REF FREQ ADJ|Ajuste fino de la frecuencia|S,3,-25,25,1|+00
             0518|CLAR SELECT|A qué afecta la tecla CLAR|L,1,0,RX/TX/RX y TX|0
             0519|APO|Apagado automático|L,1,0,no/1 h/2 h/4 h/6 h/8 h/10 h/12 h|0
@@ -296,15 +296,15 @@ final class MenusEmisora {
     private static final String TS870 = """
             000|MENU.A/B|Juego de menús que se usa|L,4,0,A/B|0000|1
             001|AUT/MAN|AGC automático|L,4,0,no/sí|0000|2
-            002|AGC SSB|AGC automático en SSB: cuánto tarda en recuperarse|N,4,0,20,1,,apagado|0007|2
-            003|AGC CW|AGC automático en CW: cuánto tarda en recuperarse|N,4,0,20,1,,apagado|0012|2
-            004|AGC FSK|AGC automático en RTTY: cuánto tarda en recuperarse|N,4,0,20,1,,apagado|0014|2
-            005|AGC AM|AGC automático en AM: cuánto tarda en recuperarse|N,4,0,20,1,,apagado|0005|2
+            002|AGC SSB|AGC en SSB: lo que tarda en soltar|N,4,0,20,1,,apagado|0007|2
+            003|AGC CW|AGC en CW: lo que tarda en soltar|N,4,0,20,1,,apagado|0012|2
+            004|AGC FSK|AGC en RTTY: lo que tarda en soltar|N,4,0,20,1,,apagado|0014|2
+            005|AGC AM|AGC en AM: lo que tarda en soltar|N,4,0,20,1,,apagado|0005|2
             006|AF.AGC|AGC del sonido en FM y AM: velocidad|L,4,0,lento/medio/rápido|0001|2
             007|AF.AGC.LV|AGC del sonido en FM y AM: nivel|L,4,0,apagado/mínimo/medio/alto/máximo|0001|2
-            008|RX AT|Usar el acoplador también al recibir|L,4,0,no/sí|0000|8
+            008|RX AT|Usarlo también al recibir|L,4,0,no/sí|0000|8
             009|P HOLD|Medidor: que aguante el pico|L,4,0,no/sí|0001|1
-            010|∆ FREQ|Con TF-SET, ver la diferencia entre TX y RX|L,4,0,no/sí|0000|9
+            010|∆ FREQ|Con TF-SET, ver lo que separa TX y RX|L,4,0,no/sí|0000|9
             011|AIP.GAIN|S-meter: corregir lo que baja el AIP|L,4,0,no/sí|0000|1
             012|FM.S-MET|S-meter: corregirlo en FM|L,4,0,no/sí|0001|1
             013|LINE.ENH|Line Enhance (N.R.1)|L,4,0,no/sí|0001|3
@@ -323,33 +323,33 @@ final class MenusEmisora {
             026|PROC.HI|Procesador: agudos|L,4,0,−6 dB/−3 dB/0 dB/+3 dB/+6 dB|0003|4
             027|TX INH|No dejar que transmita|L,4,0,no/sí|0000|4
             028|VOX.GAIN|VOX: sensibilidad|N,4,0,7,1|0004|4
-            029|TX.WIDTH|Ancho de la voz al transmitir (SSB y AM)|L,4,0,1800 Hz/2000 Hz/2300 Hz/2600 Hz/3000 Hz|0002|4
-            030|TX.SHIFT|Dónde empieza la voz al transmitir (SSB y AM)|L,4,0,0 Hz/100 Hz/200 Hz/300 Hz/400 Hz/500 Hz|0003|4
+            029|TX.WIDTH|Al transmitir, ancho de la voz|L,4,0,1800 Hz/2000 Hz/2300 Hz/2600 Hz/3000 Hz|0002|4
+            030|TX.SHIFT|Al transmitir, la voz empieza en|L,4,0,0 Hz/100 Hz/200 Hz/300 Hz/400 Hz/500 Hz|0003|4
             031|TX EQ.|Ecualizador de transmisión (SSB)|L,4,0,agudos (H)/comb (C)/graves (B)|0000|4
-            032|AUTO.RET|Dejar el acoplador puesto después de sintonizar|L,4,0,no/sí|0001|8
-            033|TUN.WIDE|Acoplador: aceptar una ROE más alta|L,4,0,no/sí|0000|8
+            032|AUTO.RET|Dejarlo puesto después de sintonizar|L,4,0,no/sí|0001|8
+            033|TUN.WIDE|Aceptar una ROE más alta|L,4,0,no/sí|0000|8
             034|AUT.MODE|Elegir el modo sola, según la frecuencia|L,4,0,no/sí|0000|9
             035|BEEP|Pitido al pulsar las teclas|L,4,0,no/sí|0001|1
             036|BP.MODE|Pitidos de los modos, en Morse|L,4,0,no/sí|0001|1
             037|WARN.BP|Avisos, en Morse|L,4,0,no/sí|0001|1
             038|BP LV|Volumen de los pitidos|N,4,0,9,1|0004|1
-            039|REPEAT|Mensajes grabados (DRS): repetirlos|L,4,0,no/sí|0000|4
-            040|REP.TIME|Mensajes grabados (DRS): cada cuánto se repiten|L,4,0,1 s/2 s/3 s/4 s/5 s/10 s/15 s/20 s/25 s/30 s/35 s/40 s/45 s/50 s/55 s/60 s|0004|4
+            039|REPEAT|Mensajes de voz (DRS): repetirlos|L,4,0,no/sí|0000|4
+            040|REP.TIME|Mensajes de voz (DRS): cada cuánto|L,4,0,1 s/2 s/3 s/4 s/5 s/10 s/15 s/20 s/25 s/30 s/35 s/40 s/45 s/50 s/55 s/60 s|0004|4
             041|F.STEP|Dial: lo que avanza en una vuelta|L,4,0,5 kHz/10 kHz|0001|9
             042|BC.STEP|Onda media: pasos de 9 kHz|L,4,0,no/sí|0001/0000|9
             043|CH.STEP|Mando M.CH/VFO.CH: paso|L,4,0,1 kHz/5 kHz/10 kHz|0002|9
-            044|STEP.ADJ|Mando M.CH/VFO.CH: redondear la frecuencia|L,4,0,no/sí|0001|9
+            044|STEP.ADJ|Mando M.CH/VFO.CH: redondear|L,4,0,no/sí|0001|9
             045|PF.KEY.UL|Qué hace la tecla ENTER|P|0070|11
             046|PF.KEY.UR|Qué hace la tecla TF-SET|P|0071|11
             047|PF.KEY.LR|Qué hace la tecla 1MHz|P|0072|11
             048|PF.KEY.LL|Qué hace la tecla FINE|P|0073|11
-            049|CH.SHIFT|Poder mover la frecuencia de una memoria|L,4,0,no/sí|0000|10
+            049|CH.SHIFT|Poder mover el dial en una memoria|L,4,0,no/sí|0000|10
             050|DIMMER|Brillo de la pantalla|L,4,0,bajo/alto|0001|1
             051|LINEAR|Relé del amplificador lineal|L,4,0,apagado/rápido/lento|0001|4
             052|1M/500k|Tecla 1MHz: cuánto salta|L,4,0,100 kHz/500 kHz/1000 kHz|0002|11
             053|EXT RX|Usar la toma EXT RX (antena de recibir)|L,4,0,no/sí|0000|1
             054|TRNSFER|Pasar datos a otra emisora|!L,4,0,no/sí|0000|12
-            055|DIRECT|Datos que llegan de otra emisora: directos al VFO|L,4,0,no/sí|0000|12
+            055|DIRECT|Lo que llega de otra, directo al VFO|L,4,0,no/sí|0000|12
             056|COM.RATE|Velocidad del cable (COM)|!L,4,0,1200/2400/4800/4800 (2 bits)/9600/19200/38400/57600|0004|12
             057|SUB.TONE|Subtono|T|0008|7
             058|SUB.TONE|Subtono: cómo se manda|L,4,0,una ráfaga (B)/seguido (C)|0001|7
@@ -357,12 +357,12 @@ final class MenusEmisora {
             060|FM WIDE|FM ancha|L,4,0,no/sí|0001|7
             061|FM MIC|Ganancia del micrófono|L,4,0,baja/alta|0000|7
             062|FSK.SHFT|RTTY: separación entre los dos tonos|L,4,0,170 Hz/200 Hz/425 Hz/850 Hz|0000|6
-            063|MARK.POL|RTTY: con la tecla pulsada, manda la marca|L,4,0,no/sí|0000|6
+            063|MARK.POL|RTTY: la tecla pulsada es la marca|L,4,0,no/sí|0000|6
             064|FSK.TONE|RTTY: tono|L,4,0,1275 Hz/2125 Hz|0001|6
-            065|PG.S.HOLD|Buscar por tramos: esperar al mover el dial|L,4,0,no/sí|0000|10
+            065|PG.S.HOLD|Buscar por tramos: esperar en ellos|L,4,0,no/sí|0000|10
             066|GRP.SCAN|Buscar por grupos de memorias|L,4,0,no/sí|0000|10
-            067|BSY.STOP|Buscar en las memorias: pararse en las ocupadas|L,4,0,no/sí|0001|10
-            068|CAR.SCAN|Al encontrar una señal, seguir cuando se vaya|L,4,0,no/sí|0000|10
+            067|BSY.STOP|Buscar en memorias: parar si hay señal|L,4,0,no/sí|0001|10
+            068|CAR.SCAN|Al parar, seguir cuando se va la señal|L,4,0,no/sí|0000|10
             """;
     private static final String[] GRUPOS_870 = {"", "General", "AGC", "Filtros al recibir", "Transmisión", "CW", "Datos y RTTY", "FM", "Acoplador", "Dial y pasos", "Memorias y búsqueda",
             "Teclas", "Cable y otra emisora"};

@@ -403,8 +403,8 @@ final class VentanaMenus extends JDialog {
             deFabrica.setFont(new Font("Arial", Font.PLAIN, 12));
             deFabrica.setForeground(NOTA);
             deFabrica.setHorizontalAlignment(SwingConstants.RIGHT);
-            deFabrica.setPreferredSize(new Dimension(140, 20));
-            deFabrica.setMinimumSize(new Dimension(110, 20));
+            deFabrica.setPreferredSize(new Dimension(140, 32));
+            deFabrica.setMinimumSize(new Dimension(110, 32));
             add(deFabrica, c);
             volver.setPreferredSize(new Dimension(30, 28));
             volver.setMinimumSize(new Dimension(30, 28));
@@ -472,8 +472,10 @@ final class VentanaMenus extends JDialog {
             Color c = n == null ? NOTA : cambio ? EstiloB26.AMBAR : EstiloB26.TEXTO;   // en ámbar, lo que no está como viene de fábrica
             if (numero != null) numero.setForeground(c);
             if (lista != null) lista.setForeground(c);
-            deFabrica.setText(cambio ? "de fábrica: " + m.texto(m.valorFabrica()) : "");
-            deFabrica.setToolTipText(cambio ? deFabrica.getText() : null);
+            String fab = cambio ? "de fábrica: " + m.texto(m.valorFabrica()) : "";
+            boolean corta = deFabrica.getFontMetrics(deFabrica.getFont()).stringWidth(fab) <= 138;
+            deFabrica.setText(corta ? fab : "<html><div style='text-align:right'>de fábrica:<br>" + m.texto(m.valorFabrica()) + "</div></html>");
+            deFabrica.setToolTipText(cambio ? fab : null);
             volver.setVisible(cambio && !m.soloLeer);
             volver.setEnabled(se);
         }
