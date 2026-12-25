@@ -63,6 +63,7 @@ final class Barrido {
         if (cat.transmiteEnPantalla()) return "Está transmitiendo: espera a que acabe";
         if (FiltrosBanda.conDigitales()) return "Cierra antes la ventana DIGITALES";
         if (RepetirCq.llamando()) return "Para antes la llamada CQ";
+        if (Compartir.hayAlguien()) return "Cierra antes " + String.join(" y ", Compartir.quienes()) + ": está usando la emisora";
         if (plan(cat.bandaDe(cat.dialParaCq()), cat.dialParaCq()).length == 0) return "Ponte antes en una banda de radioaficionado o de CB";
         return null;
     }

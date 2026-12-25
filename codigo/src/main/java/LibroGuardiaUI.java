@@ -1217,7 +1217,21 @@ public class LibroGuardiaUI extends JFrame {
             @Override public void mouseClicked(MouseEvent e) { verDetalleSubida(); }
         });
         lblSubida.setBorder(BorderFactory.createEmptyBorder(0, 24, 0, 12));
-        panelInferior.add(lblSubida, BorderLayout.CENTER);
+        // 2.49: «Compartida con WSJT-X», en verde, al lado del CAT (solo si hay algún programa conectado)
+        lblCompartida = new JLabel();
+        lblCompartida.setFont(new Font("Dialog", Font.BOLD, 12));
+        lblCompartida.setForeground(new Color(75, 227, 106));
+        lblCompartida.setBorder(BorderFactory.createEmptyBorder(0, 18, 0, 0));
+        lblCompartida.setVisible(false);
+        lblCompartida.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        lblCompartida.setToolTipText("Compartir la emisora");
+        lblCompartida.addMouseListener(new MouseAdapter() { @Override public void mouseClicked(MouseEvent e) { VentanaCompartir.abrir(LibroGuardiaUI.this); } });
+        JPanel centroInferior = new JPanel(new BorderLayout());
+        centroInferior.setOpaque(false);
+        centroInferior.add(lblCompartida, BorderLayout.WEST);
+        centroInferior.add(lblSubida, BorderLayout.CENTER);
+        panelInferior.add(centroInferior, BorderLayout.CENTER);
+        SwingUtilities.invokeLater(() -> Compartir.alEmpezar(this));
 
         JLabel lblFirma = new JLabel("created by EA4IXR Apósitos");
         lblFirma.setFont(new Font("Arial", Font.ITALIC, 11));
@@ -1236,12 +1250,12 @@ public class LibroGuardiaUI extends JFrame {
         if (PANTALLA_PEQUENA) {
             // Pantalla pequeña: la barra de abajo en dos líneas, para que los textos no se monten
             panelInferior.remove(lblEstado);
-            panelInferior.remove(lblSubida);
+            panelInferior.remove(centroInferior);
             panelInferior.setLayout(new GridLayout(2, 1, 0, 2));
             JPanel lin1 = new JPanel(new BorderLayout());
             lin1.setOpaque(false);
             lin1.add(lblEstado, BorderLayout.WEST);
-            lin1.add(lblSubida, BorderLayout.CENTER);
+            lin1.add(centroInferior, BorderLayout.CENTER);
             panelInferior.add(lin1);
             JPanel lin2 = new JPanel(new BorderLayout());
             lin2.setOpaque(false);
@@ -3855,6 +3869,10 @@ public class LibroGuardiaUI extends JFrame {
         JMenuItem itemCascada = new JMenuItem("Cascada");
         itemCascada.addActionListener(e -> cat.abrirDialogoCascada());
         menuEstacion.add(itemCascada);
+        JMenuItem itemCompartir = new JMenuItem("Compartir la emisora");   // 2.49
+        itemCompartir.setToolTipText("Para usarla a la vez con WSJT-X, JTDX, fldigi…");
+        itemCompartir.addActionListener(e -> VentanaCompartir.abrir(this));
+        menuEstacion.add(itemCompartir);
         JMenuItem itemConfigQrz = new JMenuItem("Servicios online (QRZ, eQSL…)");
         itemConfigQrz.addActionListener(e -> abrirDialogoServiciosOnline());
         menuEstacion.add(itemConfigQrz);
@@ -12421,6 +12439,15 @@ public class LibroGuardiaUI extends JFrame {
         if (a == null) return -1;
         if (b == null) return 1;
         return a.compareTo(b);
+    }
+
+    private JLabel lblCompartida;
+    /** 2.49: qué programas están usando la emisora a través de Bitácora 26. */
+    void verCompartida() {
+        if (lblCompartida == null) return;
+        java.util.List<String> q = Compartir.quienes();
+        lblCompartida.setText(q.isEmpty() ? "" : "Compartida con " + String.join(", ", q));
+        lblCompartida.setVisible(!q.isEmpty());
     }
 
     void actualizarEstado() {

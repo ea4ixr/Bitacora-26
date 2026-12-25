@@ -88,7 +88,7 @@ final class FiltrosBanda {
         }
         if (!encendido() || hz <= 0) { sitio = ""; fase = 0; return null; }
         String banda = hz >= 26_500_000 && hz < 28_000_000 ? "CB" : cat.bandaDe(hz), m = modo(modo);
-        String aqui = banda == null || banda.isEmpty() || m.isEmpty() || conDigitales() ? "" : banda + "|" + m;
+        String aqui = banda == null || banda.isEmpty() || m.isEmpty() || conDigitales() || Compartir.hayAlguien() ? "" : banda + "|" + m;
         if (!aqui.equals(sitio)) {
             sitio = aqui;
             cambio = ya;

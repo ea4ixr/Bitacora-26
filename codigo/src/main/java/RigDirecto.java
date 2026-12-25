@@ -980,6 +980,15 @@ final class RigDirecto implements RigCat {
         try { puerto.escribir("IF;"); } catch (Exception ignored) { }
     }
 
+    /** 2.49: la frecuencia y el modo, sin esperar a que toque preguntarlos. */
+    void preguntarYa() {
+        if (barriendo) return;
+        try {
+            if (fam == Familia.ICOM) { escribirBytes(tramaCiv(pf.civ, 0x03)); Thread.sleep(25); escribirBytes(tramaCiv(pf.civ, 0x04)); }
+            else if (!binario) puerto.escribir("IF;");
+        } catch (Exception ignored) { }
+    }
+
     /** Espera a que la emisora diga algo nuevo, como mucho «ms». Devuelve true si hay algo nuevo que enseñar. */
     boolean esperarNovedad(long ms) throws InterruptedException {
         synchronized (novedad) {

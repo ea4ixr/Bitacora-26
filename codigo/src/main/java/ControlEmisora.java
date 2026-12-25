@@ -3456,6 +3456,8 @@ public class ControlEmisora {
         return t[t.length - 1][1];
     }
 
+    /** 2.49: la última señal del VFO en uso, en unidades S (9 = S9, 10 = S9+10…); NaN = no se sabe. */
+    volatile double ultimaSenal = Double.NaN;
     /** Respuesta de un medidor. Devuelve true si ya está atendida. */
     private boolean leerMedidor(String prefijo, String carga) {
         int tipo = tipoMedidores(emisoraActiva());
@@ -3467,13 +3469,13 @@ public class ControlEmisora {
                 if (emisoraTransmitiendo) return true;
                 double s = tabla(SM_YAESU, Integer.parseInt(d.substring(1, 4)));
                 boolean suya = !dosReceptores || (d.charAt(0) == '1') == enVfoB();   // 2.48: ¿es la señal del VFO en uso o la del otro?
-                if (suya) m.senal(s);
+                if (suya) { m.senal(s); ultimaSenal = s; }
                 else if (dobleEscucha && pantallaVfo != null) pantallaVfo.lcdOtro.medidores.senal(s);
                 return true;
             }
             int v = Integer.parseInt(d.substring(0, 4));   // TS-870: 0..30 (15 = S9); al transmitir, la potencia
             if (emisoraTransmitiendo) m.potenciaPorCiento(v / 30.0);
-            else m.senal(v <= 15 ? v * 9 / 15.0 : 9 + (v - 15) * 6 / 15.0);
+            else m.senal(ultimaSenal = v <= 15 ? v * 9 / 15.0 : 9 + (v - 15) * 6 / 15.0);
             return false;
         }
         if (!prefijo.equals("RM") || d.length() < 4) return false;
@@ -4255,6 +4257,8 @@ public class ControlEmisora {
         Object m = app.cbModo.getSelectedItem();
         return m == null ? 0 : codigoModoOmniRig(m.toString(), dialHz());
     }
+    boolean splitPuesto() { return txSplitHz > 0 || tgSplit != null && tgSplit.isSelected(); }
+
     /** ¿Está ya la emisora en ese modo, y la pestaña con sus filtros? */
     boolean modoPuesto(int codigo) {
         String n = app.convertirModoOmniRig(codigo);
