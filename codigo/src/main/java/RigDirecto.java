@@ -521,6 +521,30 @@ final class RigDirecto implements RigCat {
 
     /** Igual, probando primero «preferida» (la que está elegida en la ventana). */
     static long[] buscarVelocidad(String modelo, String com, int preferida, Consumer<String> avance) throws Exception {
+        return buscarVelocidad(modelo, com, preferida, 0, 99, avance);
+    }
+
+    /**
+     * 2.54: la emisora ha hecho aparecer dos puertos y no se sabe cuál es el del CAT (Windows no dice sus nombres). Primero, las velocidades más corrientes
+     * en uno y en otro; luego, las demás. En usado[0] deja el que contesta.
+     */
+    static long[] buscarEnLosDos(String modelo, String uno, String otro, int preferida, String[] usado, Consumer<String> avance) throws Exception {
+        final int CORRIENTES = preferida <= 0 || preferida == 38400 || preferida == 4800 ? 2 : 3;      // la elegida, 38400 y 4800, que son las de las Yaesu
+        Exception noAbre = null;
+        for (int vuelta = 0; vuelta < 2; vuelta++) for (String c : new String[]{uno, otro}) try {
+            usado[0] = c;
+            return buscarVelocidad(modelo, c, preferida, vuelta == 0 ? 0 : CORRIENTES, vuelta == 0 ? CORRIENTES : 99, avance);
+        } catch (InterruptedException e) {
+            throw e;
+        } catch (Exception e) {
+            if (String.valueOf(e.getMessage()).startsWith("no se puede abrir")) noAbre = e;
+        }
+        usado[0] = uno;
+        if (noAbre != null) throw noAbre;
+        throw new Exception("La emisora no contesta ni por el " + uno + " ni por el " + otro + ". Mira que esté encendida.");
+    }
+
+    private static long[] buscarVelocidad(String modelo, String com, int preferida, int desde, int hasta, Consumer<String> avance) throws Exception {
         Perfil pf = perfil(modelo);
         if (pf == null) throw new Exception("la " + modelo + " todavía no se puede conectar sin OmniRig");
         Familia f = pf.fam;
@@ -532,6 +556,7 @@ final class RigDirecto implements RigCat {
             if (preferida > 0) orden.add(preferida);
             if (!orden.contains(pf.baudios)) orden.add(pf.baudios);
             for (int v : VELOCIDADES) if (!orden.contains(v)) orden.add(v);
+            orden = orden.subList(Math.min(desde, orden.size()), Math.min(hasta, orden.size()));
             ControlEmisora.registroCat("Buscar velocidad: " + modelo + " · familia " + f + " · " + pf.bitsParada + " bit(s) de parada · RTS "
                     + pf.rts + " · DTR " + pf.dtr + (f == Familia.ICOM ? String.format(" · CI-V %02Xh", pf.civ) : ""));
             if (f == Familia.ICOM) return buscarIcom(ps, pf, com, orden, avance);   // 2.49

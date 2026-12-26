@@ -946,8 +946,11 @@ public class ControlEmisora {
     private static final java.util.Map<String, String> nombresDePuertos = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** Lee de Windows el nombre de cada puerto COM (tarda 1 o 2 segundos: llamar fuera de la ventana). */
+    private static volatile String sinNombres = "";      // 2.54: lo que ha dicho Windows en vez de los nombres
     static java.util.Map<String, String> leerNombresDePuertos() {
         java.util.Map<String, String> r = new java.util.HashMap<>();
+        StringBuilder dice = new StringBuilder();
+        sinNombres = "";
         if (puertosDePrueba != null) { r.putAll(puertosDePrueba); nombresDePuertos.putAll(r); return r; }
         try {
             Process pr = new ProcessBuilder("powershell", "-NoProfile", "-NonInteractive", "-Command",
@@ -958,10 +961,12 @@ public class ControlEmisora {
                 while ((ln = br.readLine()) != null) {
                     java.util.regex.Matcher m = pc.matcher(ln.trim());
                     if (m.find()) r.put(m.group(2).toUpperCase(), m.group(1).trim());
+                    else if (dice.length() < 300) dice.append(ln.trim()).append(' ');
                 }
             }
             pr.waitFor(10, java.util.concurrent.TimeUnit.SECONDS);
-        } catch (Exception ignored) { }
+        } catch (Exception e) { dice.append(e.getMessage()); }
+        sinNombres = dice.isEmpty() ? "no contesta nada" : dice.toString().trim();
         nombresDePuertos.putAll(r);
         return r;
     }
@@ -1055,6 +1060,9 @@ public class ControlEmisora {
                     for (String c : puertosSerie()) if (!antes.contains(c)) nuevos.add(c);
                     java.util.Map<String, String> nombres = leerNombresDePuertos();
                     String[] el = elegirPuertoCat(nuevos, nombres);
+                    StringBuilder que = new StringBuilder("Detectar mi emisora: han aparecido");      // 2.54: para los informes
+                    for (String c : nuevos) que.append(' ').append(c).append(" «").append(nombres.getOrDefault(c, "sin nombre")).append('»');
+                    registroCat(que + (nombres.isEmpty() ? " · Windows no dice los nombres: " + sinNombres : ""));
                     if (el != null) res[0] = new String[]{el[0], el[1], nombres.getOrDefault(el[0], "")};
                     SwingUtilities.invokeLater(d::dispose);
                     return;
@@ -1568,12 +1576,17 @@ public class ControlEmisora {
         cartaD.add(new JLabel("   Velocidad:"), gd); cartaD.add(cbBaud, gd);
         JButton bDetectarE = new JButton("Detectar…");
         bDetectarE.setToolTipText("Desenchufa y enchufa el cable USB: el puerto que aparece es el de tu emisora");
+        final String[] pareja = {null, null};      // 2.54: los dos puertos que han aparecido con la emisora, si no se sabe cuál es el del CAT
         bDetectarE.addActionListener(e -> {
             String[] r = detectarPuertoEmisora(SwingUtilities.getWindowAncestor(cbPuerto));
             if (r == null) return;
+            pareja[0] = r[0];
+            pareja[1] = r[1] == null || puertoQueNoEsCat(nombresDePuertos.get(r[1])) ? null : r[1];
+            if (r[1] != null && ((DefaultComboBoxModel<String>) cbPuerto.getModel()).getIndexOf(r[1]) < 0) cbPuerto.addItem(r[1]);
             if (((DefaultComboBoxModel<String>) cbPuerto.getModel()).getIndexOf(r[0]) < 0) cbPuerto.addItem(r[0]);
             cbPuerto.setSelectedItem(r[0]);
             cbPuerto.putClientProperty("elegido", true);
+            if (pareja[1] != null && !puertoEnhanced(nombresDePuertos.get(r[0])) && tgDirecta.isSelected()) bProbar.doClick(0);      // 2.54: no se sabe cuál de los dos es: se pregunta en ellos
         });
         cartaD.add(new JLabel(" "), gd); cartaD.add(bDetectarE, gd);
         gd.gridy = 1; gd.gridx = 0; gd.gridwidth = 4;
@@ -1607,11 +1620,14 @@ public class ControlEmisora {
                 String res;
                 boolean bien = false;
                 long[] r = null;
+                String[] usado = {com.toString()};
+                String otro = pareja[1] == null ? null : usado[0].equals(pareja[0]) ? pareja[1] : usado[0].equals(pareja[1]) ? pareja[0] : null;
                 try {
-                    r = RigDirecto.buscarVelocidad(mod, com.toString(), cbBaud.getSelectedItem() == null ? 0 : (Integer) cbBaud.getSelectedItem(),
-                            txt -> SwingUtilities.invokeLater(() -> lblProbar.setText(txt)));
+                    int suya = cbBaud.getSelectedItem() == null ? 0 : (Integer) cbBaud.getSelectedItem();
+                    java.util.function.Consumer<String> avance = txt -> SwingUtilities.invokeLater(() -> lblProbar.setText(txt));
+                    r = otro == null ? RigDirecto.buscarVelocidad(mod, usado[0], suya, avance) : RigDirecto.buscarEnLosDos(mod, usado[0], otro, suya, usado, avance);
                     bien = true;
-                    res = "✓ Contesta: " + String.format(java.util.Locale.GERMANY, "%,d", r[1]) + " Hz (" + r[0] + " baudios"
+                    res = "✓ Contesta: " + String.format(java.util.Locale.GERMANY, "%,d", r[1]) + " Hz (" + (otro == null ? "" : usado[0] + ", ") + r[0] + " baudios"
                             + (r.length > 2 && r[2] != RigDirecto.direccionCiv(mod) ? String.format(", dirección CI-V %02Xh", r[2]) : "") + ")";
                 } catch (Exception ex) {
                     res = "✗ " + ex.getMessage();
@@ -1621,6 +1637,7 @@ public class ControlEmisora {
                 final long[] fr = r;
                 SwingUtilities.invokeLater(() -> {
                     bProbar.setEnabled(true);
+                    if (fbien && otro != null) cbPuerto.setSelectedItem(usado[0]);
                     if (fbien) cbBaud.setSelectedItem((int) fr[0]);
                     if (fbien) civHallada[0] = fr.length > 2 ? (int) fr[2] : 0;
                     lblProbar.setForeground(fbien ? VERDE_ENCENDIDO : new Color(255, 120, 110));
