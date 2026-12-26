@@ -8,15 +8,17 @@ import javax.swing.*;
 final class VentanaCompartir extends JDialog {
     private static VentanaCompartir abierta;
     private static final Color VERDE_CLARO = new Color(75, 227, 106), NARANJA = new Color(255, 170, 90), CLARO = new Color(230, 238, 252), OSCURO = new Color(11, 16, 24), RAYA = new Color(70, 90, 120);
-    /** Lo que se pone en cada programa: {nombre, {casilla, valor}…}. SERVIDOR se cambia por «localhost:4532». */
+    /** Lo que se pone en cada programa: {nombre, {casilla, valor}…, dónde, qué va primero}. SERVIDOR se cambia por «localhost:4532». */
     private static final Object[][] PROGRAMAS = {
-            {"WSJT-X", new String[][]{{"Rig", "Hamlib NET rigctl"}, {"Network Server", "SERVIDOR"}, {"PTT Method", "CAT"}, {"Split Operation", "Fake It"}}, "File → Settings → Radio. Luego pulsa «Test CAT»: tiene que ponerse verde."},
-            {"JTDX", new String[][]{{"Rig", "Hamlib NET rigctl"}, {"Network Server", "SERVIDOR"}, {"PTT Method", "CAT"}, {"Split Operation", "Fake It"}}, "File → Settings → Radio. Luego pulsa «Test CAT»: tiene que ponerse verde."},
-            {"fldigi", new String[][]{{"Rig", "Hamlib NET rigctl"}, {"Device", "SERVIDOR"}, {"PTT", "PTT via Hamlib command"}}, "Configure → Rig Control → Hamlib. Marca «Use Hamlib» y pulsa «Initialize»."}};
+            {"WSJT-X", new String[][]{{"Rig", "Hamlib NET rigctl"}, {"Network Server", "SERVIDOR"}, {"PTT Method", "CAT"}, {"Mode", "Data/Pkt"}, {"Split Operation", "Fake It"}}, "File → Settings → Radio. Luego pulsa «Test CAT»: tiene que ponerse verde.",
+                    "Elige primero el Rig: hasta entonces no sale la casilla «Network Server»."},
+            {"JTDX", new String[][]{{"Rig", "Hamlib NET rigctl"}, {"Network Server", "SERVIDOR"}, {"PTT Method", "CAT"}, {"Mode", "Data/Pkt"}, {"Split Operation", "Fake It"}}, "File → Settings → Radio. Luego pulsa «Test CAT»: tiene que ponerse verde.",
+                    "Elige primero el Rig: hasta entonces no sale la casilla «Network Server»."},
+            {"fldigi", new String[][]{{"Rig", "Hamlib NET rigctl"}, {"Device", "SERVIDOR"}, {"PTT", "PTT via Hamlib command"}}, "Configure → Rig Control → Hamlib. Marca «Use Hamlib» y pulsa «Initialize».", " "}};
 
     private final LibroGuardiaUI app;
     private final JCheckBox si = new JCheckBox("Dejar que otros programas usen la emisora"), tx = new JCheckBox("También para transmitir");
-    private final JLabel estado = new JLabel(" "), tituloDe = new JLabel(), ayuda = new JLabel();
+    private final JLabel estado = new JLabel(" "), tituloDe = new JLabel(), primero = new JLabel(), ayuda = new JLabel();
     private final JPanel datos = new JPanel(new GridBagLayout());
     private final Dibujo dibujo = new Dibujo();
     private int elegido;
@@ -64,7 +66,13 @@ final class VentanaCompartir extends JDialog {
         que.setBorder(new EstiloB26.Recuadro(null));
         tituloDe.setFont(new Font("Arial", Font.BOLD, 14));
         tituloDe.setForeground(EstiloB26.AMBAR);
-        que.add(tituloDe, BorderLayout.NORTH);
+        primero.setFont(new Font("Arial", Font.BOLD, 13));
+        primero.setForeground(CLARO);
+        JPanel arriba = new JPanel(new BorderLayout(0, 6));
+        arriba.setOpaque(false);
+        arriba.add(tituloDe, BorderLayout.NORTH);
+        arriba.add(primero, BorderLayout.CENTER);
+        que.add(arriba, BorderLayout.NORTH);
         datos.setOpaque(false);
         que.add(datos, BorderLayout.CENTER);
         ayuda.setFont(new Font("Arial", Font.PLAIN, 13));
@@ -105,12 +113,13 @@ final class VentanaCompartir extends JDialog {
         Object[] p = PROGRAMAS[elegido];
         tituloDe.setText("Qué se pone en " + p[0]);
         ayuda.setText((String) p[2]);
+        primero.setText((String) p[3]);
         GridBagConstraints g = new GridBagConstraints();
         g.insets = new Insets(3, 0, 3, 12);
         g.anchor = GridBagConstraints.WEST;
         g.fill = GridBagConstraints.HORIZONTAL;
         String[][] l = (String[][]) p[1];
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             g.gridy = i;
             g.gridx = 0;
             g.weightx = 0;
