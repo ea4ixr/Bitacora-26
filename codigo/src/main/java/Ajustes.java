@@ -120,25 +120,29 @@ final class Ajustes {
         Cosa c = a.cosas.get("MODO");
         if (c == null || !c.mandos.containsKey("modo") || c.mandos.containsKey("dig")) return;
         int m = Integer.parseInt(c.mandos.get("modo"));
-        String n = ControlEmisora.nombreModo(m), d = n.startsWith("DATA") ? SOLO : NADA;
-        if (n.startsWith("CW")) d = "CW";
-        else if (n.startsWith("DATA") || n.equals("USB")) {
-            Cosa f = a.cosas.get("FREC");
-            long hz = f == null || !f.mandos.containsKey("hz") ? 0 : Long.parseLong(f.mandos.get("hz"));
-            for (String x : DIGITALES) if (VentanaDigitales.esLlamada(x, hz)) { d = x; break; }
-            for (String x : DIGITALES) if (a.nombre.toUpperCase(Locale.ROOT).contains(x)) { d = x; break; }
-        }
+        Cosa f = a.cosas.get("FREC");
+        String d = digitalQueToca(a.nombre, f == null || !f.mandos.containsKey("hz") ? 0 : Long.parseLong(f.mandos.get("hz")), m);
         c.mandos.put("dig", d);
         c.texto = textoDeModo(m, d);
+    }
+    /** El modo de DIGITALES que le toca a un ajuste o a una memoria que no lo dice: CW, o el de su nombre o su frecuencia (o SOLO, o NADA). */
+    static String digitalQueToca(String nombre, long hz, int modo) {
+        String n = ControlEmisora.nombreModo(modo), d = n.startsWith("DATA") ? SOLO : NADA;
+        if (n.startsWith("CW")) d = "CW";
+        else if (n.startsWith("DATA") || n.equals("USB")) {
+            for (String x : DIGITALES) if (VentanaDigitales.esLlamada(x, hz)) { d = x; break; }
+            for (String x : DIGITALES) if (nombre.toUpperCase(Locale.ROOT).contains(x)) { d = x; break; }
+        }
+        return d;
     }
 
     private static Cosa repetidor(String cod) { Cosa c = new Cosa(); c.texto = YaesuTodoModo.decir(cod); c.mandos.put("rep", cod); return c; }
 
     /** Para una memoria con repetidor: frecuencia, modo y, cuando la emisora ya está ahí, la separación y el subtono. */
-    static Ajuste deMemoria(String nombre, long hz, int modo, String rep) {
+    static Ajuste deMemoria(String nombre, long hz, int modo, String digital, String rep) {
         Ajuste a = new Ajuste(nombre);
         a.cosas.put("FREC", frecuencia(hz));
-        a.cosas.put("MODO", modo(modo, NADA));
+        a.cosas.put("MODO", modo(modo, digital));
         a.cosas.put("REP", repetidor(rep));
         for (Cosa c : a.cosas.values()) c.si = true;
         return a;
@@ -234,7 +238,7 @@ final class Ajustes {
     }
 
     /** DIGITALES, si está abierta en un modo que va con el que tiene la emisora. */
-    private static String digitalDeAhora(int modo) {
+    static String digitalDeAhora(int modo) {
         String n = ControlEmisora.nombreModo(modo), d = VentanaDigitales.abiertaEn();
         boolean cw = n.startsWith("CW"), datos = n.startsWith("DATA");
         if (d.equals("CW") && (cw || datos) || !d.isEmpty() && !d.equals("CW") && (datos || n.equals("USB"))) return d;

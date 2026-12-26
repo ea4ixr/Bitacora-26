@@ -41,6 +41,14 @@ class VentanaDigitales extends JFrame {
         instancia.toFront();
     }
 
+    /** 2.53: el botón DIGITALES. Si estaba cerrada, la emisora va a la frecuencia de FT8 (o del modo en que se abra) de su banda; si ya estaba abierta, no se mueve nada. */
+    static void abrirConElBoton(LibroGuardiaUI app) {
+        boolean cerrada = abiertaEn().isEmpty();
+        abrir(app);
+        VentanaDigitales d = instancia;
+        if (cerrada) SwingUtilities.invokeLater(() -> { if (d.isDisplayable()) d.aSuFrecuencia(d.modoDeAhora(), false); });      // detrás de lo que hace ella al abrirse
+    }
+
     // ------------------------------------------------------------------ 2.52: los ajustes de un toque la abren en su modo (idea de Javier, 26-dic-2026)
     /** En qué modo está abierta («» = cerrada). */
     static String abiertaEn() {
@@ -78,11 +86,19 @@ class VentanaDigitales extends JFrame {
     /** Ya se ha cerrado: los relojes de RTTY y de CW se paran (si no, se quedaría en la memoria cada vez que un ajuste la abre y la cierra). */
     boolean cerrada() { return cerrada; }
 
+    /** 2.53: ¿DIGITALES está transmitiendo? */
+    static boolean transmite() { return instancia != null && instancia.isDisplayable() && instancia.transmiteAhora() || Boolean.TRUE.equals(wspr("transmite")); }
+
     private boolean transmiteAhora() { return emisor.transmitiendo() || cw != null && cw.transmite() || rtty != null && rtty.transmite(); }
 
+    private boolean porAjuste = false;      // lo mueve el ajuste (o la memoria): los botones de modo no
     private void ponerseEn(String modo, long hz) {
         JToggleButton b = botonesModo.get(modo);
         if (b == null || !b.isEnabled()) return;
+        porAjuste = true;
+        try { pasarA(modo, hz, b); } finally { porAjuste = false; }
+    }
+    private void pasarA(String modo, long hz, JToggleButton b) {
         if (modo.equals("WSPR")) {
             b.doClick(0);      // abre su ventana
             wspr("escucharEn", hz);
@@ -578,7 +594,7 @@ class VentanaDigitales extends JFrame {
                 boolean hayExtra = extra != null && existeClase(extra);
                 if (m.equals("RTTY") || m.equals("CW")) {   // RTTY y CW tienen su propia parte de abajo
                     b.setToolTipText(m + ": cambia la parte de abajo a " + m);
-                    b.addActionListener(e -> { if (m.equals("CW")) ponerCw(true); else ponerRtty(true); });
+                    b.addActionListener(e -> yASuFrecuencia(m, () -> { if (m.equals("CW")) ponerCw(true); else ponerRtty(true); }));
                     grupo.add(b);
                     botonesModo.put(m, b);
                     fila.add(b);
@@ -586,9 +602,10 @@ class VentanaDigitales extends JFrame {
                 }
                 b.setEnabled(listo || hayExtra);
                 b.setToolTipText(listo ? "Modo " + m : m + ": abre su ventana (balizas)");
-                if (listo) b.addActionListener(e -> cambiarModo(m));
+                if (listo) b.addActionListener(e -> yASuFrecuencia(m, () -> cambiarModo(m)));
                 if (hayExtra) b.addActionListener(e -> {
-                    abrirModoExtra(extra);
+                    if (Boolean.TRUE.equals(wspr("estaAbierta"))) abrirModoExtra(extra);      // ya estaba: solo se trae delante
+                    else yASuFrecuencia(m, () -> abrirModoExtra(extra));
                     JToggleButton actual = botonesModo.get(motor.modo().name());
                     if (actual != null) actual.setSelected(true);
                 });
@@ -1132,6 +1149,37 @@ class VentanaDigitales extends JFrame {
         lblEstado.setText("  Modo " + m + ": elige la banda arriba para ir a su frecuencia de llamada.");
     }
 
+    // ------------------------------------------------------------------ 2.53: cada modo, a su frecuencia (idea de Javier, 26-dic-2026)
+    private String modoDeAhora() { return enCw ? "CW" : enRtty ? "RTTY" : motor.modo().name(); }
+
+    /** Se ha pulsado un modo: se cambia y la emisora va a su frecuencia en la banda en la que está. */
+    private void yASuFrecuencia(String modo, Runnable cambiar) {
+        boolean transmitia = transmite();      // antes de cambiar: al cambiar de modo se corta
+        cambiar.run();
+        if (!porAjuste) aSuFrecuencia(modo, transmitia);
+    }
+
+    /** Con el CAT, y sin transmitir. Si no se sabe dónde está la emisora, o ese modo no tiene frecuencia en la banda, no se mueve (y se dice). */
+    private void aSuFrecuencia(String modo, boolean transmitia) {
+        ControlEmisora cat = app.cat;
+        if (!LibroGuardiaUI.catConectado) return;
+        if (transmitia || transmite() || cat.transmiteEnPantalla()) {
+            lblEstado.setText("  Modo " + modo + ": la emisora estaba transmitiendo y no se ha movido. Pulsa la banda arriba.");
+            return;
+        }
+        String banda = cat.ultimaFreqCatHz >= 100_000 ? app.bandaPorFrecuencia(cat.ultimaFreqCatHz) : null;
+        long hz = 0;
+        if (modo.equals("CW")) { for (String[] b : FREC_CW) if (b[0].equals(banda)) hz = Long.parseLong(b[1]); }
+        else hz = llamada(modo, banda);
+        if (hz <= 0) {
+            lblEstado.setText("  " + modo + " no tiene frecuencia " + (banda == null ? "donde está la emisora" : "en " + banda) + ": no se ha movido. Pulsa otra banda arriba.");
+            return;
+        }
+        irAFrecuencia(hz, modo);
+        if (modo.equals("WSPR")) wspr("ponerBanda", hz);
+        ponerBandaEnLista(hz);
+    }
+
     private void llenarBandas() {
         String[][] tabla = enCw ? FREC_CW : enRtty ? FREC_RTTY : motor.modo() == GeneradorFtx.Modo.FT8 ? FREC_FT8 : FREC_FT4;
         for (Map.Entry<String, JToggleButton> e : botonesBanda.entrySet()) {
@@ -1282,23 +1330,24 @@ class VentanaDigitales extends JFrame {
     }
 
     /** Pone el contacto (y la emisora, con CAT) en una frecuencia de FT8/FT4: dial en USB. */
-    private void irAFrecuencia(long hz) {
+    private void irAFrecuencia(long hz) { irAFrecuencia(hz, modoDeAhora()); }
+    private void irAFrecuencia(long hz, String m) {
         ControlEmisora cat = app.cat;
         String banda = app.bandaPorFrecuencia(hz);
         if (banda != null && ControlEmisora.comboContiene(app.cbBanda, banda)) app.cbBanda.setSelectedItem(banda);
         String f = String.format(Locale.GERMANY, "%,d", hz);
         cat.frecuenciaPorPrograma = true;
         try { app.txtFreqTx.setText(f); app.txtFreqRx.setText(f); } finally { cat.frecuenciaPorPrograma = false; }
-        String m = enCw ? "CW" : enRtty ? "RTTY" : motor.modo().name();
         if (ControlEmisora.comboContiene(app.cbModo, m)) app.cbModo.setSelectedItem(m);
+        boolean conLlave = m.equals("CW") && cw != null && cw.quiereModoCw();
         if (LibroGuardiaUI.catConectado) {
             // CW con la llave o por el puerto COM: la emisora en CW; CW por sonido, FT8/FT4 y RTTY: como diga «Modo al transmitir»
-            int codigo = enCw && cw != null && cw.quiereModoCw() ? ControlEmisora.codigoModoOmniRig("CW", hz) : codigoModoTx(hz);
+            int codigo = conLlave ? ControlEmisora.codigoModoOmniRig("CW", hz) : codigoModoTx(hz);
             cat.enviarOrden("DIGITALES " + f, rig -> ControlEmisora.ponerFrecuenciaYModo(rig, (int) hz, codigo));
         }
         cat.refrescarFrontal();
-        String nm = "DATOS".equals(modoTx) ? " (modo DATOS)" : "USB".equals(modoTx) ? " USB" : "";
-        if (enCw && cw != null && cw.quiereModoCw()) nm = " (modo CW)";
+        String nm = "DATOS".equals(modoTx) && !datosEsUsb() ? " (modo DATOS)" : "NINGUNO".equals(modoTx) ? "" : " USB";
+        if (conLlave) nm = " (modo CW)";
         lblEstado.setText("  " + m + " en " + formatoMhz(hz) + " MHz" + nm + (LibroGuardiaUI.catConectado ? " (la emisora también)" : " (sin CAT: pon la emisora a mano)"));
     }
 
@@ -1508,11 +1557,17 @@ class VentanaDigitales extends JFrame {
         return "";
     }
 
+    /** 2.53: en las Kenwood, el modo «datos» del cable es FSK, que solo vale para RTTY con su propio aparato: FT8 y los demás van por sonido, en USB. */
+    private static boolean datosEsUsb() {
+        ControlEmisora.EmisoraConfig e = ControlEmisora.emisoraActiva();
+        return e != null && e.modelo.startsWith("Kenwood");
+    }
+
     /** Código de modo de OmniRig según «Modo al transmitir» (0 = no tocar el modo). */
     private int codigoModoTx(long hz) {
         return switch (modoTx) {
             case "NINGUNO" -> 0;
-            case "DATOS" -> PM_DIG_U;
+            case "DATOS" -> datosEsUsb() ? ControlEmisora.codigoModoOmniRig("USB", hz) : PM_DIG_U;
             default -> ControlEmisora.codigoModoOmniRig("USB", hz);
         };
     }

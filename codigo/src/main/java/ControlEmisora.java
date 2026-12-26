@@ -6321,8 +6321,8 @@ public class ControlEmisora {
         estiloCtrl(app.btnDigitales);
         app.btnDigitales.setFont(new Font("Arial", Font.BOLD, 12));
         app.btnDigitales.setMargin(new Insets(3, 1, 3, 1));
-        app.btnDigitales.setToolTipText("Abre la ventana DIGITALES (FT8 / FT4). Botón derecho: usar WSJT-X u otro programa");
-        app.btnDigitales.addActionListener(e -> VentanaDigitales.abrir(app));
+        app.btnDigitales.setToolTipText("Abre la ventana DIGITALES y lleva la emisora a la frecuencia de FT8 de su banda. Botón derecho: usar WSJT-X u otro programa");
+        app.btnDigitales.addActionListener(e -> VentanaDigitales.abrirConElBoton(app));
         app.btnDigitales.addMouseListener(new MouseAdapter() {
             @Override public void mouseReleased(MouseEvent e) {
                 if (!SwingUtilities.isRightMouseButton(e)) return;

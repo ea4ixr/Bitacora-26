@@ -61,6 +61,16 @@ public final class VentanaWspr extends JFrame {
     public static boolean estaAbierta() { return abierta != null && abierta.isDisplayable(); }
     /** La cierra, si no está transmitiendo una baliza. */
     public static void cerrar() { if (estaAbierta() && !abierta.transmitiendo) abierta.dispose(); }
+    /** 2.53: ¿está transmitiendo una baliza? */
+    public static boolean transmite() { return estaAbierta() && abierta.transmitiendo; }
+    /** 2.53: la emisora ya va a esa frecuencia: se elige su banda sin mandar nada. */
+    public static void ponerBanda(long hz) {
+        if (!estaAbierta()) return;
+        java.util.function.LongConsumer s = SINTONIZAR;
+        SINTONIZAR = null;
+        try { for (int i = 0; i < BANDAS.length; i++) if (llamada(BANDAS[i][0]) == hz && abierta.cbBanda.getSelectedIndex() != i) abierta.cbBanda.setSelectedIndex(i); }
+        finally { SINTONIZAR = s; }
+    }
     /** La emisora ya está en esa frecuencia: se elige su banda sin mandar nada, y a escuchar. */
     public static void escucharEn(long hz) {
         VentanaWspr v = abierta;

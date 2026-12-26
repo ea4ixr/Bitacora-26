@@ -12,14 +12,33 @@ import javax.swing.*;
 final class Memorias extends JDialog {
     private static final String CLAVE = "MEMORIAS";
     private static final Color VERDE_CLARO = new Color(75, 227, 106), NARANJA = new Color(255, 170, 90), CLARO = new Color(230, 238, 252), RAYA = new Color(43, 57, 80);
-    private static final int[] MODOS = {ControlEmisora.MODO_LSB, ControlEmisora.MODO_USB, ControlEmisora.MODO_CW, ControlEmisora.MODO_AM, ControlEmisora.MODO_FM, ControlEmisora.MODO_DATOS};
+    /** Un modo de la lista de la ficha: el de la emisora y, desde la 2.53, en cuál abre DIGITALES (como en los ajustes de un toque). */
+    private record Modo(int codigo, String digital) {
+        String texto() { return Ajustes.textoDeModo(codigo, digital); }
+    }
+    private static final List<Modo> MODOS = modos();
+    private static List<Modo> modos() {
+        List<Modo> r = new ArrayList<>();
+        for (int x : new int[]{ControlEmisora.MODO_LSB, ControlEmisora.MODO_USB, ControlEmisora.MODO_AM, ControlEmisora.MODO_FM}) r.add(new Modo(x, Ajustes.NADA));
+        for (String d : Ajustes.DIGITALES) r.add(new Modo(ControlEmisora.MODO_DATOS, d));
+        r.add(new Modo(ControlEmisora.MODO_CW, "CW"));
+        r.add(new Modo(ControlEmisora.MODO_CW, Ajustes.SOLO));
+        r.add(new Modo(ControlEmisora.MODO_DATOS, Ajustes.SOLO));
+        return r;
+    }
 
     static final class Memoria {
         String nombre;
         long hz;
         int modo;
         String rep = "";      // repetidor y subtono (YaesuTodoModo), si lo lleva
+        String digital;       // 2.53: en qué modo abre DIGITALES (o Ajustes.SOLO, o Ajustes.NADA); null = no lo dice
         Memoria(String nombre, long hz, int modo) { this.nombre = nombre; this.hz = hz; this.modo = modo; }
+        /** Las guardadas antes de la 2.53 no lo decían: el que toque por su modo, su nombre o su frecuencia, como en los ajustes. */
+        String digital() { return digital != null ? digital : Ajustes.digitalQueToca(nombre, hz, modo); }
+        boolean abre() { return !digital().equals(Ajustes.NADA) && !digital().equals(Ajustes.SOLO); }
+        /** Lo que pone en la columna «Modo». */
+        String textoModo() { return digital().equals(Ajustes.SOLO) ? ControlEmisora.nombreModo(modo) : Ajustes.textoDeModo(modo, digital()); }
     }
 
     static List<Memoria> leer() {
@@ -34,6 +53,7 @@ final class Memorias extends JDialog {
                 if (c.length < 3) continue;
                 Memoria m = new Memoria(URLDecoder.decode(c[0], StandardCharsets.UTF_8), Long.parseLong(c[1]), Integer.parseInt(c[2]));
                 if (c.length > 3) m.rep = URLDecoder.decode(c[3], StandardCharsets.UTF_8);
+                if (c.length > 4 && !c[4].isEmpty()) m.digital = c[4];
                 r.add(m);
             }
             catch (IllegalArgumentException estropeada) { System.err.println("[Memorias] una no se entiende: " + estropeada); }
@@ -43,7 +63,7 @@ final class Memorias extends JDialog {
     static void guardar(List<Memoria> l) {
         StringBuilder sb = new StringBuilder();
         for (Memoria m : l) sb.append(sb.isEmpty() ? "" : "|").append(URLEncoder.encode(m.nombre, StandardCharsets.UTF_8)).append(';').append(m.hz).append(';').append(m.modo)
-                .append(m.rep.isEmpty() ? "" : ";" + URLEncoder.encode(m.rep, StandardCharsets.UTF_8));
+                .append(';').append(URLEncoder.encode(m.rep, StandardCharsets.UTF_8)).append(';').append(m.digital());      // el último, para que los programas anteriores la lean igual
         LibroGuardiaUI.ConfigApp.put(CLAVE, sb.toString());
     }
 
@@ -183,14 +203,14 @@ final class Memorias extends JDialog {
             this.m = m;
             n = letra(m.rep.isEmpty() ? m.nombre : "<html><nobr>" + m.nombre.replace("&", "&amp;").replace("<", "&lt;") + " &nbsp;<span style='color:#8fa6c8;font-size:9px'>" + YaesuTodoModo.decir(m.rep) + "</span></nobr></html>");
             f = letra(String.format(Locale.GERMANY, "%,d", m.hz));
-            o = letra(ControlEmisora.nombreModo(m.modo));
+            o = letra(m.textoModo());
             n.setToolTipText(m.nombre + (m.rep.isEmpty() ? "" : " · repetidor y subtono: " + YaesuTodoModo.decir(m.rep)));
             f.setForeground(EstiloB26.AMBAR);
             ir.setUI(new ControlEmisora.BotonEmisoraUI());
             ir.setFont(new Font("Arial", Font.BOLD, 13));
             ir.setFocusable(false);
             ir.setPreferredSize(new Dimension(48, 26));
-            ir.setToolTipText("Ir a " + f.getText() + " en " + o.getText());
+            ir.setToolTipText("Ir a " + f.getText() + " en " + o.getText() + (m.abre() ? " y abrir DIGITALES" : ""));
             ir.addActionListener(e -> ir(m));
             JPanel b = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 1));
             b.setOpaque(false);
@@ -244,12 +264,13 @@ final class Memorias extends JDialog {
     }
 
     private void ir(Memoria m) {
-        if (cat.transmiteEnPantalla()) { decir("Está transmitiendo: espera a que acabe", NARANJA); return; }
+        if (cat.transmiteEnPantalla() || VentanaDigitales.transmite()) { decir("Está transmitiendo: espera a que acabe", NARANJA); return; }
         if (!m.rep.isEmpty() && cat.todoModo.enUso()) {
-            Ajustes.poner(cat, Ajustes.deMemoria(m.nombre, m.hz, m.modo, m.rep), t -> decir("En la emisora: " + m.nombre + " · " + YaesuTodoModo.decir(m.rep), VERDE_CLARO), t -> decir(t, NARANJA));
+            Ajustes.poner(cat, Ajustes.deMemoria(m.nombre, m.hz, m.modo, m.digital(), m.rep), t -> decir("En la emisora: " + m.nombre + " · " + YaesuTodoModo.decir(m.rep), VERDE_CLARO), t -> decir(t, NARANJA));
             return;
         }
         cat.irA(m.hz, m.modo == ControlEmisora.MODO_DATOS ? ControlEmisora.modoParaDatos(ControlEmisora.emisoraActiva()) : m.modo);
+        VentanaDigitales.porAjuste(app, m.digital(), m.hz);      // 2.53: abre DIGITALES en su modo, o la cierra, como los ajustes
         decir(cat.catConectado() ? "En la emisora: " + m.nombre : "En la pantalla: " + m.nombre + " (sin CAT)", VERDE_CLARO);
         verAhora();
     }
@@ -261,7 +282,8 @@ final class Memorias extends JDialog {
         String[] rep = cat.todoModo.ahora();
         Memoria n = new Memoria("", hz, mo);
         if (rep != null) n.rep = rep[0];
-        for (Memoria m : lista) if (hz > 0 && esEsa(m, hz, mo) && m.rep.equals(n.rep)) { decir("Esa ya la tienes: " + m.nombre, NARANJA); return; }
+        if (!VentanaDigitales.abiertaEn().isEmpty()) n.digital = Ajustes.digitalDeAhora(mo);      // cerrada: el que toque por su nombre o su frecuencia
+        for (Memoria m : lista) if (hz > 0 && esEsa(m, hz, mo) && m.rep.equals(n.rep) && (n.digital == null || n.digital.equals(m.digital()))) { decir("Esa ya la tienes: " + m.nombre, NARANJA); return; }
         if (!ficha(n, "Nueva memoria")) return;
         lista.add(0, n);
         guardar(lista);
@@ -295,12 +317,20 @@ final class Memorias extends JDialog {
             @Override public void replace(FilterBypass fb, int o, int n, String t, javax.swing.text.AttributeSet a) throws javax.swing.text.BadLocationException { super.replace(fb, o, n, t == null ? "" : t.replaceAll("[^0-9.,]", ""), a); }
         });
         JComboBox<String> modos = new JComboBox<>();
-        for (int x : MODOS) modos.addItem(ControlEmisora.nombreModo(x));
-        String suyo = ControlEmisora.nombreModo(m.modo);
-        modos.setSelectedItem(suyo.startsWith("CW") ? "CW" : suyo.startsWith("DATA") ? "DATA" : suyo.isEmpty() ? "USB" : suyo);
+        for (Modo x : MODOS) modos.addItem(x.texto());
+        modos.setMaximumRowCount(MODOS.size());
+        int suyo = cualEs(m);
+        String llevaba = m.nombre.isEmpty() ? m.digital : m.digital();      // una nueva, con DIGITALES cerrada: el que toque por el nombre que se le ponga
+        modos.setSelectedIndex(suyo);
         EstiloB26.campo(nombre);
         EstiloB26.campo(frec);
         EstiloB26.desplegable(modos);
+        ListCellRenderer<? super String> pinta = modos.getRenderer();
+        modos.setRenderer((l, v, i, si, foco) -> conRotulo(pinta.getListCellRendererComponent(l, v, i, si, foco), i));
+        JLabel aviso = new JLabel(" ");
+        aviso.setFont(new Font("Arial", Font.PLAIN, 13));
+        aviso.setForeground(EstiloB26.NOTA);
+        modos.addActionListener(e -> aviso.setText(aSuFrecuencia(MODOS.get(modos.getSelectedIndex()).digital(), frec)));
         JPanel p = new JPanel(new GridBagLayout());
         GridBagConstraints g = new GridBagConstraints();
         g.insets = new Insets(5, 4, 5, 8);
@@ -310,6 +340,7 @@ final class Memorias extends JDialog {
         for (int i = 0; i < 3; i++) { g.gridy = i; g.gridx = 0; p.add(new JLabel(que[i]), g); g.gridx = 1; p.add(c[i], g); }
         JCheckBox conRep = new JCheckBox(YaesuTodoModo.decir(m.rep), true);
         if (!m.rep.isEmpty()) { g.gridy = 3; g.gridx = 0; p.add(new JLabel("Repetidor:"), g); g.gridx = 1; p.add(conRep, g); }
+        g.gridy = 4; g.gridx = 0; g.gridwidth = 2; p.add(aviso, g);
         nombre.addAncestorListener(new javax.swing.event.AncestorListener() {      // que se pueda escribir el nombre directamente
             @Override public void ancestorAdded(javax.swing.event.AncestorEvent e) { SwingUtilities.invokeLater(nombre::requestFocusInWindow); }
             @Override public void ancestorRemoved(javax.swing.event.AncestorEvent e) { }
@@ -325,10 +356,47 @@ final class Memorias extends JDialog {
             m.nombre = n;
             m.hz = hz;
             if (!conRep.isSelected()) m.rep = "";
-            int elegido = MODOS[modos.getSelectedIndex()];
-            if (!ControlEmisora.nombreModo(m.modo).startsWith(ControlEmisora.nombreModo(elegido))) m.modo = elegido;      // CW-R y DATA-L se quedan como estaban
+            if (modos.getSelectedIndex() != suyo) {      // sin tocarlo se queda como estaba (CW-R, DATA-L, o un FT8 en USB)
+                Modo x = MODOS.get(modos.getSelectedIndex());
+                if (!ControlEmisora.nombreModo(m.modo).startsWith(ControlEmisora.nombreModo(x.codigo())) || x.codigo() == ControlEmisora.MODO_DATOS) m.modo = x.codigo();
+                m.digital = x.digital();
+            } else {
+                m.digital = llevaba;
+                m.digital = m.digital();
+            }
             return true;
         }
+    }
+
+    /** El de la lista que lleva esa memoria (si no se sabe, USB). */
+    private static int cualEs(Memoria m) {
+        String n = ControlEmisora.nombreModo(m.modo);
+        if (m.abre()) { for (int i = 0; i < MODOS.size(); i++) if (MODOS.get(i).digital().equals(m.digital())) return i; }
+        else for (int i = 0; i < MODOS.size(); i++) if (!n.isEmpty() && n.startsWith(ControlEmisora.nombreModo(MODOS.get(i).codigo())) && (MODOS.get(i).digital().equals(Ajustes.SOLO) || MODOS.get(i).digital().equals(Ajustes.NADA))) return i;
+        return 1;
+    }
+
+    /** Los dos rótulos de la lista, los mismos que en los ajustes de un toque, encima del primero de cada grupo. */
+    private static Component conRotulo(Component c, int i) {
+        String t = i < 0 ? null : MODOS.get(i).digital().equals(Ajustes.DIGITALES[0]) ? "ABREN DIGITALES" : i > 0 && MODOS.get(i).digital().equals(Ajustes.SOLO) && !MODOS.get(i - 1).digital().equals(Ajustes.SOLO) ? "SOLO LA EMISORA" : null;
+        if (t == null) return c;
+        JLabel l = new JLabel(t);
+        l.setFont(new Font("Arial", Font.BOLD, 11));
+        l.setForeground(EstiloB26.NOTA);
+        l.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, EstiloB26.LINEA), BorderFactory.createEmptyBorder(5, 6, 2, 6)));
+        JPanel p = new JPanel(new BorderLayout());
+        p.setBackground(EstiloB26.FONDO);
+        p.add(l, BorderLayout.NORTH);
+        p.add(c, BorderLayout.CENTER);
+        return p;
+    }
+
+    /** Al elegir FT8, FT4, RTTY o WSPR, la frecuencia pasa a la de ese modo en su banda, como en los ajustes. Devuelve lo que se dice. */
+    private String aSuFrecuencia(String digital, JTextField frec) {
+        long hz = ControlEmisora.herciosDeTexto(frec.getText()), suya = hz > 0 ? VentanaDigitales.llamada(digital, cat.bandaDe(hz)) : 0;
+        if (suya <= 0 || suya == hz) return " ";
+        frec.setText(String.format(Locale.GERMANY, "%,d", suya));
+        return "Frecuencia de " + digital + " en su banda. Si usas otra, cámbiala.";
     }
 
     /** Las tablas se escriben en mayúsculas. */
