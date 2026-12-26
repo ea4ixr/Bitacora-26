@@ -137,6 +137,11 @@ class MedidoresEmisora extends JComponent {
         });
     }
 
+    /** 2.52: lo que se está viendo, para «Tengo un problema…». */
+    String paraInforme() {
+        return "S " + texto[0] + " · PO " + texto[1] + " · ROE " + texto[2] + " · ALC " + texto[3] + " · COMP " + texto[4] + (textoPico.isEmpty() ? "" : " · pico " + textoPico);
+    }
+
     private void borrar(int i) { quiere[i] = 0; texto[i] = "–"; aviso[i] = 0; }
 
     void vaciar() {

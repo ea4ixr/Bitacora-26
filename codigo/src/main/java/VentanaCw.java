@@ -21,10 +21,10 @@ import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Ventana CW: descodifica la CW que llega por la tarjeta de sonido y transmite lo que se escribe, de dos maneras:
+ * Ventana CW: descodifica la CW que llega por la tarjeta de sonido y transmite de tres maneras:
+ *  - con la llave enchufada a la emisora (2.52): transmite la emisora sola, y aquí no hay nada que pulsar;
  *  - con tono de audio (emisora en USB o DATA, PTT de DIGITALES), como FT8 y RTTY;
  *  - manipulando la emisora en modo CW por la línea DTR o RTS de un puerto COM (como la llave).
- * Con un manipulador propio enchufado a la emisora no hace falta nada: Bitácora 26 solo descodifica.
  * El descodificador junta ideas de fldigi (GPL) y ggmorse (MIT): ver digitales/cw/CwDemod.java.
  * Se trabaja igual que en RTTY: F2 Responder → F3 informe → F4 TU 73 (guarda en el LOG), con el paso siguiente en ámbar.
  */
@@ -73,7 +73,14 @@ final class VentanaCw extends JPanel {
     private final JSlider sSql = new JSlider(0, 100, LibroGuardiaUI.ConfigApp.getInt("CW_SQL", 40));
     private final JSpinner spPpmRx = new JSpinner(new SpinnerNumberModel(LibroGuardiaUI.ConfigApp.getInt("CW_PPM_RX", 20), 5, 60, 1));
     private final JSpinner spPpmTx = new JSpinner(new SpinnerNumberModel(LibroGuardiaUI.ConfigApp.getInt("CW_PPM_TX", 20), 5, 50, 1));
-    private final JComboBox<String> cbComo = new JComboBox<>(new String[]{"Tono de audio (emisora en USB/DATA)", "Manipular la emisora en CW (puerto COM)"});
+    private static final int LLAVE = 0, SONIDO = 1, COM = 2;
+    private static final String[] COMO = {"LLAVE", "AUDIO", "COM"};   // lo que se guarda en CW_TX_MODO
+    private final JComboBox<String> cbComo = new JComboBox<>(new String[]{"Con mi llave", "Con el teclado, por sonido", "Con el teclado, por el puerto COM"});
+    // 2.52: lo que solo se usa con el teclado, y lo que sale con la llave
+    private final List<JComponent> soloTeclado = new ArrayList<>();
+    private final JPanel panelLlave = new JPanel(new BorderLayout(0, 8));
+    private final JLabel lblBkIn = new JLabel(), lblLlave = new JLabel();
+    private final JButton bBkIn = VentanaDigitales.boton("ENCENDER BK-IN");
     private final JComboBox<String> cbPuerto = new JComboBox<>(), cbLinea = new JComboBox<>(new String[]{"DTR", "RTS"});
     private final List<String> puertos = new ArrayList<>();
     private String nombre = "", qth = "";
@@ -97,7 +104,8 @@ final class VentanaCw extends JPanel {
         this.dig = dig;
         try { tono = Double.parseDouble(LibroGuardiaUI.ConfigApp.get("CW_TONO", "700")); } catch (Exception ignored) { }
         construir();
-        new Timer(1000, e -> { if (isShowing()) refrescarCabecera(); }).start();
+        new Timer(1000, e -> { if (dig.cerrada()) ((Timer) e.getSource()).stop(); else if (isShowing()) refrescarCabecera(); }).start();
+        new Timer(300, e -> { vigilarEmisora(); if (dig.cerrada()) ((Timer) e.getSource()).stop(); }).start();   // 2.52
         pintarPasos();
     }
 
@@ -114,7 +122,14 @@ final class VentanaCw extends JPanel {
     }
 
     /** ¿Se transmite manipulando la emisora (modo CW) por puerto COM? */
-    boolean manipulaPorCom() { return cbComo.getSelectedIndex() == 1; }
+    boolean manipulaPorCom() { return cbComo.getSelectedIndex() == COM; }
+    /** 2.52: ¿con la llave enchufada a la emisora? */
+    boolean conMiLlave() { return cbComo.getSelectedIndex() == LLAVE; }
+    /** Con la llave y por el puerto COM, la emisora va en CW; por sonido, en USB o en datos. */
+    boolean quiereModoCw() { return cbComo.getSelectedIndex() != SONIDO; }
+    boolean transmite() { return transmitiendo.get(); }
+    double tono() { return tono; }
+    void ponerTono(double hz) { tono = hz; sinSenal = 0; ajustarDemod(); }
 
     // ------------------------------------------------------------------ pantalla
     private JLabel lbl(String t, int tam, Color c, boolean negrita) {
@@ -278,7 +293,9 @@ final class VentanaCw extends JPanel {
             registerKeyboardAction(e -> lanzarMacro(k), KeyStroke.getKeyStroke(KeyEvent.VK_F1 + i, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
         }
         pTx.add(pm, BorderLayout.SOUTH);
-        izq.add(caja("LO QUE VAS A TRANSMITIR · escribe y pulsa TRANSMITIR, o usa un mensaje rápido (F1…F8)", pTx), BorderLayout.SOUTH);
+        JPanel cajaTx = caja("LO QUE VAS A TRANSMITIR · escribe y pulsa TRANSMITIR, o usa un mensaje rápido (F1…F8)", pTx);
+        soloTeclado.add(cajaTx);
+        izq.add(cajaTx, BorderLayout.SOUTH);
 
         // Contacto + mandos
         JPanel ctc = new JPanel(new GridBagLayout());
@@ -332,6 +349,7 @@ final class VentanaCw extends JPanel {
         bAfinar.addActionListener(e -> afinar());
         bEditar.addActionListener(e -> editarMacros());
         fm.add(bEscuchar); fm.add(bAfinar); fm.add(bEditar);
+        soloTeclado.add(bAfinar); soloTeclado.add(bEditar);
         // Cómo se transmite
         JPanel como = new JPanel(new GridBagLayout());
         como.setOpaque(false);
@@ -339,10 +357,10 @@ final class VentanaCw extends JPanel {
         cc.insets = new Insets(2, 2, 2, 2);
         cc.anchor = GridBagConstraints.WEST;
         cc.fill = GridBagConstraints.HORIZONTAL;
-        cbComo.setSelectedIndex("COM".equals(LibroGuardiaUI.ConfigApp.get("CW_TX_MODO", "AUDIO")) ? 1 : 0);
-        cbComo.setToolTipText("<html>Tono de audio: escribes y Bitácora 26 manda un pitido que suena como CW (emisora en USB o DATA).<br>"
-                + "Manipular la emisora: la emisora en modo CW y Bitácora 26 hace de llave por la línea DTR o RTS de un puerto COM.<br>"
-                + "Con tu propio manipulador enchufado a la emisora no hace falta nada: Bitácora 26 descodifica lo que oyes.</html>");
+        cbComo.setSelectedIndex(Math.max(0, java.util.Arrays.asList(COMO).indexOf(LibroGuardiaUI.ConfigApp.get("CW_TX_MODO", "AUDIO"))));
+        cbComo.setToolTipText("<html><b>Con mi llave:</b> la tienes enchufada a la emisora. Transmite ella sola, y aquí lees lo que se oye.<br>"
+                + "<b>Con el teclado, por sonido:</b> escribes, y Bitácora 26 manda un pitido que suena como CW (emisora en USB o DATA).<br>"
+                + "<b>Con el teclado, por el puerto COM:</b> escribes, y Bitácora 26 hace de llave por la línea DTR o RTS (emisora en CW).</html>");
         String lin = LibroGuardiaUI.ConfigApp.get("CW_LINEA", "DTR");
         cbLinea.setSelectedItem(lin);
         cbPuerto.setToolTipText("Puerto COM por el que se manipula (en la FT-891, el segundo puerto: «Standard COM Port»)");
@@ -351,16 +369,20 @@ final class VentanaCw extends JPanel {
         cc.gridx = 0; cc.gridy = 0; como.add(lbl("Transmitir:", 12, TEXTO, true), cc);
         cc.gridx = 1; cc.gridwidth = 3; como.add(cbComo, cc);
         cc.gridwidth = 1;
-        cc.gridx = 0; cc.gridy = 1; como.add(lbl("Puerto:", 12, TEXTO, false), cc);
+        JLabel lPuerto = lbl("Puerto:", 12, TEXTO, false), lVel = lbl("Velocidad:", 12, TEXTO, false), lPpm = lbl("ppm", 12, TEXTO, false);
+        cc.gridx = 0; cc.gridy = 1; como.add(lPuerto, cc);
         cc.gridx = 1; como.add(cbPuerto, cc);
         cc.gridx = 2; como.add(cbLinea, cc);
-        cc.gridx = 0; cc.gridy = 2; como.add(lbl("Velocidad:", 12, TEXTO, false), cc);
+        cc.gridx = 0; cc.gridy = 2; como.add(lVel, cc);
         cc.gridx = 1; como.add(spPpmTx, cc);
-        cc.gridx = 2; como.add(lbl("ppm", 12, TEXTO, false), cc);
+        cc.gridx = 2; como.add(lPpm, cc);
+        soloTeclado.addAll(List.of(lPuerto, cbPuerto, cbLinea, lVel, spPpmTx, lPpm));
         cbComo.addActionListener(e -> {
-            LibroGuardiaUI.ConfigApp.put("CW_TX_MODO", manipulaPorCom() ? "COM" : "AUDIO");
+            LibroGuardiaUI.ConfigApp.put("CW_TX_MODO", COMO[Math.max(0, cbComo.getSelectedIndex())]);
+            if (transmitiendo.get()) cortarTx = true;
             mostrarPuerto();
             if (manipulaPorCom() && puertos.isEmpty()) buscarPuertos();
+            dig.emisoraParaCw();   // 2.52: con la llave o el puerto, la emisora a CW; por sonido, a USB o datos (sin perder lo que se oye)
         });
         cbPuerto.addActionListener(e -> {
             int i = cbPuerto.getSelectedIndex();
@@ -379,17 +401,28 @@ final class VentanaCw extends JPanel {
             if (transmitiendo.get()) cortarTx = true;
             else transmitirTexto(txt.getText(), 0);
         });
-        mandos.add(bTx, BorderLayout.CENTER);
-        JLabel nota = lbl("<html>Con tu propio manipulador enchufado a la emisora no hace falta nada más: aquí ves lo que se oye.<br>"
-                + "Descodificador <b>en pruebas</b>: lee bien las señales fuertes; con señales débiles o con QSB aún falla y lo estamos mejorando.<br>"
+        JPanel hueco = new JPanel(new BorderLayout());
+        hueco.setOpaque(false);
+        hueco.add(bTx, BorderLayout.CENTER);
+        hueco.add(panelLlave, BorderLayout.NORTH);
+        soloTeclado.add(bTx);
+        montarLlave();
+        mandos.add(hueco, BorderLayout.CENTER);
+        nota = lbl("<html>Descodificador <b>en pruebas</b>: lee bien las señales fuertes; con señales débiles o con QSB aún falla y lo estamos mejorando.<br>"
                 + "Basado en fldigi (GPL) y ggmorse (MIT).</html>", 11, GRIS, false);
         mandos.add(nota, BorderLayout.SOUTH);
 
-        JPanel derecha = new JPanel(new BorderLayout());
+        JPanel columna = new Columna();
+        columna.setOpaque(false);
+        columna.add(caja("CONTACTO EN CURSO", ctc), BorderLayout.NORTH);
+        columna.add(caja("MANDOS", mandos), BorderLayout.SOUTH);
+        JScrollPane derecha = new JScrollPane(columna, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        derecha.setBorder(BorderFactory.createEmptyBorder());
         derecha.setOpaque(false);
+        derecha.getViewport().setOpaque(false);
+        derecha.getVerticalScrollBar().setUnitIncrement(16);
         derecha.setPreferredSize(new Dimension(430, 100));
-        derecha.add(caja("CONTACTO EN CURSO", ctc), BorderLayout.NORTH);
-        derecha.add(caja("MANDOS", mandos), BorderLayout.SOUTH);
+        addComponentListener(new ComponentAdapter() { @Override public void componentResized(ComponentEvent e) { ajustarAlto(); } });
 
         JPanel centro = new JPanel(new BorderLayout());
         centro.setOpaque(false);
@@ -410,6 +443,32 @@ final class VentanaCw extends JPanel {
         add(raiz);
     }
 
+    /** 2.52: la columna de la derecha ocupa todo el alto y, si no cabe, se desliza. */
+    private static final class Columna extends JPanel implements Scrollable {
+        Columna() { super(new BorderLayout()); }
+        @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
+        @Override public int getScrollableUnitIncrement(Rectangle r, int o, int d) { return 16; }
+        @Override public int getScrollableBlockIncrement(Rectangle r, int o, int d) { return 80; }
+        @Override public boolean getScrollableTracksViewportWidth() { return true; }
+        @Override public boolean getScrollableTracksViewportHeight() { return getParent() != null && getParent().getHeight() > getPreferredSize().height; }
+    }
+
+    private JLabel nota;
+    private boolean bajo = false;
+    /** 2.52: en un portátil (768 de alto) el contacto tapaba los mandos: allí la cascada es más baja, y lo que no hace falta no sale. */
+    private void ajustarAlto() {
+        boolean b = getHeight() < 700;
+        if (nota.isVisible() != getHeight() >= 760) { nota.setVisible(getHeight() >= 760); revalidate(); }
+        if (b == bajo) return;
+        bajo = b;
+        cascada.setPreferredSize(new Dimension(800, b ? 95 : 170));
+        cInd.setFont(VentanaDigitales.f(Font.BOLD, b ? 20 : 30));
+        cNombre.setFont(VentanaDigitales.f(Font.BOLD, b ? 12 : 14));
+        bTx.setPreferredSize(new Dimension(100, b ? 40 : 58));
+        bordeLlave(b);
+        revalidate();
+    }
+
     private void refrescarCabecera() {
         CwDemod d = demod;
         if (d != null && escuchando) {
@@ -419,9 +478,72 @@ final class VentanaCw extends JPanel {
     }
 
     private void mostrarPuerto() {
-        boolean com = manipulaPorCom();
+        boolean com = manipulaPorCom(), llave = conMiLlave();
         cbPuerto.setEnabled(com);
         cbLinea.setEnabled(com);
+        for (JComponent c : soloTeclado) c.setVisible(!llave);
+        panelLlave.setVisible(llave);
+        eraCw = false;      // la raya roja se vuelve a colocar
+        revalidate();
+        repaint();
+    }
+
+    // ------------------------------------------------------------------ 2.52: con la llave enchufada a la emisora (pregunta de Javier, 26-dic-2026)
+    private boolean eraCw = false, pidiendoBkIn = false;
+    private int pitchPuesto = 0;
+    private long frecVista = 0;
+
+    private void montarLlave() {
+        panelLlave.setOpaque(false);
+        bordeLlave(false);
+        lblBkIn.setFont(VentanaDigitales.f(Font.BOLD, 14));
+        lblLlave.setFont(VentanaDigitales.f(Font.PLAIN, 13));
+        lblLlave.setForeground(TEXTO);
+        bBkIn.setToolTipText("Enciende el break-in de la emisora: así transmite sola al pulsar la llave");
+        bBkIn.addActionListener(e -> app.cat.encenderBkIn());
+        panelLlave.add(lblBkIn, BorderLayout.NORTH);
+        panelLlave.add(lblLlave, BorderLayout.CENTER);
+        panelLlave.add(bBkIn, BorderLayout.SOUTH);
+        pintarLlave();
+    }
+
+    private void bordeLlave(boolean apretado) {
+        int a = apretado ? 4 : 8;
+        panelLlave.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(LINEA), BorderFactory.createEmptyBorder(a, 10, a + 1, 10)));
+        ((BorderLayout) panelLlave.getLayout()).setVgap(a);
+    }
+
+    private void pintarLlave() {
+        int bk = app.cat == null ? -1 : app.cat.bkIn();
+        lblBkIn.setText(bk == 1 ? "BK-IN encendido: pulsa la llave y transmite" : bk == 0 ? "BK-IN apagado: la llave suena, pero NO transmite" : "Transmites con tu llave");
+        lblBkIn.setForeground(bk == 1 ? VERDE : AMBAR);
+        String t = "<html><div style='width:290px'>" + (bk < 0 ? "La emisora tiene que tener encendido el BK-IN: si no, la llave suena pero no transmite.<br>" : "")
+                + (app.cat != null && app.cat.pitchSabido() ? "Mueve el dial hasta que la estación caiga en la raya roja (" + app.cat.pitchCw() + " Hz)"
+                        : "Mueve el dial hasta oír a la estación en el mismo tono que tu llave") + ": ahí estás en su frecuencia.</div></html>";
+        if (!t.equals(lblLlave.getText())) lblLlave.setText(t);
+        bBkIn.setVisible(bk == 0);
+    }
+
+    /** ¿Está la emisora en CW? Entonces la señal del dial suena en su PITCH: ahí va la raya roja (y, con la llave, vuelve a él al mover el dial). */
+    private void vigilarEmisora() {
+        ControlEmisora cat = app.cat;
+        if (cat == null) return;
+        boolean ver = isShowing(), pedir = ver && conMiLlave() && LibroGuardiaUI.catConectado;
+        if (pedir != pidiendoBkIn) { pidiendoBkIn = pedir; cat.preguntarBkIn(pedir); }
+        if (!ver) { eraCw = false; return; }
+        boolean enCw = Boolean.TRUE.equals(cat.emisoraEnCw());
+        int p = cat.pitchSabido() ? cat.pitchCw() : 0;      // las que no lo dicen: la raya se queda donde está, y el AFC busca la señal
+        long f = cat.ultimaFreqCatHz;
+        if (enCw && p > 0 && !transmitiendo.get() && (!eraCw || p != pitchPuesto || conMiLlave() && Math.abs(f - frecVista) >= 10)) {
+            tono = pitchPuesto = p;
+            sinSenal = 0;
+            ajustarDemod();
+        }
+        if (p == 0) pitchPuesto = 0;
+        if (enCw != eraCw) cascada.repaint();
+        eraCw = enCw;
+        frecVista = f;
+        if (conMiLlave()) pintarLlave();
     }
 
     /** Lista de puertos COM (tarda un par de segundos: se hace aparte). */
@@ -551,7 +673,10 @@ final class VentanaCw extends JPanel {
         sinSenal = hay ? 0 : sinSenal + 1;
         // Si la has elegido tú (pinchando) en los últimos 2 minutos, no se va a otra: la estación puede estar escuchando
         boolean elegidaHacePoco = System.currentTimeMillis() - ultimoClic < 120_000;
-        if (sinSenal >= 18 && !elegidaHacePoco) {
+        if (sinSenal >= 18 && conMiLlave() && eraCw && pitchPuesto > 0) {      // 2.52: con la llave no se va a otra señal: vuelve al PITCH, que es donde se transmite
+            sinSenal = 0;
+            if (!elegidaHacePoco && Math.abs(tono - pitchPuesto) > 1) { tono = pitchPuesto; if (dm != null) dm.ponerTono(tono); cascada.repaint(); }
+        } else if (sinSenal >= 18 && !elegidaHacePoco) {
             int mejor = -1;
             for (int k = r0; k <= r1; k++) if (mejor < 0 || medio[k] > medio[mejor]) mejor = k;
             if (mejor > 0 && medio[mejor] > ruido + 8) {
@@ -774,7 +899,7 @@ final class VentanaCw extends JPanel {
     }
 
     private void lanzarMacro(int i) {
-        if (!isShowing()) return;   // las teclas F1…F8 son de la parte (RTTY o CW) que se está viendo
+        if (!isShowing() || conMiLlave()) return;   // las teclas F1…F8 son de la parte (RTTY o CW) que se está viendo
         String m = macroTexto(i);
         if (m.isBlank()) { txt.requestFocus(); return; }
         if (m.contains("<SU>") && cInd.getText().isBlank()) { lblEstado.setText("Primero elige el indicativo (pincha en él en el texto recibido)."); return; }
@@ -828,6 +953,13 @@ final class VentanaCw extends JPanel {
 
     /** Transmite el texto (o, si es null, tono o llave apretada durante «afinarMs»). */
     private void transmitir(String texto, int macro, long afinarMs) {
+        // 2.52: la emisora tiene que estar en CW para el puerto COM, y en USB o datos para el sonido: si no, transmitiría sin que saliera nada
+        Boolean enCwAhora = app.cat.emisoraEnCw();
+        final boolean cambiaModo = enCwAhora != null && enCwAhora != manipulaPorCom();
+        if (cambiaModo && !dig.emisoraParaCw()) {
+            lblEstado.setText(enCwAhora ? "La emisora está en CW, y por sonido no transmite: ponla en USB o en datos, o elige «Con mi llave»." : "Pon la emisora en CW para transmitir por el puerto COM.");
+            return;
+        }
         transmitiendo.set(true);
         cortarTx = false;
         bTx.setText("■ PARAR TX");
@@ -840,6 +972,11 @@ final class VentanaCw extends JPanel {
         Thread th = new Thread(() -> {
             boolean completo = false;
             try {
+                if (cambiaModo) {
+                    for (long fin = System.currentTimeMillis() + 3000; !Boolean.valueOf(porCom).equals(app.cat.emisoraEnCw()); Thread.sleep(40))
+                        if (System.currentTimeMillis() > fin) throw new Exception("la emisora no ha cambiado a " + (porCom ? "CW" : "USB o datos"));
+                    Thread.sleep(200);
+                }
                 if (porCom) completo = transmitirPorCom(texto, afinarMs, ppm, puerto, rts);
                 else completo = transmitirPorAudio(texto, afinarMs, ppm, hz);
             } catch (Exception ex) {
@@ -1015,6 +1152,12 @@ final class VentanaCw extends JPanel {
                 else g.drawLine(x, 12, x, 15);
             }
             g.setFont(VentanaDigitales.f(Font.BOLD, 10));
+            if (eraCw && quiereModoCw() && pitchPuesto > 0) {      // 2.52: dónde se transmite con la emisora en CW
+                int p = (int) ((pitchPuesto - F0) / (F1 - F0) * getWidth());
+                g.setColor(VERDE);
+                g.fillPolygon(new int[]{p - 6, p + 6, p}, new int[]{getHeight() - 1, getHeight() - 1, getHeight() - 10}, 3);
+                g.drawString("TÚ", p + 9, getHeight() - 2);
+            }
             int x = (int) ((tono - F0) / (F1 - F0) * getWidth());
             g.setColor(new Color(255, 59, 59));
             g.fillRect(x - 1, 16, 2, getHeight() - 16);

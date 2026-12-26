@@ -303,9 +303,12 @@ final class Registro {
 
     /** Manda el registro. Devuelve el código HTTP (200 = bien) o -1 si no hay conexión. */
     static int enviar(String motivo) {
+        info("[Estado] " + LibroGuardiaUI.estadoParaRegistro());   // 2.42: cómo está todo al mandarlo
+        return enviar(motivo, tapar(ultimo()));   // también lo apuntado antes de la 2.42
+    }
+
+    private static int enviar(String motivo, String texto) {
         try {
-            info("[Estado] " + LibroGuardiaUI.estadoParaRegistro());   // 2.42: cómo está todo al mandarlo
-            String texto = tapar(ultimo());   // también lo apuntado antes de la 2.42
             if (texto.isBlank()) return 0;
             String op = LibroGuardiaUI.operadorActual == null ? "" : LibroGuardiaUI.operadorActual;
             String equipo = System.getenv().getOrDefault("COMPUTERNAME", "");
@@ -326,9 +329,39 @@ final class Registro {
         }
     }
 
-    /** Ayuda → Tengo un problema… (2.42): se cuenta qué ha pasado y se manda con el registro. */
-    static void enviarAMano(Component padre) {
-        JTextArea nota = new JTextArea(6, 46);
+    // ------------------------------------------------------------------ Ayuda → Tengo un problema… (2.42) y Mis emisoras → Mi emisora no funciona
+    // 2.52: un solo informe, con todo (Javier, 26-dic-2026: «¿por qué hay 2 informes distintos si no sirven para resolver el problema?»).
+    private static final int MAX_CONEXION = 70 * 1024;
+
+    /** Cómo está la emisora, lo último que ha contestado y cómo se conectó. */
+    private static String deLaEmisora() {
+        StringBuilder sb = new StringBuilder("======== LA EMISORA ========\n");
+        try { if (CuentaBitacora.instanciaB26 != null) sb.append(CuentaBitacora.instanciaB26.cat.paraInforme()).append("\n\n"); }
+        catch (Throwable t) { sb.append("(no se sabe cómo está: ").append(t).append(")\n\n"); }
+        sb.append(CharlaEmisora.todo());
+        try {
+            File f = new File(System.getProperty("user.dir"), "registro_cat.txt");
+            if (f.isFile()) sb.append("\n======== CÓMO SE CONECTÓ (registro_cat.txt) ========\n").append(leerFinal(f, MAX_CONEXION));
+        } catch (Throwable ignored) { }
+        return sb.toString();
+    }
+
+    /** El informe entero, tal como sale. */
+    private static String informe(String nota, String emisora) {
+        String delante = "======== LO QUE CUENTA ========\n" + nota + "\n\n" + emisora + "\n======== LO QUE HA HECHO EL PROGRAMA ========\n", hecho = tapar(ultimo());
+        int cabe = Math.max(50 * 1024, MAX_ENVIO - delante.length());
+        return delante + (hecho.length() > cabe ? hecho.substring(hecho.length() - cabe) : hecho);
+    }
+
+    static void enviarAMano(Component padre) { enviarAMano(padre, ""); }
+
+    /** «escrito»: lo que ya se sabe del fallo (por ejemplo, que la emisora no contesta), para que no haya que escribirlo. */
+    static void enviarAMano(Component padre, String escrito) {
+        info("[Estado] " + LibroGuardiaUI.estadoParaRegistro());
+        final String emisora = deLaEmisora();      // se guarda al abrir: mientras se escribe, lo de la emisora se perdería
+        ControlEmisora.EmisoraConfig em = ControlEmisora.emisoraActiva();
+        boolean conectada = em != null && LibroGuardiaUI.catConectado;
+        JTextArea nota = new JTextArea(escrito, 6, 46);
         nota.setLineWrap(true);
         nota.setWrapStyleWord(true);
         nota.setFont(new Font("Arial", Font.PLAIN, 13));
@@ -337,7 +370,12 @@ final class Registro {
         que.setFont(que.getFont().deriveFont(Font.BOLD, 13f));
         JLabel falta = new JLabel(" ");
         falta.setForeground(new Color(255, 150, 150));
-        JLabel linea = new JLabel("<html><div style='width:400px'>Se envía tu indicativo, el nombre del equipo y lo que ha hecho el programa. "
+        JLabel dela = new JLabel("<html><div style='width:400px'>" + (em == null ? "" : conectada
+                ? "Va también lo que ha contestado tu <b>" + em.modelo + "</b> en los 2 últimos minutos y en sus 3 últimas transmisiones."
+                : "¿Es de la emisora? Pulsa antes <b>Conectar CAT</b>, haz que pase el fallo y vuelve a abrir esta ventana: así se ve lo que contesta.") + "</div></html>");
+        dela.setFont(new Font("Arial", Font.PLAIN, 13));
+        dela.setForeground(conectada ? new Color(140, 230, 140) : new Color(255, 200, 110));
+        JLabel linea = new JLabel("<html><div style='width:400px'>Se envía tu indicativo, el nombre del equipo, lo que ha hecho el programa y lo que ha contestado la emisora. "
                 + "Nunca tus contactos ni tus contraseñas.</div></html>");
         linea.setFont(new Font("Arial", Font.PLAIN, 12));
         linea.setForeground(new Color(169, 186, 211));
@@ -347,25 +385,35 @@ final class Registro {
         JPanel p = new JPanel();
         p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
         JScrollPane sp = new JScrollPane(nota);
-        for (JComponent c : new JComponent[]{que, sp, falta, linea, auto}) {
+        for (JComponent c : em == null ? new JComponent[]{que, sp, falta, linea, auto} : new JComponent[]{que, sp, falta, dela, linea, auto}) {
             c.setAlignmentX(Component.LEFT_ALIGNMENT);
             p.add(c);
             p.add(Box.createVerticalStrut(c == falta ? 2 : 8));
         }
-        Object[] op = {"Enviar", "Cancelar"};
+        Object[] op = {"Enviar", "Ver lo que se envía", "Cancelar"};
         while (true) {
-            if (JOptionPane.showOptionDialog(padre, p, "Tengo un problema", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, op, op[0]) != 0) return;
+            int q = JOptionPane.showOptionDialog(padre, p, "Tengo un problema", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, op, op[0]);
+            if (q == 1) { ver(padre, informe(nota.getText().trim(), emisora)); continue; }
+            if (q != 0) return;
             if (!nota.getText().isBlank()) break;
             falta.setText("Escribe antes qué ha pasado: así se encuentra mucho mejor.");
         }
-        String motivo = "A mano: " + nota.getText().trim();
+        String cuenta = nota.getText().trim(), motivo = "A mano: " + cuenta;
         new Thread(() -> {
-            int c = enviar(motivo);
+            int c = enviar(motivo, informe(cuenta, emisora));
             String msg = c == 200 ? "Enviado. ¡Gracias!\n\nNúmero de equipo: " + idEquipo().toUpperCase()
                     : c == 429 ? "Ya se han enviado muchos registros. Prueba otra vez dentro de un rato."
                     : c < 0 ? "No se ha podido enviar: ¿hay conexión a Internet?" : "No se ha podido enviar (el servidor contesta " + c + ").";
             SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(padre, msg, "Tengo un problema",
                     c == 200 ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.WARNING_MESSAGE));
         }, "EnvioRegistroManual").start();
+    }
+
+    private static void ver(Component padre, String texto) {
+        JTextArea t = new JTextArea(texto, 26, 96);
+        t.setEditable(false);
+        t.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        t.setCaretPosition(0);
+        JOptionPane.showMessageDialog(padre, new JScrollPane(t), "Lo que se envía", JOptionPane.PLAIN_MESSAGE);
     }
 }

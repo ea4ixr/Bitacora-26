@@ -2823,7 +2823,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.51";
+    static final String VERSION_APP = "2.52";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -4316,7 +4316,7 @@ public class LibroGuardiaUI extends JFrame {
                         + "\n\nSi no sabes por qué, pulsa «Enviar informe del fallo» y lo revisamos.";
         Object[] op = {"Aceptar", "Enviar informe del fallo"};
         int r = JOptionPane.showOptionDialog(this, texto, "CAT sin conectar", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, op, op[0]);
-        if (r == 1) cat.enviarInformeCat(this);
+        if (r == 1) Registro.enviarAMano(this, "No se conecta la emisora: " + (fallos.isEmpty() ? "no contesta" : String.join(" · ", fallos)) + ".\n");
     }
 
     /**

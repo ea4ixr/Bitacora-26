@@ -82,12 +82,13 @@ final class VentanaRtty extends JPanel {
         rev = "1".equals(LibroGuardiaUI.ConfigApp.get("RTTY_REV", "0"));
         try { centro = Double.parseDouble(LibroGuardiaUI.ConfigApp.get("RTTY_CENTRO", "1585")); } catch (Exception ignored) { }
         construir();
-        new Timer(1000, e -> { if (isShowing()) refrescarCabecera(); }).start();
+        new Timer(1000, e -> { if (dig.cerrada()) ((Timer) e.getSource()).stop(); else if (isShowing()) refrescarCabecera(); }).start();
         pintarPasos();
     }
 
     /** Al elegir RTTY arriba: empieza a escuchar. */
     void activar() { if (!escuchando) arrancar(); }
+    boolean transmite() { return transmitiendo.get(); }
 
     /** Al cambiar a FT8/FT4 o cerrar DIGITALES: corta la transmisión y deja de escuchar. */
     void desactivar() { cortarTx = true; parar(); }

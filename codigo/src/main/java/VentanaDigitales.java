@@ -41,6 +41,71 @@ class VentanaDigitales extends JFrame {
         instancia.toFront();
     }
 
+    // ------------------------------------------------------------------ 2.52: los ajustes de un toque la abren en su modo (idea de Javier, 26-dic-2026)
+    /** En qué modo está abierta («» = cerrada). */
+    static String abiertaEn() {
+        if (instancia == null || !instancia.isDisplayable()) return "";
+        return Boolean.TRUE.equals(wspr("estaAbierta")) ? "WSPR" : instancia.enCw ? "CW" : instancia.enRtty ? "RTTY" : instancia.motor.modo().name();
+    }
+    /** La frecuencia de llamada de un modo de DIGITALES en esa banda (0 = no tiene). El de CW y los que no son de DIGITALES, ninguna. */
+    static long llamada(String modo, String banda) {
+        if (modo.equals("WSPR")) return wspr("llamada", banda == null ? "" : banda) instanceof Long l ? l : 0;
+        String[][] t = switch (modo) { case "FT8" -> FREC_FT8; case "FT4" -> FREC_FT4; case "RTTY" -> FREC_RTTY; default -> new String[0][]; };
+        for (String[] b : t) if (b[0].equals(banda)) return Long.parseLong(b[1]);
+        return 0;
+    }
+    static boolean esLlamada(String modo, long hz) {
+        for (String b : BANDAS_BOTONES) if (hz > 0 && llamada(modo, b) == hz) return true;
+        return false;
+    }
+
+    /**
+     * Se ha pulsado un ajuste que pone un modo. Con «FT8», «CW»… se abre (o se pasa) a ese modo, ya escuchando; con los demás se cierra, si no está
+     * transmitiendo. La emisora ya la ha puesto el ajuste: aquí no se le manda nada.
+     */
+    static void porAjuste(LibroGuardiaUI app, String modo, long hz) {
+        if (!modo.equals("WSPR")) wspr("cerrar");
+        if (modo.equals(Ajustes.SOLO) || modo.equals(Ajustes.NADA)) {
+            if (instancia != null && instancia.isDisplayable() && !instancia.transmiteAhora()) instancia.dispose();
+            return;
+        }
+        abrir(app);
+        VentanaDigitales d = instancia;
+        SwingUtilities.invokeLater(() -> { if (d.isDisplayable()) d.ponerseEn(modo, hz); });      // detrás de lo que hace ella al abrirse (empezar a escuchar)
+    }
+
+    private volatile boolean cerrada = false;
+    /** Ya se ha cerrado: los relojes de RTTY y de CW se paran (si no, se quedaría en la memoria cada vez que un ajuste la abre y la cierra). */
+    boolean cerrada() { return cerrada; }
+
+    private boolean transmiteAhora() { return emisor.transmitiendo() || cw != null && cw.transmite() || rtty != null && rtty.transmite(); }
+
+    private void ponerseEn(String modo, long hz) {
+        JToggleButton b = botonesModo.get(modo);
+        if (b == null || !b.isEnabled()) return;
+        if (modo.equals("WSPR")) {
+            b.doClick(0);      // abre su ventana
+            wspr("escucharEn", hz);
+        } else {
+            if (!b.isSelected()) b.doClick(0);
+            if (enCw) cw.activar();
+            else if (enRtty) rtty.activar();
+            else if (!btnEscuchar.isSelected()) btnEscuchar.doClick(0);
+        }
+        if (ControlEmisora.comboContiene(app.cbModo, modo)) app.cbModo.setSelectedItem(modo);
+        app.cat.refrescarFrontal();
+        ponerBandaEnLista(hz > 0 ? hz : frecuenciaEmisora());
+    }
+
+    /** La ventana de WSPR va en su propia carpeta: si no está, no pasa nada. */
+    private static Object wspr(String que, Object... con) {
+        try {
+            Class<?>[] t = new Class<?>[con.length];
+            for (int i = 0; i < con.length; i++) t[i] = con[i] instanceof Long ? long.class : con[i].getClass();
+            return Class.forName("digitales.wspr.VentanaWspr").getMethod(que, t).invoke(null, con);
+        } catch (Throwable e) { return null; }
+    }
+
     // ------------------------------------------------------------------ colores (los de Bitácora 26)
     static final Color FONDO = LibroGuardiaUI.TEMA_FONDO, FONDO2 = LibroGuardiaUI.TEMA_FONDO_2, CAMPO = LibroGuardiaUI.TEMA_CAMPO,
             AMBAR = LibroGuardiaUI.TEMA_AMBAR, TEXTO = LibroGuardiaUI.TEMA_TEXTO, LINEA = LibroGuardiaUI.TEMA_LINEA,
@@ -278,7 +343,7 @@ class VentanaDigitales extends JFrame {
         reloj = new javax.swing.Timer(200, e -> cadaRato());
         reloj.start();
         addWindowListener(new WindowAdapter() {
-            @Override public void windowClosed(WindowEvent e) { if (rtty != null) rtty.desactivar(); if (cw != null) cw.desactivar(); emisor.cerrar(); reloj.stop(); motor.parar(); cerrarSerie(); }
+            @Override public void windowClosed(WindowEvent e) { cerrada = true; if (rtty != null) rtty.desactivar(); if (cw != null) cw.desactivar(); emisor.cerrar(); reloj.stop(); motor.parar(); cerrarSerie(); }
         });
         setSize(1440, 930);
         setMinimumSize(new Dimension(1100, 700));
@@ -1227,14 +1292,34 @@ class VentanaDigitales extends JFrame {
         String m = enCw ? "CW" : enRtty ? "RTTY" : motor.modo().name();
         if (ControlEmisora.comboContiene(app.cbModo, m)) app.cbModo.setSelectedItem(m);
         if (LibroGuardiaUI.catConectado) {
-            // CW manipulando por puerto COM: la emisora en CW; CW con tono de audio, FT8/FT4 y RTTY: como diga «Modo al transmitir»
-            int codigo = enCw && cw != null && cw.manipulaPorCom() ? ControlEmisora.codigoModoOmniRig("CW", hz) : codigoModoTx(hz);
+            // CW con la llave o por el puerto COM: la emisora en CW; CW por sonido, FT8/FT4 y RTTY: como diga «Modo al transmitir»
+            int codigo = enCw && cw != null && cw.quiereModoCw() ? ControlEmisora.codigoModoOmniRig("CW", hz) : codigoModoTx(hz);
             cat.enviarOrden("DIGITALES " + f, rig -> ControlEmisora.ponerFrecuenciaYModo(rig, (int) hz, codigo));
         }
         cat.refrescarFrontal();
         String nm = "DATOS".equals(modoTx) ? " (modo DATOS)" : "USB".equals(modoTx) ? " USB" : "";
-        if (enCw && cw != null && cw.manipulaPorCom()) nm = " (modo CW)";
+        if (enCw && cw != null && cw.quiereModoCw()) nm = " (modo CW)";
         lblEstado.setText("  " + m + " en " + formatoMhz(hz) + " MHz" + nm + (LibroGuardiaUI.catConectado ? " (la emisora también)" : " (sin CAT: pon la emisora a mano)"));
+    }
+
+    /**
+     * 2.52: en CW, deja la emisora en el modo que pide la forma de transmitir, sin perder lo que se está oyendo: en CW, la señal de la raya roja queda en
+     * el dial; en USB o datos, el dial baja lo que marca el PITCH y la señal sigue en la raya roja. Devuelve si se le ha mandado algo.
+     */
+    boolean emisoraParaCw() {
+        ControlEmisora cat = app.cat;
+        Boolean esta = cat.emisoraEnCw();
+        long f = frecuenciaEmisora();
+        if (!enCw || cw == null || !LibroGuardiaUI.catConectado || esta == null || f <= 0 || esta == cw.quiereModoCw() || cat.transmiteEnPantalla()) return false;
+        if (esta) {
+            if (codigoModoTx(f) == 0) return false;      // «Modo al transmitir»: no tocar el modo
+            irAFrecuencia(f - cat.pitchCw());
+            if (!cat.pitchSabido()) cw.ponerTono(cat.pitchCw());      // sin saber su PITCH, vale la señal del dial
+        } else {
+            int lado = cat.ladoDelSonido();
+            irAFrecuencia(f + lado * Math.round(cw.tono()));
+        }
+        return true;
     }
 
     /** Los campos de Hz solo admiten números (regla de Bitácora 26). */

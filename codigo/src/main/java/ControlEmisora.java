@@ -532,8 +532,8 @@ public class ControlEmisora {
         btnUsar.setFont(btnUsar.getFont().deriveFont(Font.BOLD));
         JPanel botones = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 8));
         JButton btnInforme = new JButton("Mi emisora no funciona");
-        btnInforme.setToolTipText("Envía a Bitácora 26 el registro de la conexión con la emisora para ver qué falla y corregirlo");
-        btnInforme.addActionListener(e -> enviarInformeCat(dialogo));
+        btnInforme.setToolTipText("Cuéntanos qué pasa: se envía también lo que ha contestado la emisora, para ver qué falla y corregirlo");
+        btnInforme.addActionListener(e -> Registro.enviarAMano(dialogo));
         botones.add(btnInforme);
         botones.add(btnCerrar);
         botones.add(btnUsar);
@@ -2276,7 +2276,7 @@ public class ControlEmisora {
                 int q = JOptionPane.showOptionDialog(padre, (porque[0].equals("no contesta") ? "La " + nueva.nombre + " no contesta.\n¿Está encendida y con el cable puesto?"
                                 : "La " + nueva.nombre + " no contesta:\n" + porque[0] + ".") + "\n\nSigues conectado a la " + (deAhora == null ? "de antes" : deAhora.nombre) + ".",
                         nueva.nombre, JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, op, op[0]);
-                if (q == 1) enviarInformeCat(padre);
+                if (q == 1) Registro.enviarAMano(padre, "La " + nueva.nombre + " no contesta: " + porque[0] + ".\n");
             });
         }, "ComprobarEmisora");
         t.setDaemon(true);
@@ -3213,85 +3213,23 @@ public class ControlEmisora {
         return true;
     }
 
-    // ======================= INFORME DEL CAT (cuando la emisora no funciona) =======================
-    private static final String INFORME_CAT_URL = System.getProperty("bitacora26.informecat", "https://bitacora26.es/api/cuentas/informe_cat");
-
-    /**
-     * «Mi emisora no funciona»: enseña lo que se va a mandar (el registro de la conexión con la emisora, registro_cat.txt)
-     * y, si el usuario quiere, lo envía al servidor de Bitácora 26 para ver qué falla. No lleva indicativo, ni cuenta,
-     * ni correo: solo un número al azar que el usuario ve, para poder encontrar su informe.
-     */
-    void enviarInformeCat(Component padre) {
-        File f = new File(System.getProperty("user.dir"), "registro_cat.txt");
-        String texto;
-        try {
-            byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
-            int max = 380 * 1024;   // lo último, que es lo que interesa
-            texto = new String(b, Math.max(0, b.length - max), Math.min(b.length, max), java.nio.charset.StandardCharsets.UTF_8);
-        } catch (Exception ex) {
-            texto = "";
-        }
-        if (texto.isBlank()) {
-            JOptionPane.showMessageDialog(padre, "Todavía no hay nada que enviar.\n\n"
-                    + "Primero intenta conectar la emisora (botón «Conectar CAT», o «Buscar velocidad y probar» en Editar emisora)\n"
-                    + "y, si no funciona, vuelve a pulsar «Mi emisora no funciona».", "Mi emisora no funciona", JOptionPane.INFORMATION_MESSAGE);
-            return;
-        }
-        EmisoraConfig em = emisoraActiva();
-        String modelo = em == null ? "(ninguna elegida)" : em.modelo;
-        String conexion = em == null ? "" : (em.directa() ? "Directa " + em.puerto + " a " + em.baudios + " baudios" : "OmniRig Rig " + em.rig);
-        JTextArea ver = new JTextArea(texto, 14, 70);
-        ver.setEditable(false);
-        ver.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
-        ver.setCaretPosition(ver.getDocument().getLength());
-        JTextField nota = new JTextField(50);
-        JPanel p = new JPanel(new BorderLayout(6, 6));
-        JLabel arriba = new JLabel("<html><div style='width:560px'>Si tu emisora no funciona con Bitácora 26, envía este informe y lo revisamos para corregirlo."
-                + "<br><br>Se envía <b>solo</b> lo que ves abajo: las órdenes que el programa manda a la emisora y lo que ella contesta, "
-                + "más el modelo (" + modelo + ") y la versión del programa. <b>No</b> se envía tu indicativo, ni tu cuenta, ni tu correo.</div></html>");
-        p.add(arriba, BorderLayout.NORTH);
-        p.add(new JScrollPane(ver), BorderLayout.CENTER);
-        JPanel abajo = new JPanel(new BorderLayout(6, 0));
-        abajo.add(new JLabel("¿Qué pasa? (opcional):"), BorderLayout.WEST);
-        abajo.add(nota, BorderLayout.CENTER);
-        p.add(abajo, BorderLayout.SOUTH);
-        Object[] opciones = {"Enviar informe", "Cancelar"};
-        int r = JOptionPane.showOptionDialog(padre, p, "Mi emisora no funciona", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, opciones, opciones[0]);
-        if (r != 0) return;
-        String id = String.format("%08x", new java.security.SecureRandom().nextInt());
-        String cuerpo = "{\"i\":\"" + id + "\",\"v\":\"" + LibroGuardiaUI.jsonTexto(LibroGuardiaUI.VERSION_APP) + "\",\"m\":\"" + LibroGuardiaUI.jsonTexto(modelo)
-                + "\",\"c\":\"" + LibroGuardiaUI.jsonTexto(conexion) + "\",\"s\":\"" + LibroGuardiaUI.jsonTexto(System.getProperty("os.name", "") + " " + System.getProperty("os.version", ""))
-                + "\",\"n\":\"" + LibroGuardiaUI.jsonTexto(nota.getText().trim()) + "\",\"t\":\"" + LibroGuardiaUI.jsonTexto(texto) + "\"}";
-        Thread t = new Thread(() -> {
-            String msg;
-            int tipo = JOptionPane.INFORMATION_MESSAGE;
-            try {
-                java.net.http.HttpClient cli = java.net.http.HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(15)).build();
-                java.net.http.HttpResponse<String> resp = cli.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(INFORME_CAT_URL))
-                        .timeout(java.time.Duration.ofSeconds(30)).header("Content-Type", "application/json")
-                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString(cuerpo, java.nio.charset.StandardCharsets.UTF_8)).build(),
-                        java.net.http.HttpResponse.BodyHandlers.ofString());
-                if (resp.statusCode() == 200) {
-                    msg = "Informe enviado. ¡Gracias!\n\nNúmero de informe: " + id.toUpperCase()
-                            + "\n\nSi escribes a info@bitacora26.es, di este número para encontrar tu informe.";
-                    registroCat("Informe del CAT enviado: " + id);
-                } else if (resp.statusCode() == 429) {
-                    msg = "Ya se han enviado muchos informes desde este ordenador. Prueba otra vez dentro de una hora.";
-                    tipo = JOptionPane.WARNING_MESSAGE;
-                } else {
-                    msg = "No se ha podido enviar el informe (el servidor contesta " + resp.statusCode() + ").\nPrueba más tarde.";
-                    tipo = JOptionPane.WARNING_MESSAGE;
-                }
-            } catch (Exception ex) {
-                msg = "No se ha podido enviar el informe: ¿hay conexión a Internet?\n\n" + ex.getMessage();
-                tipo = JOptionPane.WARNING_MESSAGE;
-            }
-            final String fm = msg;
-            final int ft = tipo;
-            SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(padre, fm, "Mi emisora no funciona", ft));
-        }, "InformeCat");
-        t.setDaemon(true);
-        t.start();
+    // ======================= PARA «TENGO UN PROBLEMA…» (2.52: antes había otro informe solo para la emisora) =======================
+    /** Lo que marcan ahora los medidores de cada VFO. */
+    private String loQueMarcan() {
+        String r = (vfoSabido ? "VFO " + (enVfoB() ? "B: " : "A: ") : "") + (medidores == null ? "" : medidores.paraInforme());
+        return dobleEscucha && pantallaVfo != null ? r + " | el otro: " + pantallaVfo.lcdOtro.medidores.paraInforme() : r;
+    }
+    /** Cómo está la emisora: modelo, conexión, frecuencias, modos y medidores. Sin nada personal. */
+    String paraInforme() {
+        EmisoraConfig e = emisoraActiva();
+        if (e == null) return "Ninguna emisora elegida";
+        String r = e.modelo + " · " + (e.red() ? "por la red" : e.directa() ? "conexión directa, " + e.puerto + " a " + e.baudios + " baudios" : "por OmniRig, Rig " + e.rig)
+                + (app.catConectado ? " · CAT conectado" : " · CAT sin conectar");
+        if (!app.catConectado) return r;
+        return r + "\nEn uso" + (vfoSabido ? " el VFO " + (enVfoB() ? "B" : "A") : "") + ": " + ultimaFreqCatHz + " Hz " + nombreModo(modoCrudo) + " (" + modoCrudo + ")"
+                + (otraHz > 0 ? " · el otro: " + otraHz + " Hz " + otroModo : "") + (txSplitHz > 0 ? " · split, TX en " + txSplitHz : "")
+                + (dosReceptores ? " · dos receptores, " + (dobleEscucha ? "escuchan los dos" : "escucha uno") : "") + (emisoraTransmitiendo ? " · TRANSMITIENDO" : "")
+                + "\nMedidores: " + loQueMarcan();
     }
 
     // ============= 2.49: LOS FILTROS DE CADA BANDA Y EL WIDTH CLAVADO DE LA FT-891 =============
@@ -3495,6 +3433,12 @@ public class ControlEmisora {
         return t[t.length - 1][1];
     }
 
+    /** Lo que marca un medidor («RMnvvv»). 2.52: la FTX-1 contesta dos valores seguidos, el de MAIN y el de SUB: vale el del lado que transmite (el otro es 0). */
+    private int valorRm(String d) {
+        int v = Integer.parseInt(d.substring(1, 4));
+        return dosReceptores && d.length() >= 7 ? Math.max(v, Integer.parseInt(d.substring(4, 7))) : v;
+    }
+
     /** 2.49: la última señal del VFO en uso, en unidades S (9 = S9, 10 = S9+10…); NaN = no se sabe. */
     volatile double ultimaSenal = Double.NaN;
     /** Respuesta de un medidor. Devuelve true si ya está atendida. */
@@ -3528,7 +3472,7 @@ public class ControlEmisora {
             }
             return false;
         }
-        int v = Integer.parseInt(d.substring(1, 4));
+        int v = valorRm(d);
         if (cual == 8) {   // 2.47: el voltaje se lee también al recibir
             String mod = emisoraActiva().modelo;
             if (v > 0) m.voltaje(voltios(mod, v), !mod.contains("FTDX101MP"));
@@ -3673,6 +3617,7 @@ public class ControlEmisora {
             String carga = r.substring(2);
             if (prefijo.equals("AC")) { ultimoAc = carga; ultimoAcMs = System.currentTimeMillis(); }   // 2.04: ACOPLAR
             if (prefijo.equals("EX")) menus.llega(r);   // 2.49
+            if (prefijo.equals("BI") && carga.matches("[01]")) { bkIn = carga.charAt(0) - '0'; bkInMs = System.currentTimeMillis(); }   // 2.52
             java.util.List<String> poner = filtrosBanda.llega(r);   // 2.49: filtros de cada banda
             if (poner != null) for (String o : poner) { registroCat("Filtros de la banda: " + o); ordenesCat.add(rig -> rig.orden(o)); }
             if (prefijo.equals("PC")) {
@@ -3697,7 +3642,7 @@ public class ControlEmisora {
                 String d = carga.replaceAll("[^0-9]", "");
                 if (d.isEmpty()) continue;
                 if (panelFtx1 && d.charAt(0) == '6' && d.length() >= 4) {   // 2.25: FTX-1, RM6 = ROE (0-255)
-                    int v = Integer.parseInt(d.substring(1, 4));
+                    int v = valorRm(d);
                     double roe = roeFtx1(v);
                     SwingUtilities.invokeLater(() -> {
                         if (medidorRoe == null) return;
@@ -3792,14 +3737,14 @@ public class ControlEmisora {
                 // Se pregunta de una en una: la siguiente pregunta sale cuando la emisora contesta la anterior.
                 // Así nunca se acumula una cola de preguntas en OmniRig (eso era lo que hacía que los mandos
                 // tardasen en reflejar lo que se toca en la emisora).
-                long ultimoEnvio = 0, ultimoTx = 0, ultimoEstado = 0;
+                long ultimoEnvio = 0, ultimoTx = 0, ultimoEstado = 0, ultimaPantalla = 0;
                 int turno = 0, idxMandos = 0, idxResto = 0, informes = 0;
                 // 2.46: los medidores tienen su propio turno, muchas veces por segundo (antes el S-meter era un mando más de la
                 // cola: le tocaba cada varios segundos, y al transmitir no se preguntaba nada; por eso iba a tirones)
                 final int tipoMed = directo == null ? 0 : tipoMedidores(emisoraActiva());
                 final int cadaMed = directo != null && emisoraActiva() != null && emisoraActiva().baudios >= 19200 ? 70 : 110;
                 long ultimoMedidor = 0, ultimoTono = 0, esperaMax = 1500;
-                int turnoMed = 0, sinVoltaje = 0;
+                int turnoMed = 0, sinVoltaje = 0, turnoTono = 0;
                 boolean voltaje = directo != null && daVoltaje(emisoraActiva()), pedidoVoltaje = false;   // 2.47
                 boolean tx = false;
                 boolean primeraRonda = directo != null;   // conexión directa: al conectar se preguntan todos los mandos de golpe
@@ -3836,7 +3781,9 @@ public class ControlEmisora {
                                 if (medidorRoe != null) { medidorRoe.setNivel(0); lblRoe.setText("—"); }
                             });
                         }
+                        if (tx != emisoraTransmitiendo) CharlaEmisora.transmite(tx);   // 2.52: para «Tengo un problema…»
                         emisoraTransmitiendo = tx;
+                        if (ahora - ultimaPantalla > 400) { ultimaPantalla = ahora; CharlaEmisora.pantalla(loQueMarcan()); }
                         if (tipoMed > 0) medidores.transmite(tx);
                         if (dosReceptores && pantallaVfo != null) pantallaVfo.lcdOtro.medidores.transmite(tx);   // 2.48: mientras se transmite, el otro tampoco escucha
                     }
@@ -3870,10 +3817,12 @@ public class ControlEmisora {
                     }
                     if (tipoMed > 0 && consultaExtra == null && medidores.isShowing()
                             && ahora - ultimoMedidor >= (panelCascada != null && panelCascada.isShowing() ? cadaMed * 2 : cadaMed)) {
+                        String pregunta = preguntaMedidor(tipoMed, tx, turnoMed, voltaje, !dosReceptores ? 0 : dobleEscucha ? 2 : enVfoB() ? 1 : 0);
+                        if (pregunta.startsWith("SM") && directo.faltaLaSenal()) { Thread.sleep(5); continue; }   // 2.52: FTX-1: de una en una, para saber de qué VFO es
+                        turnoMed++;
                         ultimoMedidor = ultimoEnvio = ahora;
                         esperaMax = 400;   // si una respuesta se pierde, el medidor no se queda parado
                         consultasPendientes = 1;
-                        String pregunta = preguntaMedidor(tipoMed, tx, turnoMed++, voltaje, !dosReceptores ? 0 : dobleEscucha ? 2 : enVfoB() ? 1 : 0);
                         pedidoVoltaje = pregunta.equals("RM8;");
                         directo.preguntaMedidor(pregunta);
                         continue;
@@ -3901,7 +3850,7 @@ public class ControlEmisora {
                     // abierta, despacio: si no, el cable va lleno y OmniRig tarda en leer la frecuencia (la cascada iba a tirones).
                     boolean seVenMandos = panelEmisoraActual != null && (panelEmisoraActual.isShowing() || mandosHacenFalta);
                     boolean conCascada = panelCascada != null && panelCascada.isShowing();
-                    boolean tocaTono = preguntarTono && !tx && ahora - ultimoTono > 5000;   // 2.49: en CW, el PITCH, para que la línea roja caiga en la señal
+                    boolean tocaTono = (preguntarTono || quiereBkIn) && !tx && ahora - ultimoTono > (quiereBkIn ? 1200 : 5000);   // 2.49: en CW, el PITCH, para que la línea roja caiga en la señal
                     if (consultaExtra == null && !tx && !tocaTono) {
                         if (!seVenMandos) { Thread.sleep(tipoMed > 0 ? 10 : 200); continue; }
                         if (conCascada && ahora - ultimoEnvio < 500) { Thread.sleep(20); continue; }
@@ -3920,7 +3869,7 @@ public class ControlEmisora {
                         continue;
                     } else if (tocaTono) {
                         ultimoTono = ahora;
-                        orden = "KP;";
+                        orden = quiereBkIn && turnoTono++ % 2 == 0 ? "BI;" : "KP;";   // 2.52: con la llave, también si tiene el BK-IN encendido
                     } else {
                         // Recepción: dos mandos (AF, PWR...), una tecla; y vuelta a empezar
                         int fase = turno++ % 3 + 1;
@@ -3972,6 +3921,7 @@ public class ControlEmisora {
     private static boolean registroIniciado = false;
 
     static void registroCat(String texto) {
+        if (!texto.startsWith("   ")) CharlaEmisora.nota(texto);   // 2.52
         synchronized (CERROJO_REGISTRO) {
             try {
                 File f = new File(System.getProperty("user.dir"), "registro_cat.txt");
@@ -3987,6 +3937,7 @@ public class ControlEmisora {
 
     /** Las preguntas y respuestas solo se apuntan las 200 primeras de cada conexión (para no llenar el disco). */
     static void registroCatTrafico(String texto) {
+        if (RigDirecto.actual == null) CharlaEmisora.nota(texto);   // 2.52: por OmniRig (con conexión directa ya se apunta en el puerto)
         if (trafico++ < 2400) registroCat("   " + texto);   // 2.13: unos 60 s (antes 200 líneas, unos 5 s)
     }
 
@@ -4299,6 +4250,30 @@ public class ControlEmisora {
     }
     /** Modo para FT8: el de datos en las Yaesu que lo tienen (el USB de datos); en las demás, USB. */
     static int modoParaDatos(EmisoraConfig e) { return e != null && (e.es891() || yaesuCompleta(e.modelo) || e.modelo.contains("FTX-1")) ? MODO_DATOS : MODO_USB; }
+
+    // ---- 2.52: para DIGITALES → CW
+    /** true = en CW (o CW-R), false = en otro modo, null = sin CAT o no se sabe. */
+    Boolean emisoraEnCw() {
+        String n = nombreModo(modoCrudo);
+        return !app.catConectado || n.isEmpty() ? null : n.startsWith("CW");
+    }
+    /** El tono en el que se oye en CW la señal del dial: el PITCH de la emisora, si lo dice por el cable (las Yaesu); si no, 650 Hz. */
+    int pitchCw() { return tonoCw; }
+    boolean pitchSabido() { return pitchSabido && app.catConectado; }
+    private volatile boolean pitchSabido = false;
+    /** Hacia dónde suben los tonos: 1 en USB y datos, -1 en LSB, 0 en AM y FM. */
+    int ladoDelSonido() {
+        String n = nombreModo(modoCrudo);
+        return n.equals("LSB") || n.equals("DATA-L") ? -1 : n.equals("USB") || n.equals("DATA") ? 1 : 0;
+    }
+    private volatile boolean quiereBkIn = false;
+    private volatile int bkIn = -1;
+    private volatile long bkInMs = 0;
+    /** Con la llave, la emisora solo transmite si tiene el BK-IN encendido: mientras haga falta, se le pregunta. */
+    void preguntarBkIn(boolean si) { quiereBkIn = si && botonFuncionPorTexto.containsKey("BK-IN"); }
+    /** 1 = encendido, 0 = apagado, -1 = esta emisora no lo dice (o todavía no ha contestado). */
+    int bkIn() { return app.catConectado && System.currentTimeMillis() - bkInMs < 15_000 ? bkIn : -1; }
+    void encenderBkIn() { ordenDirecta("BK-IN ON", "BI1;"); }
 
     private boolean enDatos() { return app.catConectado && (modoCrudo == RigDirecto.PM_DIG_U || modoCrudo == RigDirecto.PM_DIG_L); }
 
@@ -7427,8 +7402,9 @@ public class ControlEmisora {
             cascadaAudio.arrancar(quiero, cascadaConAudio());
         }
         JSlider pitch = mandoDelFiltro.get("PITCH");   // 2.49
-        tonoCw = pitch != null && Boolean.TRUE.equals(pitch.getClientProperty("tocado")) ? 300 + pitch.getValue() * 10 : 650;
-        preguntarTono = pitch != null && quiero != null && "CW".equals(app.cbModo.getSelectedItem());
+        pitchSabido = pitch != null && Boolean.TRUE.equals(pitch.getClientProperty("tocado"));
+        tonoCw = pitchSabido ? 300 + pitch.getValue() * 10 : 650;
+        preguntarTono = pitch != null && (quiero != null || VentanaDigitales.abiertaEn().equals("CW")) && "CW".equals(app.cbModo.getSelectedItem());
         Runnable elegir = () -> ConfigAudio.abrir(app);
         if (!app.catConectado) visorAudio.poner("Sin emisora", null);
         else if (!hay) visorAudio.poner("Elige la entrada de sonido de la " + (em == null ? "emisora" : em.nombre), elegir);

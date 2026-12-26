@@ -191,6 +191,7 @@ final class VentanaAjustes extends JDialog {
         fichas.removeAll();
         for (Map.Entry<String, Ajustes.Cosa> c : a.entrySet()) {
             String k = c.getKey(), t = c.getValue().texto;
+            if (k.equals("MODO") && Ajustes.SOLO.equals(c.getValue().mandos.get("dig"))) t = ControlEmisora.nombreModo(cat.modoDeAhora());      // «DATA», sin más
             if (k.equals("FREC") || t.isEmpty() || t.equals("—")) continue;
             String antes = switch (k) { case "MODO", "POT", "FIL" -> ""; case "MIC" -> "MIC "; case "PROC" -> "PROC "; case "EQ" -> "EQ "; case "NR" -> "N.R. "; case "NB" -> "NB "; case "AGC" -> "AGC "; case "PRE" -> t.equals("IPO") || t.startsWith("AMP") || t.startsWith("AIP") ? "" : "PRE "; case "ATT" -> "ATT "; default -> "DNF "; };
             if ((t.equals("NO") || t.equals("AIP NO")) && !k.equals("PROC") && !k.equals("NR")) continue;      // lo apagado, solo lo importante
@@ -409,12 +410,56 @@ final class VentanaAjustes extends JDialog {
 
     private void elegirModo(JLabel v, int modo) {
         ControlEmisora.EmisoraConfig e = ControlEmisora.emisoraActiva();
-        List<Integer> l = new ArrayList<>(List.of(ControlEmisora.MODO_LSB, ControlEmisora.MODO_USB, ControlEmisora.MODO_CW, ControlEmisora.MODO_AM, ControlEmisora.MODO_FM));
-        if (ControlEmisora.modoParaDatos(e) == ControlEmisora.MODO_DATOS) l.add(ControlEmisora.MODO_DATOS);
-        if (modo != 0 && !l.contains(modo) && !ControlEmisora.nombreModo(modo).isEmpty()) l.add(modo);      // CW-R y DATA-L, si es el que lleva
+        int datos = ControlEmisora.modoParaDatos(e);
+        String lleva = Ajustes.digital(elegido);
         JPopupMenu m = new JPopupMenu();
-        for (int x : l) opcion(m, ControlEmisora.nombreModo(x), x == modo, () -> { Ajustes.cambiarModo(cat, elegido, x); yaEsta(); });
+        for (int x : new int[]{ControlEmisora.MODO_LSB, ControlEmisora.MODO_USB, ControlEmisora.MODO_AM, ControlEmisora.MODO_FM}) unModo(m, x, Ajustes.NADA, modo, lleva);
+        // 2.52: los que abren DIGITALES, y los que solo ponen la emisora (para la llave, o para WSJT-X y otros programas)
+        apartado(m, "ABREN DIGITALES");
+        for (String d : Ajustes.DIGITALES) unModo(m, datos, d, modo, lleva);
+        unModo(m, ControlEmisora.MODO_CW, "CW", modo, lleva);
+        apartado(m, "SOLO LA EMISORA");
+        unModo(m, ControlEmisora.MODO_CW, Ajustes.SOLO, modo, lleva);
+        if (datos == ControlEmisora.MODO_DATOS) unModo(m, datos, Ajustes.SOLO, modo, lleva);
+        boolean esta = false;
+        for (Component c : m.getComponents()) esta |= c instanceof JMenuItem i && Boolean.TRUE.equals(i.getClientProperty("puesto"));
+        if (!esta && modo != 0 && !ControlEmisora.nombreModo(modo).isEmpty()) unModo(m, modo, lleva, modo, lleva);      // CW-R y DATA-L, si es el que lleva
         enseñar(m, v);
+    }
+
+    private static void apartado(JPopupMenu m, String t) {
+        m.addSeparator();
+        JLabel l = new JLabel(t);
+        l.setFont(new Font("Arial", Font.BOLD, 11));
+        l.setForeground(EstiloB26.NOTA);
+        l.setBorder(BorderFactory.createEmptyBorder(5, 12, 1, 12));
+        m.add(l);
+    }
+
+    private void unModo(JPopupMenu m, int codigo, String digital, int modo, String lleva) {
+        boolean puesto = codigo == modo && digital.equals(lleva), abre = !digital.equals(Ajustes.NADA) && !digital.equals(Ajustes.SOLO);
+        opcion(m, Ajustes.textoDeModo(codigo, digital), puesto, () -> {
+            Ajustes.cambiarModo(cat, elegido, codigo, digital);
+            String dicho = aSuFrecuencia(digital);
+            yaEsta();
+            if (dicho != null) decir(dicho, VERDE_CLARO);
+        });
+        JMenuItem i = (JMenuItem) m.getComponent(m.getComponentCount() - 1);
+        i.putClientProperty("puesto", puesto);
+        if (abre) i.setToolTipText("Abre DIGITALES en " + digital + ", ya escuchando");
+        else if (digital.equals(Ajustes.SOLO)) i.setToolTipText(codigo == ControlEmisora.MODO_CW ? "Pone la emisora en CW y no abre nada" : "Pone la emisora en datos y no abre nada: para WSJT-X y otros programas");
+    }
+
+    /** FT8, FT4, RTTY y WSPR tienen su frecuencia en cada banda: si el ajuste estaba en otra, pasa a la de su modo (y se dice). */
+    private String aSuFrecuencia(String digital) {
+        Ajustes.Cosa f = elegido.cosas.get("FREC");
+        if (f == null || !f.mandos.containsKey("hz")) return null;
+        long hz = Long.parseLong(f.mandos.get("hz")), suya = VentanaDigitales.llamada(digital, cat.bandaDe(hz));
+        if (suya <= 0 || suya == hz) return null;
+        boolean si = f.si;
+        Ajustes.cambiarFrecuencia(elegido, suya);
+        elegido.cosas.get("FREC").si = si;
+        return "Frecuencia: " + String.format(Locale.GERMANY, "%,d", suya) + ", la de " + digital + ". Si usas otra, cámbiala";
     }
 
     /** La frecuencia se escribe en su sitio. Vale con Intro o pinchando en otra parte; con Esc se queda como estaba. */
@@ -599,6 +644,7 @@ final class VentanaAjustes extends JDialog {
         for (Map.Entry<String, Ajustes.Cosa> e : Ajustes.ahora(cat).entrySet()) {
             Ajustes.Cosa antes = elegido.cosas.get(e.getKey());
             e.getValue().si = antes == null || antes.mandos.isEmpty() || antes.si;
+            if (e.getKey().equals("MODO")) Ajustes.seguirAbriendo(antes, e.getValue());
             elegido.cosas.put(e.getKey(), e.getValue());
         }
         ordenar();

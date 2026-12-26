@@ -52,6 +52,27 @@ public final class VentanaWspr extends JFrame {
             {"20m", "14.095600"}, {"17m", "18.104600"}, {"15m", "21.094600"}, {"12m", "24.924600"}, {"10m", "28.124600"},
             {"6m", "50.293000"}, {"2m", "144.489000"}};
 
+    // 2.52: para los ajustes de un toque
+    /** El dial de WSPR de esa banda en hercios (0 = no tiene). */
+    public static long llamada(String banda) {
+        for (String[] b : BANDAS) if (b[0].equals(banda)) return Math.round(Double.parseDouble(b[1]) * 1e6);
+        return 0;
+    }
+    public static boolean estaAbierta() { return abierta != null && abierta.isDisplayable(); }
+    /** La cierra, si no está transmitiendo una baliza. */
+    public static void cerrar() { if (estaAbierta() && !abierta.transmitiendo) abierta.dispose(); }
+    /** La emisora ya está en esa frecuencia: se elige su banda sin mandar nada, y a escuchar. */
+    public static void escucharEn(long hz) {
+        VentanaWspr v = abierta;
+        if (v == null || !v.isDisplayable()) return;
+        java.util.function.LongConsumer s = SINTONIZAR;
+        SINTONIZAR = null;
+        try {
+            for (int i = 0; i < BANDAS.length; i++) if (llamada(BANDAS[i][0]) == hz && v.cbBanda.getSelectedIndex() != i) v.cbBanda.setSelectedIndex(i);
+            if (!v.escuchando) v.arrancar();
+        } finally { SINTONIZAR = s; }
+    }
+
     private static final Color FONDO = new Color(20, 28, 40), TEXTO = new Color(225, 232, 240), AMBAR = new Color(255, 183, 51);
 
     private final String miGrid;

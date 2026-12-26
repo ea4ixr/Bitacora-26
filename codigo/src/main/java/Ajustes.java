@@ -54,6 +54,7 @@ final class Ajustes {
                     for (String m : c[3].split(",")) { int j = m.indexOf(':'); if (j > 0) k.mandos.put(dec(m.substring(0, j)), dec(m.substring(j + 1))); }
                     x.cosas.put(c[0], k);
                 }
+                alDia(x);
                 r.add(x);
             } catch (RuntimeException estropeado) { System.err.println("[Ajustes] uno no se entiende: " + estropeado); }
         }
@@ -76,11 +77,12 @@ final class Ajustes {
     /** Los cuatro del principio: solo llevan frecuencia y modo; lo demás se copia de la emisora cuando esté como a cada uno le gusta. */
     private static List<Ajuste> deSerie(ControlEmisora.EmisoraConfig e) {
         List<Ajuste> r = new ArrayList<>();
-        Object[][] d = {{"CB", 27185000L, ControlEmisora.MODO_AM}, {"FT8", 14074000L, ControlEmisora.modoParaDatos(e)}, {"FONÍA", 7100000L, ControlEmisora.MODO_LSB}, {"CW", 7020000L, ControlEmisora.MODO_CW}};
+        Object[][] d = {{"CB", 27185000L, ControlEmisora.MODO_AM, NADA}, {"FT8", 14074000L, ControlEmisora.modoParaDatos(e), "FT8"}, {"FONÍA", 7100000L, ControlEmisora.MODO_LSB, NADA},
+                {"CW", 7020000L, ControlEmisora.MODO_CW, "CW"}};
         for (Object[] x : d) {
             Ajuste a = new Ajuste((String) x[0]);
             a.cosas.put("FREC", frecuencia((Long) x[1]));
-            a.cosas.put("MODO", modo((Integer) x[2]));
+            a.cosas.put("MODO", modo((Integer) x[2], (String) x[3]));
             for (Cosa c : a.cosas.values()) c.si = true;
             r.add(a);
         }
@@ -88,7 +90,47 @@ final class Ajustes {
     }
 
     private static Cosa frecuencia(long hz) { Cosa c = new Cosa(); c.texto = String.format(Locale.GERMANY, "%,d", hz); c.mandos.put("hz", "" + hz); return c; }
-    private static Cosa modo(int codigo) { Cosa c = new Cosa(); c.texto = ControlEmisora.nombreModo(codigo); c.mandos.put("modo", "" + codigo); return c; }
+    private static Cosa modo(int codigo, String digital) {
+        Cosa c = new Cosa();
+        c.texto = textoDeModo(codigo, digital);
+        c.mandos.put("modo", "" + codigo);
+        c.mandos.put("dig", digital);
+        return c;
+    }
+
+    // ------------------------------------------------------------------ 2.52: los que abren DIGITALES (idea de Javier, 26-dic-2026)
+    /** El modo lleva dos cosas: «modo», el de la emisora, y «dig»: en qué modo abre DIGITALES, SOLO (la emisora, sin abrir nada) o NADA (LSB, AM…). */
+    static final String SOLO = "NO", NADA = "-";
+    /** Los de DIGITALES que van con la emisora en datos (o en USB, las que no los tienen). */
+    static final String[] DIGITALES = {"FT8", "FT4", "RTTY", "WSPR"};
+
+    static String textoDeModo(int codigo, String digital) {
+        String n = ControlEmisora.nombreModo(codigo);
+        if (digital.equals(SOLO)) return n + (n.startsWith("CW") ? " (solo la emisora)" : " (otro programa)");
+        return digital.equals(NADA) || digital.equals("CW") && n.startsWith("CW") ? n : digital;
+    }
+    /** En qué modo abre DIGITALES ese ajuste (o SOLO, o NADA). */
+    static String digital(Ajuste a) { Cosa c = a.cosas.get("MODO"); return c == null ? NADA : c.mandos.getOrDefault("dig", NADA); }
+
+    /**
+     * Los ajustes hechos antes de la 2.52 no lo decían: el de CW abre DIGITALES en CW, y los de datos, en el modo que diga su nombre o su frecuencia. Una
+     * vez cambiado a mano ya lo lleva escrito, y se respeta.
+     */
+    private static void alDia(Ajuste a) {
+        Cosa c = a.cosas.get("MODO");
+        if (c == null || !c.mandos.containsKey("modo") || c.mandos.containsKey("dig")) return;
+        int m = Integer.parseInt(c.mandos.get("modo"));
+        String n = ControlEmisora.nombreModo(m), d = n.startsWith("DATA") ? SOLO : NADA;
+        if (n.startsWith("CW")) d = "CW";
+        else if (n.startsWith("DATA") || n.equals("USB")) {
+            Cosa f = a.cosas.get("FREC");
+            long hz = f == null || !f.mandos.containsKey("hz") ? 0 : Long.parseLong(f.mandos.get("hz"));
+            for (String x : DIGITALES) if (VentanaDigitales.esLlamada(x, hz)) { d = x; break; }
+            for (String x : DIGITALES) if (a.nombre.toUpperCase(Locale.ROOT).contains(x)) { d = x; break; }
+        }
+        c.mandos.put("dig", d);
+        c.texto = textoDeModo(m, d);
+    }
 
     private static Cosa repetidor(String cod) { Cosa c = new Cosa(); c.texto = YaesuTodoModo.decir(cod); c.mandos.put("rep", cod); return c; }
 
@@ -96,7 +138,7 @@ final class Ajustes {
     static Ajuste deMemoria(String nombre, long hz, int modo, String rep) {
         Ajuste a = new Ajuste(nombre);
         a.cosas.put("FREC", frecuencia(hz));
-        a.cosas.put("MODO", modo(modo));
+        a.cosas.put("MODO", modo(modo, NADA));
         a.cosas.put("REP", repetidor(rep));
         for (Cosa c : a.cosas.values()) c.si = true;
         return a;
@@ -170,7 +212,7 @@ final class Ajustes {
         long hz = cat.dialParaCq();
         int modo = cat.modoDeAhora();
         if (hz > 0) r.put("FREC", frecuencia(hz));
-        if (modo != 0) r.put("MODO", modo(modo));
+        if (modo != 0) r.put("MODO", modo(modo, digitalDeAhora(modo)));
         if (!cat.catConectado()) return r;
         String[] rep = cat.todoModo.ahora();      // FT-817, 857 y 897
         if (rep != null) r.put("REP", repetidor(rep[0]));
@@ -189,6 +231,21 @@ final class Ajustes {
         if (!fil.mandos.isEmpty()) r.put("FIL", fil);
         for (String k : new String[]{"MIC", "PROC", "EQ", "NR", "NB", "AGC", "PRE", "ATT", "PIT"}) juntar(cat, r, k, m);
         return r;
+    }
+
+    /** DIGITALES, si está abierta en un modo que va con el que tiene la emisora. */
+    private static String digitalDeAhora(int modo) {
+        String n = ControlEmisora.nombreModo(modo), d = VentanaDigitales.abiertaEn();
+        boolean cw = n.startsWith("CW"), datos = n.startsWith("DATA");
+        if (d.equals("CW") && (cw || datos) || !d.isEmpty() && !d.equals("CW") && (datos || n.equals("USB"))) return d;
+        return cw || datos ? SOLO : NADA;
+    }
+
+    /** Al copiar cómo está la emisora con DIGITALES cerrada: si el modo es el que ya llevaba, sigue abriendo lo mismo. */
+    static void seguirAbriendo(Cosa era, Cosa es) {
+        if (era == null || !es.mandos.get("modo").equals(era.mandos.get("modo")) || !VentanaDigitales.abiertaEn().isEmpty()) return;
+        es.mandos.put("dig", era.mandos.getOrDefault("dig", NADA));
+        es.texto = era.texto;
     }
 
     private static void juntar(ControlEmisora cat, Map<String, Cosa> r, String clave, Map<String, JComponent> m) {
@@ -322,9 +379,9 @@ final class Ajustes {
     static void cambiarFrecuencia(Ajuste a, long hz) { Cosa c = frecuencia(hz); c.si = true; a.cosas.put("FREC", c); }
 
     /** Cambia el modo, y deja la potencia y el filtro como se leían, pero con los mandos del modo nuevo. */
-    static void cambiarModo(ControlEmisora cat, Ajuste a, int modo) {
+    static void cambiarModo(ControlEmisora cat, Ajuste a, int modo, String digital) {
         int antes = modoDe(cat, a);
-        Cosa c = modo(modo);
+        Cosa c = modo(modo, digital);
         c.si = true;
         a.cosas.put("MODO", c);
         for (String clave : new String[]{"POT", "FIL"}) {
@@ -354,6 +411,7 @@ final class Ajustes {
         int modo = a.lleva("MODO") ? Integer.parseInt(a.cosas.get("MODO").mandos.get("modo")) : 0;
         if (a.lleva("FIL") || a.lleva("NR")) cat.filtrosBanda.valeLoDeAhora(4000, a.lleva("FIL"));      // los filtros de este ajuste mandan sobre los que se recordaban de la banda
         cat.irA(hz, modo);
+        if (modo != 0) VentanaDigitales.porAjuste(cat.app, digital(a), hz);      // 2.52: abre DIGITALES en su modo, o la cierra
         long desde = System.currentTimeMillis();
         javax.swing.Timer t = enMarcha = new javax.swing.Timer(80, null);
         t.addActionListener(e -> {

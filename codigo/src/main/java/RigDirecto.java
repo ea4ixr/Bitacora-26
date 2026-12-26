@@ -774,7 +774,7 @@ final class RigDirecto implements RigCat {
         if (barriendo) { pararBarrido(); try { for (int i = 0; i < 40 && barriendo; i++) Thread.sleep(20); } catch (InterruptedException ignored) { } }   // 2.49: que vuelva a su frecuencia
         parar = true;
         if (actual == this) actual = null;
-        if (avisando) try { avisando = false; puerto.escribir("AI0;"); Thread.sleep(80); } catch (Exception ignored) { }   // 2.47: la emisora se queda como estaba
+        if (avisando) try { avisando = false; alPuerto("AI0;"); Thread.sleep(80); } catch (Exception ignored) { }   // 2.47: la emisora se queda como estaba
         if (pf.ft847) try { escribirBytes(new byte[]{0, 0, 0, 0, (byte) 0x80}); Thread.sleep(80); } catch (Exception ignored) { }   // CAT OFF
         puerto.close();
     }
@@ -968,9 +968,11 @@ final class RigDirecto implements RigCat {
             if (recibido.length() > 2000) recibido.setLength(0);   // basura sin ";": se tira
         }
         for (String r : completas) {
+            if (!r.startsWith("DD4")) CharlaEmisora.contestado(r);   // 2.52 (menos el espectro de la TS-890S)
             if (r.startsWith("?") && pf.dosReceptores && apuntes++ < 200) ControlEmisora.registroCat("   Directa -> " + r + " (no entiende una orden)");   // 2.48
             if (r.length() < 3 || r.startsWith("?")) continue;
             ultimaRespuestaMs = System.currentTimeMillis();
+            if (pf.dosReceptores && r.startsWith("SM") && (r = senalDeSuLado(r)) == null) continue;   // 2.52
             if (r.startsWith("DD4")) { EspectroIcom.tramaKenwood(r); continue; }   // 2.27: bandscope de la TS-890S (no va al registro: llegan muchas)
             if (r.startsWith("IF")) { leerIf(r); continue; }
             if (yaesu && r.startsWith("OI")) { leerOi(r); continue; }   // 2.46
@@ -1082,7 +1084,7 @@ final class RigDirecto implements RigCat {
     }
     private void irPara(long hz) {
         if (binario) { put("Freq", (int) hz); return; }
-        try { puerto.escribir(ordenFrecuencia(fam == Familia.KENWOOD ? vfoB ? "FB" : "FA" : !pf.sondeoSplit || !vfoB ? "FA" : "FB", hz)); }
+        try { alPuerto(ordenFrecuencia(fam == Familia.KENWOOD ? vfoB ? "FB" : "FA" : !pf.sondeoSplit || !vfoB ? "FA" : "FB", hz)); }
         catch (Exception e) { throw new IllegalStateException("no se puede escribir en el puerto de la emisora: " + e.getMessage()); }
     }
 
@@ -1162,7 +1164,7 @@ final class RigDirecto implements RigCat {
         movidoMs = t;
         if (t - estadoPedidoMs < 40) return;
         estadoPedidoMs = t;
-        try { puerto.escribir("IF;"); } catch (Exception ignored) { }
+        try { alPuerto("IF;"); } catch (Exception ignored) { }
     }
 
     /** 2.49: la frecuencia y el modo, sin esperar a que toque preguntarlos. */
@@ -1170,7 +1172,7 @@ final class RigDirecto implements RigCat {
         if (barriendo) return;
         try {
             if (fam == Familia.ICOM) { escribirBytes(tramaCiv(pf.civ, 0x03)); Thread.sleep(25); escribirBytes(tramaCiv(pf.civ, 0x04)); }
-            else if (!binario) puerto.escribir("IF;");
+            else if (!binario) alPuerto("IF;");
         } catch (Exception ignored) { }
     }
 
@@ -1198,6 +1200,7 @@ final class RigDirecto implements RigCat {
                 if (bytes.size() > 4000) bytes.reset();
                 bytes.notifyAll();
             }
+            CharlaEmisora.contestado(b);   // 2.52
             return;
         }
         // Icom: se juntan los bytes hasta tener tramas completas (FE FE … FD)
@@ -1210,7 +1213,10 @@ final class RigDirecto implements RigCat {
             bytes.reset();
             if (usados[0] < todo.length && todo.length - usados[0] < 2000) bytes.write(todo, usados[0], todo.length - usados[0]);
         }
-        for (byte[] t : tramas) leerCiv(t);
+        for (byte[] t : tramas) {
+            if ((t[3] & 0xFF) != 0xE0 && (t[4] & 0xFF) != 0x27) CharlaEmisora.contestado(t);   // 2.52: ni el eco del cable ni el espectro
+            leerCiv(t);
+        }
         mirarNovedad();
     }
 
@@ -1359,6 +1365,18 @@ final class RigDirecto implements RigCat {
         else if (r.length() == 11 && r.startsWith("CF101")) try { ritOffsetB = Integer.parseInt(r.substring(5, 10).replace("+", "")); } catch (NumberFormatException ignored) { }
     }
 
+    // 2.52: a la señal de SUB («SM1;») la FTX-1 contesta «SM0nnn;»: el valor es el de SUB, pero con el número de MAIN (se ve en el vídeo de
+    // un usuario y en lo que contesta la de otro). La aguja del A saltaba entre las dos señales y la del B no se movía. Como ese número no
+    // vale, vale lo que se le ha preguntado; y no se le pregunta otra señal hasta que contesta la anterior (contesta siempre por orden).
+    private volatile char senalPedida = 0;   // '0' = MAIN, '1' = SUB, 0 = no falta ninguna respuesta
+    private volatile long senalPedidaMs = 0;
+    boolean faltaLaSenal() { return senalPedida != 0 && System.currentTimeMillis() - senalPedidaMs < 900; }
+    private String senalDeSuLado(String r) {
+        char lado = r.charAt(2) == '1' ? '1' : senalPedida;
+        senalPedida = 0;
+        return lado == 0 ? null : "SM" + lado + r.substring(3);   // null: ha llegado tarde y no se sabe de cuál es
+    }
+
     // 2.46: el otro VFO (el que no se está usando)
     private volatile long otraHz = 0;
     private volatile int otroModo = 0;
@@ -1490,13 +1508,20 @@ final class RigDirecto implements RigCat {
     private void escribir(String orden) {
         try {
             ultimaEscrituraMs = System.currentTimeMillis();
-            puerto.escribir(orden);
+            alPuerto(orden);
         } catch (Exception e) {
             throw new IllegalStateException("no se puede escribir en el puerto de la emisora: " + e.getMessage());
         }
     }
 
+    /** 2.52: lo que se le manda queda apuntado para «Tengo un problema…». */
+    private void alPuerto(String orden) throws java.io.IOException {
+        CharlaEmisora.mandado(orden);
+        puerto.escribir(orden);
+    }
+
     private void escribirBytes(byte[] b) {
+        CharlaEmisora.mandado(b);
         try {
             if (fam == Familia.ICOM && velocidad > 0 && velocidad < 9600) esperarCable(b.length);
             ultimaEscrituraMs = System.currentTimeMillis();
@@ -1853,7 +1878,8 @@ final class RigDirecto implements RigCat {
     /** 2.46: pregunta de un medidor. Va muchas veces por segundo: no cuenta como «acabo de mandar algo», para no retrasar la frecuencia. */
     void preguntaMedidor(String comando) {
         if (binario) return;
-        try { puerto.escribir(comando); } catch (Exception e) { throw new IllegalStateException("no se puede escribir en el puerto de la emisora: " + e.getMessage()); }
+        if (pf.dosReceptores && comando.startsWith("SM")) { senalPedidaMs = System.currentTimeMillis(); senalPedida = comando.charAt(2); }   // 2.52
+        try { alPuerto(comando); } catch (Exception e) { throw new IllegalStateException("no se puede escribir en el puerto de la emisora: " + e.getMessage()); }
     }
     @Override public void ordenBytes(byte[] trama) {
         if (fam != Familia.ICOM) { ControlEmisora.registroCat("CAT directo: la " + tipo + " no usa órdenes CI-V: no se manda"); return; }
