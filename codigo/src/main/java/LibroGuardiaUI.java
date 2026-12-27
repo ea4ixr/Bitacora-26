@@ -1040,7 +1040,7 @@ public class LibroGuardiaUI extends JFrame {
                     menu.add(itemSubir);
                     // Confirmado por la otra estación (cuenta Bitácora 26): mandar mi QSL o ver la suya
                     Object confObj = modeloTabla.getColumnCount() > COL_ESTANDAR_CONFIRMACION ? modeloTabla.getValueAt(modelRow, COL_ESTANDAR_CONFIRMACION) : null;
-                    String conf = confObj == null ? "" : confObj.toString();
+                    String conf = confObj == null ? "" : confObj.toString().replaceAll("PAPEL.*", "");      // 2.58: lo de papel va aparte
                     if (!cuentaB26.cuentasB26().isEmpty()) {
                         String otro = String.valueOf(modeloTabla.getValueAt(modelRow, 1));
                         JMenuItem itemQsl = new JMenuItem(conf.contains("ENV") ? "Volver a enviar mi QSL a " + otro : "Enviar mi QSL a " + otro);
@@ -1059,6 +1059,7 @@ public class LibroGuardiaUI extends JFrame {
                             menu.add(itemVer);
                         }
                     }
+                    menu.add(menuQslPapel(confObj == null ? "" : confObj.toString()));      // 2.58
                     // Descargar mi QSL de este contacto (por ejemplo para mandarla por correo)
                     {
                         String otro = String.valueOf(modeloTabla.getValueAt(modelRow, 1));
@@ -7327,6 +7328,47 @@ public class LibroGuardiaUI extends JFrame {
         return r;
     }
 
+    // ---- 2.58: QSL en papel (pedido por Javier, 27-dic-2026): marcar que se ha mandado o que ha llegado, en los contactos elegidos
+    private JMenu menuQslPapel(String conf) {
+        int n = tablaQSOs.getSelectedRowCount();
+        JMenu m = new JMenu(n > 1 ? "QSL en papel de los " + n + " contactos" : "QSL en papel");
+        String papel = conf.contains("PAPEL") ? conf.substring(conf.indexOf("PAPEL")) : "";
+        for (int bit : new int[]{CuentaBitacora.PAPEL_ENV, CuentaBitacora.PAPEL_REC}) {
+            boolean env = bit == CuentaBitacora.PAPEL_ENV;
+            JCheckBoxMenuItem i = new JCheckBoxMenuItem(env ? "Enviada" : "Recibida", papel.contains(env ? "ENV" : "REC"));
+            i.setToolTipText(env ? "He mandado mi tarjeta QSL en papel" : "Me ha llegado su tarjeta QSL en papel: cuenta como confirmado (★)");
+            i.addActionListener(a -> marcarQslPapel(bit, i.isSelected()));
+            m.add(i);
+        }
+        return m;
+    }
+
+    private void marcarQslPapel(int bit, boolean si) {
+        boolean ajenos = false;      // si uno no es suyo ya se le ha dicho: no se pregunta por cada uno
+        List<Integer> ids = new ArrayList<>();
+        for (int id : idsSeleccionados()) { if (radioclub.puedeTocarQso(id, false)) ids.add(id); else { ajenos = true; break; } }
+        Map<Integer, String> nuevos = new HashMap<>();
+        try (Connection conn = DatabaseManager.conectar();
+             PreparedStatement up = conn.prepareStatement("UPDATE qsos SET b26_qsl = ((COALESCE(b26_qsl,0) & ~?) | ?) WHERE id = ?");
+             PreparedStatement ve = conn.prepareStatement("SELECT COALESCE(b26_conf,''), COALESCE(b26_qsl,0) FROM qsos WHERE id = ?")) {
+            for (int id : ids) {
+                up.setInt(1, bit);
+                up.setInt(2, (si ? bit : 0) | CuentaBitacora.PAPEL_TOCADO);
+                up.setInt(3, id);
+                up.executeUpdate();
+                ve.setInt(1, id);
+                try (ResultSet rs = ve.executeQuery()) { if (rs.next()) nuevos.put(id, CuentaBitacora.textoConfirmacion(rs.getString(1), rs.getInt(2))); }
+            }
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "No se ha podido guardar: " + ex.getMessage(), "QSL en papel", JOptionPane.ERROR_MESSAGE);
+        }
+        for (int f = 0; f < modeloTabla.getRowCount(); f++)
+            if (modeloTabla.getValueAt(f, COL_ESTANDAR_ID) instanceof Integer id && nuevos.containsKey(id)) modeloTabla.setValueAt(nuevos.get(id), f, COL_ESTANDAR_CONFIRMACION);
+        tablaQSOs.repaint();
+        if (lblEstado != null && !nuevos.isEmpty()) lblEstado.setText("QSL en papel " + (bit == CuentaBitacora.PAPEL_ENV ? "enviada" : "recibida") + (si ? ": marcada en " : ": quitada en ")
+                + nuevos.size() + (nuevos.size() == 1 ? " contacto" : " contactos") + (ajenos ? " (los de otro operador, no)" : ""));
+    }
+
     private void exportarFicheroAdi() { exportarAdi(null); }
 
     /** 2.49: abre «Exportar contactos» con lo que se está viendo. soloEstos: los elegidos en la tabla con el botón derecho (null = todos). */
@@ -7356,7 +7398,7 @@ public class LibroGuardiaUI extends JFrame {
 
     /** Escribe en un fichero ADI los contactos elegidos en la ventana (los de esos id). Devuelve cuántos van. */
     int exportarQsosAdi(File destino, String donde, List<Object> parametros, Set<Integer> cuales) throws Exception {
-        String sql = "SELECT fecha, hora, indicativo, banda, modo, freq_tx, freq_rx, rst_sent, rst_rcvd, nombre, qth, grid, actividad, operador, estacion, COALESCE(comentario, '') AS comentario, id FROM qsos WHERE " + donde
+        String sql = "SELECT fecha, hora, indicativo, banda, modo, freq_tx, freq_rx, rst_sent, rst_rcvd, nombre, qth, grid, actividad, operador, estacion, COALESCE(comentario, '') AS comentario, COALESCE(b26_qsl, 0) AS b26_qsl, id FROM qsos WHERE " + donde
                 + " ORDER BY substr(fecha, 7, 4), substr(fecha, 4, 2), substr(fecha, 1, 2), hora, id";      // del más antiguo al último
         int contador = 0;
         try (Connection conn = DatabaseManager.conectar(); PreparedStatement pstmt = conn.prepareStatement(sql)) {
@@ -7438,6 +7480,9 @@ public class LibroGuardiaUI extends JFrame {
         String comentarioRow = rs.getString("comentario").replace('\r', ' ').replace('\n', ' ').trim();
         if (!comentarioRow.isEmpty())
             writer.write("<COMMENT:" + comentarioRow.length() + ">" + comentarioRow + " ");
+        int qslRow = rs.getInt("b26_qsl");      // 2.58: en ADIF, QSL_SENT y QSL_RCVD son las de papel
+        if ((qslRow & CuentaBitacora.PAPEL_ENV) != 0) writer.write("<QSL_SENT:1>Y ");
+        if ((qslRow & CuentaBitacora.PAPEL_REC) != 0) writer.write("<QSL_RCVD:1>Y ");
 
         writer.write("<EOR>\n");
     }
@@ -7445,7 +7490,7 @@ public class LibroGuardiaUI extends JFrame {
     /** Un contacto leído de un fichero ADI, ya normalizado. */
     private record QsoImportado(String fecha, String hora, String indicativo, String banda, String modo,
                                 String freq, String rstSent, String rstRcvd, String nombre, String qth,
-                                String grid, String operador, String estacion, String comentario) {}
+                                String grid, String operador, String estacion, String comentario, int qslPapel) {}
 
     /** Lo que el usuario elige al importar: actividad nueva o log principal de un operador. */
     private record OpcionesImportAdi(boolean comoActividad, String nombreActividad, String operador) {}
@@ -7641,7 +7686,9 @@ public class LibroGuardiaUI extends JFrame {
                         normalizarOpcion(banda, BANDAS), normalizarOpcion(modo, MODOS), freq, rstS, rstR,
                         nombre.toUpperCase(), qth.toUpperCase(), grid.toUpperCase(),
                         operadorFichero.trim().toUpperCase(), estacionFichero.trim().toUpperCase(),
-                        comentarioFichero == null ? "" : comentarioFichero.trim().toUpperCase()));
+                        comentarioFichero == null ? "" : comentarioFichero.trim().toUpperCase(),
+                        ("Y".equalsIgnoreCase(extraerCampoAdi(reg, "QSL_SENT")) ? CuentaBitacora.PAPEL_ENV : 0)      // 2.58
+                                | ("Y".equalsIgnoreCase(extraerCampoAdi(reg, "QSL_RCVD")) ? CuentaBitacora.PAPEL_REC : 0)));
             }
         } catch (IOException ex) {
             JOptionPane.showMessageDialog(this, "Error al leer el fichero ADIF: " + ex.getMessage(),
@@ -7701,8 +7748,8 @@ public class LibroGuardiaUI extends JFrame {
                         + "AND indicativo = ? AND UPPER(banda) = ? AND UPPER(modo) = ? LIMIT 1";
                 String sqlIns = "INSERT INTO qsos (uuid, operador, fecha, hora, indicativo, banda, modo, "
                         + "freq_tx, freq_rx, rst_sent, rst_rcvd, nombre, qth, grid, actividad, subido, "
-                        + "actividad_numeral, puntos, num_contactos, comentario) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                        + "actividad_numeral, puntos, num_contactos, comentario, b26_qsl) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
                 try (PreparedStatement psDup = conn.prepareStatement(sqlDup);
                      PreparedStatement psIns = conn.prepareStatement(sqlIns)) {
@@ -7770,6 +7817,7 @@ public class LibroGuardiaUI extends JFrame {
                         psIns.setInt(18, 0);
                         psIns.setInt(19, 1);
                         psIns.setString(20, q.comentario());
+                        psIns.setInt(21, q.qslPapel());
                         psIns.executeUpdate();
                         importados++;
                     }

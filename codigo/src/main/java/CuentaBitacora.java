@@ -517,7 +517,21 @@ class CuentaBitacora {
     }
 
     /** Texto de la columna "Confirmación". */
+    /**
+     * 2.58: QSL en papel (en b26_qsl). TOCADO: quien lo usa ha marcado o quitado algo; entonces, al sincronizar entre mis ordenadores, vale lo último
+     * (las demás confirmaciones solo se suman, y una marca puesta por error no se podría quitar).
+     */
+    static final int PAPEL_ENV = 64, PAPEL_REC = 128, PAPEL_TOCADO = 256;
+
     static String textoConfirmacion(String conf, int qsl) {
+        String t = sinPapel(conf, qsl), p = switch (qsl & (PAPEL_ENV | PAPEL_REC)) {
+            case PAPEL_ENV -> "PAPEL ENV."; case PAPEL_REC -> "PAPEL REC."; case PAPEL_ENV | PAPEL_REC -> "PAPEL ENV. Y REC."; default -> ""; };
+        if (p.isEmpty()) return t;
+        if (t.isEmpty()) return ((qsl & PAPEL_REC) != 0 ? "★ " : "") + p;      // con su tarjeta en la mano, está confirmado
+        return ((qsl & PAPEL_REC) != 0 && !t.startsWith("★") ? "★ " : "") + t + " · " + p;
+    }
+
+    private static String sinPapel(String conf, int qsl) {
         // Bits de b26_qsl: 1 = mandé mi QSL, 2 = me llegó su QSL (Bitácora 26), 4 = eQSL, 8 = LoTW, 16 = QRZ.com,
         // 32 = QSL que he puesto yo en la carpeta (papel escaneado, correo…) y está asociada al contacto
         StringBuilder online = new StringBuilder();

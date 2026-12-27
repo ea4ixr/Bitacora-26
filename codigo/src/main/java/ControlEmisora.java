@@ -4191,15 +4191,16 @@ public class ControlEmisora {
     private JButton btnRepetirCq, btnPausaCq;
 
     /** Debajo de los mensajes de voz: REPETIR CQ y su pausa y, si tenemos los de su modelo, los menús de la emisora. */
-    private JPanel filaExtras(boolean voz, JButton otro) {
+    JPanel filaExtras(boolean voz, JButton otro) {
         JPanel f = new JPanel(new GridBagLayout());
         f.setOpaque(false);
         java.util.List<JComponent> l = new ArrayList<>();
         java.util.List<Double> peso = new ArrayList<>();
         if (voz) {
+            vozPropia = !RigDirecto.todoModo(panelModelo);      // 2.58: los mensajes los guarda la emisora
             btnRepetirCq = botonCtrl("REPETIR CQ");
             btnRepetirCq.setToolTipText("La emisora llama con uno de tus mensajes de voz, escucha unos segundos y vuelve a llamar");
-            btnRepetirCq.addActionListener(e -> { if (RepetirCq.llamando()) RepetirCq.pararDesdeFuera(); else RepetirCq.abrir(app, canalesDeVoz()); });
+            btnRepetirCq.addActionListener(e -> { if (RepetirCq.llamando()) RepetirCq.pararDesdeFuera(); else abrirRepetirCq(); });
             btnPausaCq = botonCtrl(RepetirCq.pausa() + " s");
             btnPausaCq.setToolTipText("Los segundos que escucha entre una llamada y la siguiente: 3, 6, 9 o 15");
             btnPausaCq.setForeground(app.TEMA_AMBAR);
@@ -4250,9 +4251,52 @@ public class ControlEmisora {
     private String ordenMensaje(int n) { return canalesDeVoz() == 4 ? "PB" + n + ";" : "PB0" + n + ";"; }   // 0 = parar
     void pausaCqCambiada() { if (btnPausaCq != null) btnPausaCq.setText(RepetirCq.pausa() + " s"); }
 
+    // ---- 2.58: repetir CQ con cualquier emisora: con sus memorias de voz, si las tiene, o con la voz grabada en el ordenador (VozPc)
+    private boolean vozPropia = false;
+    /** ¿Tiene memorias de voz que sabemos manejar? Entonces se puede elegir. */
+    boolean vozEnLaEmisora() { return vozPropia; }
+    private static String claveVoz() { EmisoraConfig e = emisoraActiva(); return "CQ_VOZ_" + (e == null ? "" : AudioEmisora.clave(e)); }
+    boolean vozDelPc() { return !vozPropia || "PC".equals(LibroGuardiaUI.ConfigApp.get(claveVoz(), "EMISORA")); }
+    void elegirVoz(boolean pc) { LibroGuardiaUI.ConfigApp.put(claveVoz(), pc ? "PC" : "EMISORA"); }
+    void abrirRepetirCq() { RepetirCq.abrir(app, vozDelPc() ? 5 : canalesDeVoz()); }
+    /** ¿Se le ve transmitir? (también a las que no se les leen los mandos) */
+    boolean seLeVeTransmitir() { return emisoraTransmitiendo || txVisto; }
+    /** Al cambiar de modo, algunas mueven la frecuencia: se deja donde estaba. En las «todo modo» basta con el modo. */
+    void modoParaVoz(int pm) {
+        if (!app.catConectado) return;
+        int hz = RigDirecto.todoModo(panelModelo) ? 0 : (int) dialHz();
+        ordenesCat.add(rig -> { if (hz > 0) ponerFrecuenciaYModo(rig, hz, pm); else rig.put("Mode", pm); });
+    }
+    /** Ha acabado de hablar (o la han cortado): el botón deja de estar encendido cuando la emisora suelta. */
+    void finDeVoz() { if (!app.catConectado) txDigitales = false; }
+    private String modoVozAntes = "";
+    private boolean explicarVozPc() {
+        if (!"SI".equals(LibroGuardiaUI.ConfigApp.get("VOZ_PC_SABIDO", "NO"))) {
+            JPanel cuerpo = new JPanel(new BorderLayout(0, 10));
+            cuerpo.add(new JLabel("<html><div style='width:360px'>La emisora va a <b>transmitir</b> tu voz grabada en el ordenador, escuchará unos segundos y volverá a llamar.<br><br>"
+                    + "Hace falta <b>sonido</b> del ordenador a la emisora: por su USB, si lleva tarjeta de sonido, o con un cable aparte. El cable CAT no lleva la voz.<br><br>"
+                    + "Hace falta un <b>PTT</b>: es el mismo que en los ajustes de DIGITALES.<br><br>"
+                    + (VozPc.porDatos() ? "Para llamar, la emisora pasa a su modo de <b>datos</b> (DIG o DATA) y al acabar vuelve a LSB o USB, para que contestes con el micro.<br><br>" : "")
+                    + "Para cortar: <b>PARAR</b> o la tecla Esc.</div></html>"));
+            JCheckBox nunca = new JCheckBox("No volver a preguntar", true);
+            cuerpo.add(nunca, BorderLayout.SOUTH);
+            Object[] op = {"Empezar a llamar", "Cancelar"};
+            if (JOptionPane.showOptionDialog(app, cuerpo, "Repetir CQ con tu voz", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, op, op[1]) != 0) return false;
+            if (nunca.isSelected()) LibroGuardiaUI.ConfigApp.put("VOZ_PC_SABIDO", "SI");
+        }
+        if (!AvisoPotencia.dejar(this, app, AvisoPotencia.HABLANDO)) return false;
+        modoVozAntes = modoActualCtrl;
+        return porQueNoSePuedeLlamar() == null;
+    }
+
     /** Por qué no se puede llamar ahora, o null si se puede. */
     String porQueNoSePuedeLlamar() {
         if (!app.catConectado) return "Primero pulsa «Conectar CAT»";
+        if (vozDelPc()) {
+            if (emisoraTransmitiendo || txPedidoSend || txDigitales) return "Ya está transmitiendo";
+            if (!modoEsSsb() && !modoSinAncho()) return "Para llamar con tu voz, pon la emisora en LSB, USB, AM o FM";
+            return VozPc.porQueNo(this, RepetirCq.canal());
+        }
         if (!emisoraConOrdenesDsp()) return "Esta emisora no tiene mensajes de voz por el cable";
         if (emisoraTransmitiendo || txPedidoSend || txDigitales) return "Ya está transmitiendo";
         if (!modoEsSsb() && !modoSinAncho()) return "Los mensajes de voz son para fonía (LSB, USB, AM o FM)";
@@ -4271,8 +4315,8 @@ public class ControlEmisora {
     void grabarMensaje(int n) { ordenDirecta("Grabar mensaje de voz CH " + n, "LM0" + n + ";"); }
     void preguntarGrabacion() { if (app.catConectado) enviarOrden("¿Está grabando?", rig -> rig.pregunta("LM0;")); }
     void pararGrabacion() { if (app.catConectado) ordenDirecta("Parar la grabación", "LM00;"); }
-    boolean mensajesDeVozSabidos(int n) { return "SI".equals(LibroGuardiaUI.ConfigApp.get("MENSAJES_VOZ_SABIDO", "NO")) || explicarMensajes(n); }
-    long dialParaCq() { return dialHz(); }
+    boolean mensajesDeVozSabidos(int n) { return vozDelPc() ? explicarVozPc() : "SI".equals(LibroGuardiaUI.ConfigApp.get("MENSAJES_VOZ_SABIDO", "NO")) || explicarMensajes(n); }
+    long dialParaCq() { return VozPc.ocupada() ? 0 : dialHz(); }      // 0 = ahora no se mira
 
     // ============= 2.49: AJUSTES DE UN TOQUE Y MEMORIAS =============
     static final int MODO_LSB = PM_SSB_L, MODO_USB = PM_SSB_U, MODO_CW = PM_CW_U, MODO_AM = PM_AM, MODO_FM = PM_FM, MODO_DATOS = RigDirecto.PM_DIG_U;
@@ -4394,11 +4438,12 @@ public class ControlEmisora {
     }
     /** ¿Falta por leer algún mando desde que se abrió esa ventana? */
     boolean leyendoMandos() { return app.catConectado && mandosHacenFalta && leerMandosDeEmisora() && !mandosLeidos.containsAll(new ArrayList<>(lectoresEmisora.keySet())); }
-    String modoParaCq() { return modoActualCtrl; }
+    String modoParaCq() { return VozPc.ocupada() ? modoVozAntes : modoActualCtrl; }
     boolean pideListaRec() { return panelEs891; }
 
     /** Antes de la primera llamada: BK-IN, si hace falta (como en los CH). Devuelve lo que hay que hacer al acabar, para dejarlo como estaba. */
     Runnable prepararLlamadas() {
+        if (vozDelPc()) return () -> { };      // 2.58
         JToggleButton bk = panelEs891 || canalesDeVoz() == 4 ? null : botonFuncionPorTexto.get("BK-IN");
         if (bk == null || bk.isSelected()) return () -> { };
         ordenDirecta("BK-IN, para que transmita el mensaje", "BI1;");
@@ -4407,13 +4452,14 @@ public class ControlEmisora {
     boolean mandarMensajeCq(int n) {
         if (porQueNoSePuedeLlamar() != null) return false;
         mensajeSonando = n;
+        if (vozDelPc()) { VozPc.transmitir(this, n); return true; }
         ordenDirecta("Repetir CQ: mensaje CH " + n, ordenMensaje(n));
         marcarMensaje(n, true);
         return true;
     }
     boolean mensajeCortado() { return mensajeSonando == 0; }
     void mensajeCqAcabado() { int n = mensajeSonando; mensajeSonando = 0; marcarMensaje(n, false); }
-    void cortarMensajeCq() { mensajeCqAcabado(); if (app.catConectado) ordenDirecta("Mensaje de voz parado", ordenMensaje(0)); }
+    void cortarMensajeCq() { mensajeCqAcabado(); if (vozDelPc()) { VozPc.cortar(); return; } if (app.catConectado) ordenDirecta("Mensaje de voz parado", ordenMensaje(0)); }
     private void marcarMensaje(int n, boolean si) {
         if (n < 1 || n > botonesMensaje.length) return;
         botonesMensaje[n - 1].putClientProperty(BotonEmisoraUI.EN_USO, si ? Boolean.TRUE : null);
@@ -5269,6 +5315,7 @@ public class ControlEmisora {
         panelYaesuGen = activaPanel != null && !panelEs891 && esYaesuNuevo(activaPanel.modelo);
         panelFtx1 = activaPanel != null && activaPanel.modelo.contains("FTX-1");
         panelModelo = activaPanel == null ? "" : activaPanel.modelo;
+        vozPropia = false;
         panelKenwoodNuevo = esKenwoodNuevo(panelModelo);
         if (YaesuTodoModo.vale(activaPanel)) return todoModo.crear(activaPanel);   // 2.49
         if (activaPanel != null && !activaPanel.conMandos()) {
@@ -8138,6 +8185,7 @@ public class ControlEmisora {
     }
 
     private void pulsarSend() {
+        if (vozDelPc() && RepetirCq.llamando()) { RepetirCq.pararDesdeFuera(); return; }      // 2.58
         if (txPedidoSend || emisoraTransmitiendo) {
             pararSend("Recepción");
             return;

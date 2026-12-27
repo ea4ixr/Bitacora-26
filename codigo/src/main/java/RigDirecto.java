@@ -315,6 +315,7 @@ final class RigDirecto implements RigCat {
     /** Las que ya se han probado con la emisora de verdad y funcionan (las demás están en pruebas). */
     static boolean probada(String modelo) {
         return modelo != null && (modelo.contains("TS-870") || modelo.contains("TS-570") || modelo.contains("FT-891")
+                || modelo.contains("FT-857")      // 2.58: probada por Javier el 27-dic-2026
                 || modelo.trim().endsWith("FTDX10"));   // 2.03: la FTDX10 probada por un usuario (no la FTDX101)
     }
 
@@ -844,6 +845,7 @@ final class RigDirecto implements RigCat {
                             if (apuntes++ < 40) ControlEmisora.registroCat("   Directa <- " + q);   // para el informe: así se ve si no entiende alguna
                             escribir(q);
                         }
+                        if (es101() && (vigilaDos ? v % 4 == 3 : v % 40 == 5)) escribir("FR;FT;");      // 2.58: de vez en cuando también antes, para dejarla luego como estaba
                         // 2.46: el otro VFO (frecuencia y modo), cada segundo y medio. «OI;» solo lee, no cambia nada
                         if (!pf.tieneVs && !tx && v % 6 == 3) escribir("OI;");
                         if (avisando && v % 40 == 7) escribir("AI;");   // 2.47: por si se ha apagado y encendido (al apagarla deja de avisar)
@@ -1069,6 +1071,8 @@ final class RigDirecto implements RigCat {
     private void conPrisa() {
         synchronized (prisa) { prisa.clear(); prisa.add(0x6C); }
     }
+    /** 2.58: leer esto en cuanto se pueda (los menús del DIG, para llamar CQ con la voz del ordenador). */
+    void pedirDentro(int... sitios) { synchronized (prisa) { if (prisa.isEmpty()) for (int x : sitios) prisa.add(x); } }
     private int siguienteDentro() {
         synchronized (prisa) {
             Integer x = prisa.poll();
@@ -1229,6 +1233,7 @@ final class RigDirecto implements RigCat {
                 if (r.startsWith("FT") && !pf.splitYaesu.equals("ST")) { txEnB = c == '1'; split = txEnB != vfoB; }
             }
             if (pf.dosReceptores) leerDosReceptores(r);   // 2.48
+            if (yaesu && dosVfo()) leerDeLosDos(r);       // 2.58
             if (r.startsWith("FB")) {
                 java.util.regex.Matcher mt = java.util.regex.Pattern.compile("^FB(\\d{8,11});$").matcher(r);
                 if (mt.find()) try { long f = Long.parseLong(mt.group(1)); if (avisando && f != freqB) pedirEstado(); freqB = f; } catch (NumberFormatException ignored) { }
@@ -1583,6 +1588,35 @@ final class RigDirecto implements RigCat {
         } catch (RuntimeException ignored) { }
     }
 
+    // ------------------------------------------------------------------ 2.58: DIGITALES con los dos VFO a la vez (FTX-1 y FTDX101)
+    /** La ventana DIGITALES está escuchando los dos: se pregunta de más quién transmite y qué receptores están encendidos. */
+    volatile boolean vigilaDos = false;
+    private volatile String fr = "";              // lo último que ha dicho FR: «00» = los dos encendidos
+    private volatile char ladoTx = 0;             // FTDX101: '0' transmite MAIN, '1' SUB (orden FT)
+    private volatile long vsMs = 0, ftMs = 0;     // cuándo se ha leído cada cosa; 0 = falta leerla después de cambiar
+    private boolean es101() { return tipo.contains("FTDX101"); }
+    /** ¿Tiene dos receptores que mandan su sonido por separado (A izquierda, B derecha)? */
+    boolean dosVfo() { return pf.dosReceptores || es101(); }
+    boolean enB() { return vfoB; }
+    long hzVfo(boolean b) { return b ? freqB : freqA > 0 ? freqA : freq; }
+    String receptores() { return fr; }
+    void ponerReceptores(String x) { escribir("FR" + x + ";"); repasar = true; }
+    void vaACambiar() { vsMs = ftMs = 0; }
+    /** Pasa a trabajar (y a transmitir) en ese VFO. En la FTDX101 el que transmite va aparte: FT2 = MAIN y FT3 = SUB (FT0 y FT1 lo apagan y lo encienden). */
+    void usarVfo(boolean b) {
+        escribir(b ? "VS1;" : "VS0;");
+        if (es101()) escribir(b ? "FT3;" : "FT2;");
+        vaACambiar();
+        escribir(es101() ? "VS;FT;ST;FA;FB;" : "VS;ST;FA;FB;");
+    }
+    /** ¿Ha confirmado la emisora que está en ese VFO, que transmite por él y que no hay SPLIT? */
+    boolean listoEn(boolean b) { return vsMs > 0 && vfoB == b && !split && (!es101() || ftMs > 0 && ladoTx == (b ? '1' : '0')); }
+    private void leerDeLosDos(String r) {
+        if (r.length() == 5 && r.startsWith("FR")) fr = r.substring(2, 4);
+        else if (r.length() == 4 && r.startsWith("VS")) vsMs = System.currentTimeMillis();
+        else if (r.length() == 4 && r.startsWith("FT")) { ladoTx = r.charAt(2); ftMs = System.currentTimeMillis(); }
+    }
+
     // 2.48: emisora con dos receptores (FTX-1)
     private volatile boolean doble = false, repasar = false;
     private volatile int modoA = -1, modoB = -1;   // -1 = todavía no lo ha dicho; 0 = uno que el programa no conoce (C4FM…)
@@ -1917,7 +1951,7 @@ final class RigDirecto implements RigCat {
             case "FreqB" -> escribir(ordenFrecuencia("FB", v));
             case "Mode" -> {
                 String o = ordenModo(v);
-                if (o != null) escribir(pf.dosReceptores && vfoB ? "MD1" + o.substring(3) : o);   // 2.48: al lado que se está usando
+                if (o != null) escribir(dosVfo() && vfoB ? "MD1" + o.substring(3) : o);   // 2.48: al lado que se está usando (2.58: también la FTDX101)
             }
             case "Tx" -> escribir(v == PM_TX ? "TX1;" : "TX0;");
             case "Rit", "Xit" -> {

@@ -136,12 +136,12 @@ final class YaesuTodoModo {
         potencia = micro = compresor = null;
         if (Memoria857.vale(modelo)) {      // 2.57: dos hojas: lo que tiene puesto, y lo de FM
             corto = Memoria857.nombre(modelo);
-            String ab = "<html><div style='width:" + (LibroGuardiaUI.PANTALLA_PEQUENA ? 235 : 300) + "px'><b>" + corto + " · EN PRUEBAS.</b> &nbsp;";
+            String ab = "<html><div style='width:" + (LibroGuardiaUI.PANTALLA_PEQUENA ? 235 : 300) + "px'><b>" + corto + (RigDirecto.probada(modelo) ? "." : " · EN PRUEBAS.") + "</b> &nbsp;";
             notas = new String[]{ab + "Los números y las luces solo se ven: se cambian en la emisora. Deja el ratón encima y te digo cómo.</div></html>",
                     ab + "Esto sí se cambia desde aquí. Si lo cambias en la emisora, aquí se ve a los pocos segundos.</div></html>",
                     ab + "Esta emisora no deja leer lo que tiene puesto: míralo en ella.</div></html>"};
             JPanel uno = columna(datos(), hueco(8), ControlEmisora.rotuloSeccion("ENCENDIDO Y APAGADO"), hueco(3), chivatos(), hueco(9), ControlEmisora.rotuloSeccion("MODO Y DIAL"), hueco(3), fModo,
-                    hueco(9), ventanas(corto));
+                    hueco(9), ventanas(corto), hueco(5), repetirCq());
             JPanel dosHojas = new JPanel(hojas), arriba = rejilla(2);
             dosHojas.setOpaque(false);
             dosHojas.add(uno, "0");
@@ -273,6 +273,15 @@ final class YaesuTodoModo {
         return q;
     }
     private final List<JButton> abren = new ArrayList<>();
+    /** 2.58: llamar CQ con la voz grabada en el ordenador: estas emisoras no tienen memorias de voz. */
+    private JPanel repetirCq() {
+        JButton g = cat.botonCtrl("GRABAR VOZ…");
+        g.setToolTipText("Grabar tu voz con el micrófono del ordenador, para repetir CQ. No transmite");
+        g.addActionListener(e -> VozPc.abrir(cat.app));
+        JPanel f = cat.filaExtras(true, g);
+        for (Component c : f.getComponents()) if (c instanceof JButton b && b.getText().equals("REPETIR CQ")) { b.setToolTipText("Llama con tu voz grabada en el ordenador, escucha unos segundos y vuelve a llamar"); abren.add(b); }
+        return f;
+    }
 
     private int versionVista = -1;
     private String repVisto = null;      // lo último que se ha leído del repetidor: si no cambia, se respeta lo que haya elegido el usuario

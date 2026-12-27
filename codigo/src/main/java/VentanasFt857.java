@@ -131,7 +131,7 @@ final class VentanasFt857 {
 
         Menus(LibroGuardiaUI app, RigDirecto r) {
             super(app, r, "Menús de la " + corto(), new JPanel(new BorderLayout(10, 0)),
-                    "<b>EN PRUEBAS.</b> Solo se ven. Para cambiar uno, en la emisora: mantén <b>FUNC</b> un segundo, gira <b>SELECT</b> hasta su número, cámbialo con la rueda grande y mantén "
+                    (RigDirecto.probada(ControlEmisora.emisoraActiva().modelo) ? "" : "<b>EN PRUEBAS.</b> ") + "Solo se ven. Para cambiar uno, en la emisora: mantén <b>FUNC</b> un segundo, gira <b>SELECT</b> hasta su número, cámbialo con la rueda grande y mantén "
                             + "<b>FUNC</b> un segundo para guardarlo. Con la tecla <b>C</b> un segundo se sale sin guardar.", new Dimension(620, 430));
             JPanel arriba = (JPanel) ((BorderLayout) getContentPane().getLayout()).getLayoutComponent(BorderLayout.NORTH);
             arriba.setOpaque(false);
@@ -223,7 +223,7 @@ final class VentanasFt857 {
         };
 
         Canales(LibroGuardiaUI app, RigDirecto r) {
-            super(app, r, "Memorias de la " + corto(), null, "<b>EN PRUEBAS.</b> Marca las que quieras y se añaden a las <b>Memorias</b> de Bitácora 26. En la emisora no se cambia nada.", new Dimension(620, 330));
+            super(app, r, "Memorias de la " + corto(), null, (RigDirecto.probada(ControlEmisora.emisoraActiva().modelo) ? "" : "<b>EN PRUEBAS.</b> ") + "Marca las que quieras y se añaden a las <b>Memorias</b> de Bitácora 26. En la emisora no se cambia nada.", new Dimension(620, 330));
             tabla.setModel(modelo);
             int[] an = {34, 42, 170, 120, 60, 190};
             for (int i = 0; i < 6; i++) tabla.getColumnModel().getColumn(i).setPreferredWidth(an[i]);

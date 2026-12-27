@@ -2230,8 +2230,10 @@ class Radioclub {
         // el contacto se le devuelve en esta misma sincronización, para que los dos acaben con todas.
         int llega;
         try { llega = Integer.parseInt(x.getOrDefault("qsl", "0").trim()); } catch (NumberFormatException e) { llega = 0; }
-        try (PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET b26_qsl = COALESCE(b26_qsl,0) | ? WHERE uuid = ?")) {
-            ps.setInt(1, llega); ps.setString(2, uuid); ps.executeUpdate();
+        // 2.58: las QSL en papel se marcan y se quitan a mano: ahí vale lo último, no la suma
+        int papel = (llega & CuentaBitacora.PAPEL_TOCADO) != 0 ? CuentaBitacora.PAPEL_ENV | CuentaBitacora.PAPEL_REC : 0;
+        try (PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET b26_qsl = (COALESCE(b26_qsl,0) & ~?) | ? WHERE uuid = ?")) {
+            ps.setInt(1, papel); ps.setInt(2, llega); ps.setString(3, uuid); ps.executeUpdate();
         }
         try (PreparedStatement ps = conn.prepareStatement("SELECT COALESCE(b26_qsl,0) FROM qsos WHERE uuid = ?")) {
             ps.setString(1, uuid);

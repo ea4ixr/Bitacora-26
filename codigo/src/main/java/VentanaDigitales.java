@@ -122,6 +122,193 @@ class VentanaDigitales extends JFrame {
         } catch (Throwable e) { return null; }
     }
 
+    // ------------------------------------------------------------------ 2.58: dos VFO a la vez (pedido por Javier, 27-dic-2026)
+    /*
+     * Emisoras con dos receptores: por USB mandan el VFO A (MAIN) por el canal izquierdo y el B (SUB) por el derecho. Dos motores, uno por canal.
+     * Se trabaja con uno de los dos (enB), que es siempre el que está en uso en la emisora: por él se transmite. Al elegir una estación del
+     * otro, se cambia, y no se transmite nada hasta que la emisora confirma que está en ese VFO, que transmite por él y que no hay SPLIT.
+     */
+    private long hzDe(char vfo) { return RigDirecto.actual instanceof RigDirecto rd ? rd.hzVfo(vfo == 'B') : 0; }
+    private String bandaDe(char vfo) { long hz = hzDe(vfo); String b = hz > 0 ? app.bandaPorFrecuencia(hz) : null; return b == null ? "" : b; }
+
+    /** Por qué no se pueden escuchar los dos, o null. */
+    private String porQueNoDos() {
+        if (!LibroGuardiaUI.catConectado) return "Para escuchar los dos VFO, conecta antes el CAT (botón «Conectar CAT» de la ventana principal).";
+        ControlEmisora.EmisoraConfig e = ControlEmisora.emisoraActiva();
+        String m = e == null ? "" : e.modelo;
+        if (!(RigDirecto.actual instanceof RigDirecto rd)) return m.contains("FTX-1") || m.contains("FTDX101")
+                ? "Para escuchar los dos VFO hace falta la conexión directa: Mis emisoras → Editar." : "Los dos VFO a la vez, solo con la Yaesu FTX-1 o la FTDX101 (tienen dos receptores).";
+        if (rd.dosVfo()) return null;
+        for (String x : new String[]{"7610", "9700", "TS-990", "K4", "785"}) if (m.contains(x)) return "La " + ControlEmisora.modeloCorto(m) + " tiene dos receptores, pero Bitácora 26 todavía no sabe manejar los dos.";
+        return "La " + ControlEmisora.modeloCorto(m) + " tiene un solo receptor: no puede escuchar el VFO A y el B a la vez.";
+    }
+
+    private void ponerDos(boolean si, String motivo) {
+        if (si == dosVfo) { btnDos.setSelected(dosVfo); return; }
+        RigDirecto rd = RigDirecto.actual;
+        if (si) {
+            String no = porQueNoDos();
+            if (no == null && (enRtty || enCw)) no = "Los dos VFO a la vez son para FT8 y FT4.";
+            if (no != null) { btnDos.setSelected(false); lblEstado.setText("  " + no); return; }
+            if (txActivo || emisor.transmitiendo()) desactivarTx(null);
+            if (motorB == null) {
+                motorB = new MotorDigitales(new MotorDigitales.Oyente() {
+                    @Override public void lineaCascada(float[] db, double hz) { cascadaB.anadirLinea(db, hz); }
+                    @Override public void nivel(double db) {
+                        if (!enB) return;
+                        medidor.ponerNivel(db);
+                        nivelMin = Math.min(nivelMin, db); nivelMax = Math.max(nivelMax, db); nivelSuma += db; nivelN++;
+                    }
+                    @Override public void resultados(long inicio, GeneradorFtx.Modo m, List<DescodificadorFt8.Resultado> r, long ms) {
+                        SwingUtilities.invokeLater(() -> mostrarResultados(inicio, m, r, ms, 'B'));
+                    }
+                    @Override public void rapidos(long inicio, GeneradorFtx.Modo m, List<DescodificadorFt8.Resultado> r) {
+                        SwingUtilities.invokeLater(() -> { if (!dosVfo || !enB) return; secuencia(inicio, r); emisor.descodificado(inicio); });
+                    }
+                    @Override public void estado(String t) { SwingUtilities.invokeLater(() -> lblEstado.setText("  VFO B: " + t)); }
+                }, System::currentTimeMillis, true);
+                ButtonGroup g = new ButtonGroup();
+                for (JToggleButton b : new JToggleButton[]{bVfoA, bVfoB}) {
+                    g.add(b);
+                    b.setToolTipText("Trabajar con este VFO: por él se transmite, y a él van los botones de banda");
+                    b.addActionListener(e -> { if (!pasarAlVfo(b == bVfoB)) verDos(); });
+                }
+            }
+            motorB.ponerModo(motor.modo());
+            dosVfo = true;
+            enB = rd.enB();
+            dxVfo = dxIndicativo.isEmpty() ? 0 : enB ? 'B' : 'A';      // la que ya estaba elegida sonaba por el VFO en uso
+            actualizarOpciones();
+            receptoresAntes = rd.receptores();
+            rd.vigilaDos = true;
+            app.cat.enviarOrden("Escuchar los dos VFO", rig -> { if (rig instanceof RigDirecto x) x.ponerReceptores("00"); });
+            btnDos.setSelected(true);
+            colocarCascadas();
+            if (btnEscuchar.isSelected()) escuchar(true);
+            if (dosVfo) lblEstado.setText("  Escuchando el VFO A (izquierdo) y el VFO B (derecho). Doble clic en una estación: la emisora pasa a su VFO.");
+            return;
+        }
+        if (txActivo || emisor.transmitiendo()) desactivarTx(null);
+        dosVfo = false;
+        cambioHasta = 0;
+        seguirTx = false;
+        dxVfo = 0;
+        btnDos.setSelected(false);
+        motorB.parar();
+        if (rd != null) {
+            rd.vigilaDos = false;
+            String antes = receptoresAntes;
+            if (LibroGuardiaUI.catConectado && antes.length() == 2 && !antes.equals("00"))      // se dejan los receptores como estaban
+                app.cat.enviarOrden("Los receptores, como estaban", rig -> { if (rig instanceof RigDirecto x) x.ponerReceptores(antes); });
+        }
+        if (cerrada) return;
+        colocarCascadas();
+        if (btnEscuchar.isSelected()) escuchar(true);
+        if (motivo != null) lblEstado.setText("  " + motivo);
+    }
+
+    /** Una cascada, o las dos con el botón de su VFO encima. Y la columna VFO en la lista. */
+    private void colocarCascadas() {
+        panelCascadas.removeAll();
+        if (dosVfo) {
+            JPanel dos = new JPanel(new GridLayout(1, 2, 8, 0));
+            dos.setOpaque(false);
+            JToggleButton[] bs = {bVfoA, bVfoB};
+            Cascada[] cs = {cascada, cascadaB};
+            for (int i = 0; i < 2; i++) {
+                JPanel p = new JPanel(new BorderLayout(0, 2));
+                p.setOpaque(false);
+                bs[i].setPreferredSize(new Dimension(100, 22));
+                p.add(bs[i], BorderLayout.NORTH);
+                p.add(cs[i]);
+                dos.add(p);
+            }
+            panelCascadas.add(dos);
+        } else panelCascadas.add(cascada);
+        boolean esta = false;
+        for (int i = 0; i < tablaActividad.getColumnCount(); i++) if (tablaActividad.getColumnModel().getColumn(i) == colVfo) esta = true;
+        if (dosVfo && !esta) { tablaActividad.addColumn(colVfo); tablaActividad.moveColumn(tablaActividad.getColumnCount() - 1, 0); }
+        else if (!dosVfo && esta) tablaActividad.removeColumn(colVfo);
+        int[] an = dosVfo ? new int[]{74, 34, 40, 42, 160, 72, 84} : new int[]{74, 34, 40, 42, 170, 100, 104};      // sitio para la columna de más
+        for (int i = 0; i < tablaActividad.getColumnCount(); i++) {
+            javax.swing.table.TableColumn c = tablaActividad.getColumnModel().getColumn(i);
+            if (c.getModelIndex() < 7) { c.setMinWidth(an[c.getModelIndex()] - 6); c.setPreferredWidth(an[c.getModelIndex()]); }
+        }
+        cascada.ponerEtiquetas(List.of());
+        cascadaB.ponerEtiquetas(List.of());
+        panelCascadas.revalidate();
+        panelCascadas.repaint();
+        verDos();
+    }
+
+    /** Lo que ponen los dos botones: su frecuencia, y si ese receptor no está escuchando. */
+    private void verDos() {
+        if (!dosVfo || !(RigDirecto.actual instanceof RigDirecto rd)) return;
+        for (char v : new char[]{'A', 'B'}) {
+            JToggleButton b = v == 'B' ? bVfoB : bVfoA;
+            boolean uso = (v == 'B') == enB, mudo = !uso && rd.dosReceptores() && !rd.dobleEscucha();
+            String t = "VFO " + v + "  ·  " + bandaDe(v) + "  ·  " + String.format(Locale.GERMANY, "%,d", hzDe(v))
+                    + (uso ? "  ·  EN USO" : mudo ? rd.dosEnHf() ? "  ·  NO ESCUCHA: la FTX-1 no puede con dos bandas de HF" : "  ·  NO ESCUCHA" : "");
+            if (!t.equals(b.getText())) b.setText(t);
+            if (b.isSelected() != uso && uso) b.setSelected(true);
+        }
+    }
+
+    /** Pasar a trabajar con un VFO (botón o cascada). Transmitiendo, no. */
+    private boolean pasarAlVfo(boolean b) {
+        if (!dosVfo || b == enB) return true;
+        if (txActivo || emisor.transmitiendo()) { lblEstado.setText("  Para antes la transmisión (PARAR) y luego cambia de VFO."); return false; }
+        cambiarVfo(b);
+        return true;
+    }
+
+    private void cambiarVfo(boolean b) {
+        seguirTx = txActivo;
+        txActivo = false;
+        emisor.ponerPlan(null);
+        if (emisor.transmitiendo()) emisor.parar();      // lo que salía iba por el otro VFO
+        enB = b;
+        cambioHasta = System.currentTimeMillis() + 4000;
+        if (RigDirecto.actual instanceof RigDirecto rd) rd.vaACambiar();
+        app.cat.enviarOrden("VFO " + (b ? "B" : "A"), rig -> { if (rig instanceof RigDirecto x) x.usarVfo(b); });
+        verDos();
+        cascada.repaint();
+        cascadaB.repaint();
+    }
+
+    private void vigilarDos(long ahora) {
+        if (!dosVfo) return;
+        if (!LibroGuardiaUI.catConectado || !(RigDirecto.actual instanceof RigDirecto rd) || !rd.dosVfo()) { ponerDos(false, "Se ha perdido el CAT, o has cambiado de emisora: vuelve a escuchar un solo VFO."); return; }
+        if (cambioHasta > 0) {
+            if (rd.listoEn(enB)) {
+                cambioHasta = 0;
+                boolean seguir = seguirTx;
+                seguirTx = false;
+                if (seguir) activarTx(true);
+            } else if (ahora > cambioHasta) {
+                cambioHasta = 0;
+                seguirTx = false;
+                String t = "La emisora no ha pasado al VFO " + (enB ? "B" : "A") + ": no se transmite.";
+                enB = rd.enB();
+                desactivarTx(t);
+            }
+        } else if (rd.enB() != enB) {      // lo han cambiado en la emisora o en la ventana principal
+            if (txActivo || emisor.transmitiendo()) desactivarTx("Se ha cambiado de VFO en la emisora: transmisión parada.");
+            enB = rd.enB();
+            cascada.repaint();
+            cascadaB.repaint();
+        }
+        verDos();
+    }
+
+    /** Si por los dos canales llega lo mismo, o por el derecho nada, los dos VFO no se pueden separar. */
+    private String avisoDeSonido() {
+        if (MotorDigitales.PARECIDO > 0.97) return "Por los dos canales llega el mismo sonido. En Windows, quita las «mejoras de audio» de la entrada de la emisora.";
+        if (MotorDigitales.NIVEL_DERECHO >= 0 && MotorDigitales.NIVEL_DERECHO < 1.5 && MotorDigitales.NIVEL_IZQUIERDO > 15)
+            return "Por el canal derecho (VFO B) no llega nada. Enciende los dos receptores y, en Windows, quita las «mejoras de audio» de la entrada.";
+        return null;
+    }
+
     // ------------------------------------------------------------------ colores (los de Bitácora 26)
     static final Color FONDO = LibroGuardiaUI.TEMA_FONDO, FONDO2 = LibroGuardiaUI.TEMA_FONDO_2, CAMPO = LibroGuardiaUI.TEMA_CAMPO,
             AMBAR = LibroGuardiaUI.TEMA_AMBAR, TEXTO = LibroGuardiaUI.TEMA_TEXTO, LINEA = LibroGuardiaUI.TEMA_LINEA,
@@ -140,7 +327,18 @@ class VentanaDigitales extends JFrame {
     private final MotorDigitales motor;
     /** 2.27: el audio (de la emisora en uso) con el que se está escuchando; si cambia, se coge el nuevo. */
     private volatile String audioEnUso = "";
-    private final Cascada cascada = new Cascada();
+    private final Cascada cascada = new Cascada('A');
+    // 2.58: los dos VFO a la vez (ver «dos VFO», más abajo)
+    private final Cascada cascadaB = new Cascada('B');
+    private final JPanel panelCascadas = new JPanel(new BorderLayout());
+    private final JToggleButton btnDos = conmutador("VFO A + B", false), bVfoA = conmutador("VFO A", true), bVfoB = conmutador("VFO B", false);
+    private javax.swing.table.TableColumn colVfo;
+    private MotorDigitales motorB;
+    private volatile boolean dosVfo = false, enB = false;      // enB: el VFO con el que se trabaja (y por el que se transmite)
+    private char dxVfo = 0;                                    // por qué VFO suena la estación elegida
+    private long cambioHasta = 0;                              // esperando a que la emisora confirme el cambio de VFO
+    private boolean seguirTx = false;                          // al confirmarlo, activar TX
+    private String receptoresAntes = "";
     // Parte de abajo según el modo: FT8/FT4 o RTTY (la cabecera de arriba es la misma)
     private final JPanel tarjetas = new JPanel(new CardLayout());
     private VentanaRtty rtty;
@@ -151,7 +349,7 @@ class VentanaDigitales extends JFrame {
             {"20m", "14050000"}, {"17m", "18080000"}, {"15m", "21050000"}, {"12m", "24900000"}, {"10m", "28050000"}, {"6m", "50090000"}};
     private static final String[][] FREC_RTTY = {{"80m", "3580000"}, {"40m", "7040000"}, {"30m", "10140000"}, {"20m", "14080000"},
             {"17m", "18100000"}, {"15m", "21080000"}, {"12m", "24910000"}, {"10m", "28080000"}};
-    private final DefaultTableModel modeloActividad = new DefaultTableModel(new Object[]{"UTC", "dB", "DT", "Hz", "Mensaje", "País", ""}, 0) {
+    private final DefaultTableModel modeloActividad = new DefaultTableModel(new Object[]{"UTC", "dB", "DT", "Hz", "Mensaje", "País", "", "VFO"}, 0) {
         @Override public boolean isCellEditable(int r, int c) { return false; }
     };
     private final List<Fila> filas = new ArrayList<>();
@@ -305,7 +503,8 @@ class VentanaDigitales extends JFrame {
     }
 
     /** Una línea descodificada. */
-    private record Fila(long inicio, DescodificadorFt8.Resultado r, String pais, String iso, String estado, String banda) { }
+    /** vfo: 'A' o 'B' con los dos VFO a la vez (2.58); 0 = lo de siempre. */
+    private record Fila(long inicio, DescodificadorFt8.Resultado r, String pais, String iso, String estado, String banda, char vfo) { }
 
     private VentanaDigitales(LibroGuardiaUI app) {
         super("DIGITALES · Bitácora 26");
@@ -317,16 +516,17 @@ class VentanaDigitales extends JFrame {
         motor = new MotorDigitales(new MotorDigitales.Oyente() {
             @Override public void lineaCascada(float[] db, double hz) { cascada.anadirLinea(db, hz); }
             @Override public void nivel(double db) {
+                if (dosVfo && enB) return;      // 2.58: el medidor enseña el VFO en uso
                 medidor.ponerNivel(db);
                 // 2.25: nivel de lo que llega, para el registro de fallos (mínimo, máximo y media de cada periodo)
                 nivelMin = Math.min(nivelMin, db); nivelMax = Math.max(nivelMax, db); nivelSuma += db; nivelN++;
             }
             @Override public void resultados(long inicio, GeneradorFtx.Modo m, List<DescodificadorFt8.Resultado> r, long ms) {
-                SwingUtilities.invokeLater(() -> mostrarResultados(inicio, m, r, ms));
+                SwingUtilities.invokeLater(() -> mostrarResultados(inicio, m, r, ms, dosVfo ? 'A' : 0));
             }
             @Override public void rapidos(long inicio, GeneradorFtx.Modo m, List<DescodificadorFt8.Resultado> r) {
                 // Lo que me contestan, en cuanto se sabe: así el siguiente mensaje sale en mi turno (como WSJT-X)
-                SwingUtilities.invokeLater(() -> { secuencia(inicio, r); emisor.descodificado(inicio); });
+                SwingUtilities.invokeLater(() -> { if (dosVfo && enB) return; secuencia(inicio, r); emisor.descodificado(inicio); });
             }
             @Override public void estado(String t) { SwingUtilities.invokeLater(() -> lblEstado.setText("  " + t)); }
         });
@@ -359,7 +559,7 @@ class VentanaDigitales extends JFrame {
         reloj = new javax.swing.Timer(200, e -> cadaRato());
         reloj.start();
         addWindowListener(new WindowAdapter() {
-            @Override public void windowClosed(WindowEvent e) { cerrada = true; AvisoPotencia.olvidar(AvisoPotencia.DIGITALES); if (rtty != null) rtty.desactivar(); if (cw != null) cw.desactivar(); emisor.cerrar(); reloj.stop(); motor.parar(); cerrarSerie(); }
+            @Override public void windowClosed(WindowEvent e) { cerrada = true; AvisoPotencia.olvidar(AvisoPotencia.DIGITALES); if (rtty != null) rtty.desactivar(); if (cw != null) cw.desactivar(); emisor.cerrar(); reloj.stop(); ponerDos(false, null); motor.parar(); cerrarSerie(); }
         });
         setSize(1440, 930);
         setMinimumSize(new Dimension(1100, 700));
@@ -425,7 +625,9 @@ class VentanaDigitales extends JFrame {
         cuerpo.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 8));
         cascada.setPreferredSize(new Dimension(100, 200));
         cascada.setMinimumSize(new Dimension(100, 50));
-        JPanel cajaCascada = caja("CASCADA  ·  pincha en una señal para escucharla (verde = recibir, rojo = transmitir; botón derecho = transmitir)", cascada);
+        panelCascadas.setOpaque(false);
+        panelCascadas.add(cascada);
+        JPanel cajaCascada = caja("CASCADA  ·  pincha en una señal para escucharla (verde = recibir, rojo = transmitir; botón derecho = transmitir)", panelCascadas);
 
         JPanel medio = new JPanel(new GridBagLayout());
         medio.setOpaque(false);
@@ -615,8 +817,12 @@ class VentanaDigitales extends JFrame {
                 botonesModo.put(m, b);
                 fila.add(b);
             }
+            if (gr[0].equals("BALIZAS")) fila.add(btnDos);      // 2.58
             izq.add(fila);
         }
+        btnDos.setToolTipText("<html>Escucha y descodifica a la vez el VFO A (canal izquierdo) y el VFO B (canal derecho).<br>Al elegir una estación, la emisora pasa sola a su VFO para contestarle.<br>"
+                + "Solo con emisoras de dos receptores: Yaesu FTX-1 y FTDX101.</html>");
+        btnDos.addActionListener(e -> ponerDos(btnDos.isSelected(), null));
         botonesModo.get(motor.modo().name()).setSelected(true);
         p.add(izq, BorderLayout.WEST);
 
@@ -690,12 +896,13 @@ class VentanaDigitales extends JFrame {
         t.setFont(MONO);
         t.getTableHeader().setFont(f(Font.BOLD, 12));
         t.getTableHeader().setReorderingAllowed(false);
-        int[] an = {74, 34, 40, 42, 170, 100, 104};
+        int[] an = {74, 34, 40, 42, 170, 100, 104, 62};
         t.setAutoResizeMode(JTable.AUTO_RESIZE_SUBSEQUENT_COLUMNS);
         for (int i = 0; i < an.length; i++) { t.getColumnModel().getColumn(i).setPreferredWidth(an[i]); t.getColumnModel().getColumn(i).setMinWidth(an[i] - 6); }
         t.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
-            @Override public Component getTableCellRendererComponent(JTable tb, Object v, boolean s, boolean fo, int r, int c) {
-                JLabel l = (JLabel) super.getTableCellRendererComponent(tb, v, false, false, r, c);
+            @Override public Component getTableCellRendererComponent(JTable tb, Object v, boolean s, boolean fo, int r, int vista) {
+                JLabel l = (JLabel) super.getTableCellRendererComponent(tb, v, false, false, r, vista);
+                int c = tb.convertColumnIndexToModel(vista);      // 2.58: con dos VFO hay una columna más, la primera
                 int mr = tb.convertRowIndexToModel(r);
                 Fila fl = mr < filas.size() ? filas.get(mr) : null;
                 String msg = fl == null ? "" : fl.r.mensaje();
@@ -715,6 +922,9 @@ class VentanaDigitales extends JFrame {
                         else if (est.startsWith("YA") || est.startsWith("OTRA")) l.setForeground(GRIS);
                         else if (est.startsWith("TE")) l.setForeground(AMBAR);
                     }
+                } else if (c == 7) {
+                    l.setFont(f(Font.BOLD, 11));
+                    if (tipo.normal()) l.setForeground(fl != null && fl.vfo == 'B' ? CELESTE : AMBAR);
                 } else if (c == 4) l.setFont(MONO_N);
                 else if (c == 5) {
                     l.setFont(f(Font.PLAIN, 12));
@@ -735,6 +945,8 @@ class VentanaDigitales extends JFrame {
         };
         for (int c = 1; c <= 3; c++) ord.setComparator(c, numero);
         t.setRowSorter(ord);
+        colVfo = t.getColumnModel().getColumn(7);      // 2.58: solo se ve con los dos VFO
+        t.removeColumn(colVfo);
         t.addMouseListener(new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() == 2) {
@@ -999,7 +1211,7 @@ class VentanaDigitales extends JFrame {
         JToggleButton afinar = btnAfinar;
         JButton desc = boton("DESCODIFICAR");
         desc.setToolTipText("Vuelve a descodificar el último periodo (por ejemplo, tras cambiar la profundidad)");
-        desc.addActionListener(e -> { if (!motor.repetirUltimo()) lblEstado.setText("  Todavía no hay ningún periodo escuchado."); });
+        desc.addActionListener(e -> { if (dosVfo) motorB.repetirUltimo(); if (!motor.repetirUltimo()) lblEstado.setText("  Todavía no hay ningún periodo escuchado."); });
         p.add(afinar); p.add(desc);
         JButton borrar = boton("BORRAR");
         borrar.setToolTipText("Vacía la lista de actividad y la de mi frecuencia");
@@ -1072,6 +1284,7 @@ class VentanaDigitales extends JFrame {
     private void escuchar(boolean si) {
         if (!si) {
             motor.parar();
+            if (motorB != null) motorB.parar();
             emisor.ponerEsperarDescodificacion(false);
             lblEstado.setText("  Escucha parada.");
             medidor.ponerNivel(0);
@@ -1087,7 +1300,13 @@ class VentanaDigitales extends JFrame {
         System.out.println("[Digitales] Escuchar " + motor.modo() + " · entrada elegida: " + (entrada.isEmpty() ? "(la de Windows por defecto)" : "«" + entrada + "»")
                 + " · canal " + canalEntrada() + " · entradas que hay: " + MotorDigitales.entradas());
         try {
-            motor.arrancar(MotorDigitales.tarjeta(entrada, canalEntrada()));
+            if (dosVfo) {      // 2.58: izquierdo = VFO A, derecho = VFO B
+                motor.parar();
+                motorB.parar();
+                MotorDigitales.Fuente[] dos = MotorDigitales.dosCanales(entrada);
+                motor.arrancar(dos[0]);
+                motorB.arrancar(dos[1]);
+            } else motor.arrancar(MotorDigitales.tarjeta(entrada, canalEntrada()));
             emisor.ponerEsperarDescodificacion(true);
             nivelMin = 999; nivelMax = -999; nivelSuma = 0; nivelN = 0;
             if (MotorDigitales.ENTRADA_NO_ENCONTRADA)
@@ -1096,6 +1315,7 @@ class VentanaDigitales extends JFrame {
                 lblEstado.setText("  Escuchando " + (entrada.isEmpty() ? "la entrada de sonido por defecto" : entrada)
                         + " · los contactos de FT8/FT4 hechos con WSJT-X siguen llegando solos al LOG");
         } catch (Exception ex) {
+            if (dosVfo) { ponerDos(false, ex.getMessage() + ": no se pueden escuchar los dos VFO."); return; }      // 2.58: se vuelve a lo de siempre
             btnEscuchar.setSelected(false);
             System.out.println("[Digitales] No se pudo escuchar: " + ex.getMessage());
             lblEstado.setText("  " + ex.getMessage() + ". Elige la entrada de la emisora en AJUSTES.");
@@ -1107,6 +1327,7 @@ class VentanaDigitales extends JFrame {
         if (si == enRtty) return;
         if (si) {
             ponerCw(false);
+            ponerDos(false, null);
             if (txActivo || emisor.transmitiendo()) desactivarTx("Se ha cambiado a RTTY: transmisión de FT8/FT4 parada.");
             if (rtty == null) { rtty = new VentanaRtty(app, this); tarjetas.add(rtty, "RTTY"); }
             ((CardLayout) tarjetas.getLayout()).show(tarjetas, "RTTY");
@@ -1126,6 +1347,7 @@ class VentanaDigitales extends JFrame {
         if (si == enCw) return;
         if (si) {
             ponerRtty(false);
+            ponerDos(false, null);
             if (txActivo || emisor.transmitiendo()) desactivarTx("Se ha cambiado a CW: transmisión de FT8/FT4 parada.");
             if (cw == null) { cw = new VentanaCw(app, this); tarjetas.add(cw, "CW"); }
             ((CardLayout) tarjetas.getLayout()).show(tarjetas, "CW");
@@ -1145,6 +1367,7 @@ class VentanaDigitales extends JFrame {
         ponerCw(false);
         if (txActivo || emisor.transmitiendo()) desactivarTx("Se ha cambiado de modo: transmisión parada.");
         motor.ponerModo("FT4".equals(m) ? GeneradorFtx.Modo.FT4 : GeneradorFtx.Modo.FT8);
+        if (motorB != null) motorB.ponerModo(motor.modo());
         LibroGuardiaUI.ConfigApp.put("DIGITALES_MODO", m);
         llenarBandas();
         generarMensajes();
@@ -1412,6 +1635,7 @@ class VentanaDigitales extends JFrame {
         o.fMin = 200;
         o.fMax = 3000;
         motor.ponerOpciones(o);
+        if (motorB != null) motorB.ponerOpciones(o);
     }
 
     // ------------------------------------------------------------------ yo (operador)
@@ -1439,10 +1663,12 @@ class VentanaDigitales extends JFrame {
     }
 
     // ------------------------------------------------------------------ resultados
-    private void mostrarResultados(long inicio, GeneradorFtx.Modo m, List<DescodificadorFt8.Resultado> r, long ms) {
+    private void mostrarResultados(long inicio, GeneradorFtx.Modo m, List<DescodificadorFt8.Resultado> r, long ms, char vfo) {
+        if (vfo == 'B' && !dosVfo) return;      // 2.58: ha llegado después de apagarlo
+        boolean enUso = vfo == 0 || (vfo == 'B') == enB;
         cargarLogSiHaceFalta();
         String hora = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneOffset.UTC).format(Instant.ofEpochMilli(inicio));
-        String banda = bandaActual();
+        String banda = vfo == 0 ? bandaActual() : bandaDe(vfo);
         // las de más arriba en la lista: las de mi frecuencia y las que me llaman primero
         List<DescodificadorFt8.Resultado> orden = new ArrayList<>(r);
         orden.sort(Comparator.comparingDouble(DescodificadorFt8.Resultado::frecuencia));
@@ -1454,12 +1680,12 @@ class VentanaDigitales extends JFrame {
             String quien = emisor(x.mensaje());
             String[] pais = quien.isEmpty() ? null : LibroGuardiaUI.paisDeIndicativo(quien, banda);
             String estado = estado(x.mensaje(), quien, pais, banda);
-            Fila fl = new Fila(inicio, x, pais == null ? "" : pais[1], pais == null ? null : pais[0], estado, banda);
+            Fila fl = new Fila(inicio, x, pais == null ? "" : pais[1], pais == null ? null : pais[0], estado, banda, vfo);
             filas.add(fl);
             modeloActividad.addRow(new Object[]{hora, x.snr(), String.format(Locale.US, "%.1f", x.dt()), (int) Math.round(x.frecuencia()),
-                    x.mensaje(), fl.pais, estado});
+                    x.mensaje(), fl.pais, estado, vfo == 0 ? "" : vfo + " · " + banda});
             dtsUltimo.add(new double[]{x.dt()});
-            boolean mia = Math.abs(x.frecuencia() - rxHz) <= 10 || mencionaMiIndicativo(x.mensaje());
+            boolean mia = enUso && Math.abs(x.frecuencia() - rxHz) <= 10 || mencionaMiIndicativo(x.mensaje());
             if (mia) { filasMiFrec.add(fl); if (mencionaMiIndicativo(x.mensaje())) meLlaman = true; }
             if (!quien.isEmpty() && !quien.equals(miIndicativo()) && dirigidoAMi(x.mensaje())) {
                 Llamada ll = llamadas.computeIfAbsent(quien, k -> new Llamada(fl));
@@ -1468,12 +1694,12 @@ class VentanaDigitales extends JFrame {
             }
             etiquetas.add(new Cascada.Etiqueta(x.frecuencia(), x.mensaje().startsWith("CQ") ? "CQ " + quien : quien));
             nuevos++;
-            if (!dxIndicativo.isEmpty() && x.mensaje().contains(dxIndicativo)) actualizarPasos(x.mensaje());
+            if (enUso && !dxIndicativo.isEmpty() && x.mensaje().contains(dxIndicativo)) actualizarPasos(x.mensaje());
         }
         // no dejar que la lista crezca sin fin
         while (filas.size() > 600) { filas.remove(0); modeloActividad.removeRow(0); }
         while (filasMiFrec.size() > 40) filasMiFrec.remove(0);
-        cascada.ponerEtiquetas(etiquetas);
+        (vfo == 'B' ? cascadaB : cascada).ponerEtiquetas(etiquetas);
         pintarMiFrec();
         pintarMeLlaman();
         // bajar al final de la lista
@@ -1481,16 +1707,19 @@ class VentanaDigitales extends JFrame {
             tablaActividad.scrollRectToVisible(tablaActividad.getCellRect(tablaActividad.getRowCount() - 1, 0, true));
         // reloj del ordenador: si las señales llegan con DT parecido y grande, el reloj va mal
         relojSegunDt();
-        secuencia(inicio, r);
-        emisor.descodificado(inicio);
+        if (enUso) {      // 2.58: el contacto va por el VFO en uso; lo que me llame por el otro sale en ME LLAMAN
+            secuencia(inicio, r);
+            emisor.descodificado(inicio);
+        }
         if (meLlaman && LibroGuardiaUI.ConfigApp.getInt("DIGITALES_SONIDO_LLAMADA", 1) == 1) Toolkit.getDefaultToolkit().beep();
         // 2.25: cada periodo, al registro de fallos: señales, nivel del sonido y frecuencia de la emisora
         int nn = nivelN;
-        System.out.println(String.format(java.util.Locale.ROOT, "[Digitales] %s %s · %d señales · %.1f s · nivel %s · %s%s", m, hora, nuevos, ms / 1000.0,
+        System.out.println((vfo == 0 ? "" : "VFO " + vfo + " ") + String.format(java.util.Locale.ROOT, "[Digitales] %s %s · %d señales · %.1f s · nivel %s · %s%s", m, hora, nuevos, ms / 1000.0,
                 nn == 0 ? "sin sonido" : String.format(java.util.Locale.ROOT, "%.0f/%.0f/%.0f dB (mín/media/máx)", nivelMin, nivelSuma / nn, nivelMax),
                 emisor.transmitiendo() ? "transmitiendo" : "escuchando", txActivo ? " · TX activo" : ""));
         nivelMin = 999; nivelMax = -999; nivelSuma = 0; nivelN = 0;
-        if (!emisor.transmitiendo()) lblEstado.setText(String.format("  %s %s · %d señales · descodificado en %.1f s · %s", m, hora, nuevos, ms / 1000.0,
+        if (vfo != 0 && avisoDeSonido() != null) { if (!emisor.transmitiendo()) lblEstado.setText("  " + avisoDeSonido()); return; }
+        if (!emisor.transmitiendo()) lblEstado.setText((vfo == 0 ? "" : "  VFO " + vfo) + String.format("  %s %s · %d señales · descodificado en %.1f s · %s", m, hora, nuevos, ms / 1000.0,
                 motor.enMarcha() ? (txActivo ? "TX activo" : "escuchando") : "parado") + (avisoSecuencia == null ? "" : " · " + avisoSecuencia));
     }
 
@@ -1583,7 +1812,7 @@ class VentanaDigitales extends JFrame {
             String tipo = "";
             try { tipo = rig.getTexto("RigType").toUpperCase(Locale.ROOT).replace(" ", "").replace("-", ""); } catch (Exception ignored) { }
             if (tipo.contains("FT891") || tipo.contains("FT991") || tipo.contains("FT710") || tipo.contains("FTDX10") || tipo.contains("FTDX101")) {
-                rig.orden("MD0C;");
+                rig.orden(rig instanceof RigDirecto rd && rd.dosVfo() && rd.enB() ? "MD1C;" : "MD0C;");      // 2.58: la FTDX101, al VFO en el que está
                 return;
             }
         }
@@ -1638,6 +1867,7 @@ class VentanaDigitales extends JFrame {
      * de la ventana principal.
      */
     long frecuenciaEmisora() {
+        if (dosVfo) { long x = hzDe(enB ? 'B' : 'A'); if (x > 0) return x; }      // 2.58
         if (LibroGuardiaUI.catConectado && app.cat != null) {
             long c = app.cat.ultimaFreqCatHz;
             if (c >= 100_000 && c <= 470_000_000) return c;
@@ -1868,6 +2098,8 @@ class VentanaDigitales extends JFrame {
         if (quien.equals(miIndicativo())) { lblEstado.setText("  Ese mensaje es tuyo."); return; }
         accionUsuario();
         if (!quien.equals(dxIndicativo)) nuevoContacto();
+        dxVfo = dosVfo ? fl.vfo : 0;
+        if (dxVfo != 0 && (dxVfo == 'B') != enB) cambiarVfo(dxVfo == 'B');      // 2.58: a contestarle por donde suena
         dxIndicativo = quien;
         String g = gridDe(fl.r.mensaje());
         String[] dl = datosLog.get(quien);
@@ -1890,7 +2122,7 @@ class VentanaDigitales extends JFrame {
             double[] dr = distanciaRumbo(yo, el);
             cLugar.setText(String.format(Locale.GERMANY, "%s · %,d km · rumbo %d°", dxGrid, Math.round(dr[0]), Math.round(dr[1])));
         } else cLugar.setText(dxGrid.isEmpty() ? "Locator desconocido" : dxGrid);
-        cInforme.setText(String.format("Se le oye a %+d dB  ·  %d Hz", dxSnr, dxFrecuencia));
+        cInforme.setText(String.format("Se le oye a %+d dB  ·  %d Hz", dxSnr, dxFrecuencia) + (dxVfo == 0 ? "" : "  ·  VFO " + dxVfo));
         completarDatosContacto(quien, fl.banda, pais, fl.iso);
         cEtiquetas.removeAll();
         if (fl.estado.contains("NUEVO")) cEtiquetas.add(etiqueta(fl.estado, ROSA));
@@ -2137,7 +2369,7 @@ class VentanaDigitales extends JFrame {
                 if (txActivo && txSel[5].isSelected() && chkPrimero.isSelected()) {
                     long antes = ultimaAccion;
                     String[] pais = LibroGuardiaUI.paisDeIndicativo(de, bandaActual());
-                    elegirEstacion(new Fila(inicio, x, pais == null ? "" : pais[1], pais == null ? null : pais[0], "TE LLAMA", bandaActual()));
+                    elegirEstacion(new Fila(inicio, x, pais == null ? "" : pais[1], pais == null ? null : pais[0], "TE LLAMA", bandaActual(), dosVfo ? enB ? 'B' : 'A' : 0));
                     ultimaAccion = antes;   // no cuenta como si lo hubiera hecho el operador
                     qsoInicio = inicio;
                     avisoSecuencia = "contesto a " + de;
@@ -2477,6 +2709,8 @@ class VentanaDigitales extends JFrame {
         if (("RTS".equals(metodoPtt) || "DTR".equals(metodoPtt)) && puertoPtt.isEmpty())
             return "Elige en AJUSTES el puerto COM del PTT (" + metodoPtt + ").";
         if (miIndicativo().length() < 3) return "Configura tu indicativo de operador antes de transmitir.";
+        if (dosVfo && !(RigDirecto.actual instanceof RigDirecto rd && rd.listoEn(enB)))      // 2.58
+            return "La emisora no está transmitiendo por el VFO " + (enB ? "B" : "A") + " (¿SPLIT encendido?): no se transmite.";
         long dial = frecuenciaEmisora();
         if (dial <= 0) return "No sé en qué frecuencia está la emisora (el display dice «" + app.txtFreqTx.getText() + "»): no se transmite.";
         String banda = app.bandaPorFrecuencia(dial);
@@ -2502,6 +2736,10 @@ class VentanaDigitales extends JFrame {
             btnTx.setSelected(false);
             lblEstado.setText("  TX desactivado" + (emisor.transmitiendo() ? ": termina la transmisión en curso (PARAR la corta ya)." : "."));
             return;
+        }
+        if (dosVfo) {      // 2.58: primero, la emisora en el VFO del contacto; al confirmarlo ella, sigue
+            if (cambioHasta == 0 && !dxIndicativo.isEmpty() && dxVfo != 0 && (dxVfo == 'B') != enB && selIndex() != 5) cambiarVfo(dxVfo == 'B');
+            if (cambioHasta > 0) { seguirTx = true; btnTx.setSelected(false); lblEstado.setText("  Pasando al VFO " + (enB ? "B" : "A") + "…"); return; }
         }
         if (HOUND.equals(actividad()) && selIndex() == 0 && txHz < 1000) {
             ponerTxHz(1000 + new Random().nextInt(1500));   // el FOX no contesta a los que llaman por debajo de 1000 Hz
@@ -2541,6 +2779,7 @@ class VentanaDigitales extends JFrame {
     /** Deja de transmitir YA (corta la transmisión en curso) y explica por qué. */
     private void desactivarTx(String motivo) {
         txActivo = false;
+        seguirTx = false;
         emisor.parar();
         btnTx.setSelected(false);
         if (motivo != null) lblEstado.setText("  " + motivo);
@@ -2577,7 +2816,7 @@ class VentanaDigitales extends JFrame {
     /** Prepara lo que el emisor transmitirá en el próximo turno (o nada). */
     private void actualizarPlan() {
         if (emisor == null || btnTx == null) return;
-        if (!txActivo) { emisor.ponerPlan(null); return; }
+        if (!txActivo || cambioHasta > 0) { emisor.ponerPlan(null); return; }
         String motivo = motivoNoTransmitir();
         if (motivo != null) { desactivarTx(motivo); return; }
         if (AvisoPotencia.toca(app.cat, AvisoPotencia.DIGITALES)) { desactivarTx("Has cambiado de banda o de potencia: pulsa ACTIVAR TX otra vez."); return; }      // 2.57
@@ -2610,7 +2849,7 @@ class VentanaDigitales extends JFrame {
     /** El emisor ha terminado una transmisión (o el afinado, con p == null). */
     private void transmitido(long inicio, EmisorDigitales.Plan p, boolean completo) {
         if (p == null) { btnAfinar.setSelected(false); return; }
-        filasMiFrec.add(new Fila(inicio, new DescodificadorFt8.Resultado(0, 0, p.hz(), p.texto(), null, 0, 0), "", null, "TX", bandaActual()));
+        filasMiFrec.add(new Fila(inicio, new DescodificadorFt8.Resultado(0, 0, p.hz(), p.texto(), null, 0, 0), "", null, "TX", bandaActual(), (char) 0));
         while (filasMiFrec.size() > 40) filasMiFrec.remove(0);
         pintarMiFrec();
         if (!completo) { lblEstado.setText("  Transmisión cortada."); return; }
@@ -2675,7 +2914,7 @@ class VentanaDigitales extends JFrame {
     private void registrar(String call, String grid, String rstS, String rstR, long cuando, String[] dl) {
         Llamada hecha = llamadas.get(call);
         if (hecha != null) { hecha.estado = 2; SwingUtilities.invokeLater(this::pintarMeLlaman); }
-        long dial = frecuenciaEmisora();
+        long dial = dosVfo && dxVfo != 0 && call.equals(dxIndicativo) ? hzDe(dxVfo) : frecuenciaEmisora();      // 2.58
         Instant ins = Instant.ofEpochMilli(cuando);
         StringBuilder a = new StringBuilder();
         campoAdi(a, "CALL", call);
@@ -2706,6 +2945,7 @@ class VentanaDigitales extends JFrame {
     // ------------------------------------------------------------------ cada 0,2 s
     private void cadaRato() {
         long ahora = System.currentTimeMillis();
+        vigilarDos(ahora);
         lblHora.setText(DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneOffset.UTC).format(Instant.ofEpochMilli(ahora)));
         long per = motor.periodoMs();
         barra.ponerProgreso((ahora % per) / (double) per, per, motor.enMarcha(), emisor.transmitiendo());
@@ -2718,7 +2958,7 @@ class VentanaDigitales extends JFrame {
         String banda = hz > 0 ? app.bandaPorFrecuencia(hz) : "";
         String act = actividad();
         lblBandaModo.setText((banda == null || banda.isEmpty() ? "" : banda + " · ") + (enCw ? "CW" : enRtty ? "RTTY" : motor.modo() + (NINGUNO.equals(act) ? "" : " · " + act.replace('_', ' ')))
-                + (LibroGuardiaUI.catConectado ? " · CAT conectado" : " · sin CAT"));
+                + (dosVfo ? " · VFO " + (enB ? "B" : "A") : "") + (LibroGuardiaUI.catConectado ? " · CAT conectado" : " · sin CAT"));
         if (!miIndicativo().equals(motor.mensajes() == null ? "" : ultimoMio)) { ultimoMio = miIndicativo(); actualizarOpciones(); generarMensajes(); }
         // protecciones mientras se transmite
         if (emisor.transmitiendo() && "CAT".equals(metodoPtt) && !LibroGuardiaUI.catConectado) { btnAfinar.setSelected(false); desactivarTx("Se ha perdido el CAT: transmisión cortada."); }
@@ -3103,14 +3343,18 @@ class VentanaDigitales extends JFrame {
         private float suelo = Float.NaN;
         private static final int ESCALA = 18;
         private static final double FMAX = 3000;
+        private final char vfo;      // 2.58
+        private boolean enUso() { return !dosVfo || (vfo == 'B') == enB; }
 
-        Cascada() {
+        Cascada(char vfo) {
+            this.vfo = vfo;
             setBackground(new Color(8, 14, 26));
             setCursor(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR));
             addMouseListener(new MouseAdapter() {
                 @Override public void mousePressed(MouseEvent e) {
                     int hz = (int) Math.round(e.getX() * FMAX / Math.max(1, getWidth()));
                     hz = Math.max(100, Math.min(2950, hz));
+                    if (!enUso() && !pasarAlVfo(vfo == 'B')) return;      // 2.58: pinchar en la cascada del otro VFO pasa a él
                     if (SwingUtilities.isRightMouseButton(e) || e.isShiftDown()) { txHz = hz; txtTx.setText(String.valueOf(hz)); }
                     else { rxHz = hz; txtRx.setText(String.valueOf(hz)); }
                     guardarFrecuencias();
@@ -3190,14 +3434,16 @@ class VentanaDigitales extends JFrame {
             double ancho = motor.modo() == GeneradorFtx.Modo.FT8 ? 50 : 83;   // ancho de la señal en Hz
             int an = Math.max(3, (int) (ancho / FMAX * w));
             int xr = (int) (rxHz / FMAX * w), xt = (int) (txHz / FMAX * w);
-            g.setColor(VERDE);
-            g.fillRect(xr, 13, an, 3);
-            g.setColor(new Color(80, 230, 80, 140));
-            g.drawRect(xr, ESCALA, an, h - ESCALA - 1);
-            g.setColor(ROJO);
-            g.fillRect(xt, 13, an, 3);
-            g.setColor(new Color(235, 60, 60, 150));
-            g.drawRect(xt, ESCALA, an, h - ESCALA - 1);
+            if (enUso()) {
+                g.setColor(VERDE);
+                g.fillRect(xr, 13, an, 3);
+                g.setColor(new Color(80, 230, 80, 140));
+                g.drawRect(xr, ESCALA, an, h - ESCALA - 1);
+                g.setColor(ROJO);
+                g.fillRect(xt, 13, an, 3);
+                g.setColor(new Color(235, 60, 60, 150));
+                g.drawRect(xt, ESCALA, an, h - ESCALA - 1);
+            }
             g.setFont(f(Font.BOLD, 11));
             int ultimoX = -1000;
             for (Etiqueta e : etiquetas) {

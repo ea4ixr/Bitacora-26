@@ -36,7 +36,7 @@ final class Memoria857 {
         for (int i = 0; i < 4; i++) { int x = b(dir + i); if (x < 0) return -1; r = r << 8 | x; }
         return r;
     }
-    private Integer dieces(int dir, int bytes) {      // con signo y de 10 en 10 Hz
+    Integer dieces(int dir, int bytes) {      // con signo y de 10 en 10 Hz
         int a = b(dir), c = bytes == 2 ? b(dir + 1) : 0;
         return a < 0 || c < 0 ? null : bytes == 2 ? (short) (a << 8 | c) * 10 : (byte) a * 10;
     }

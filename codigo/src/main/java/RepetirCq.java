@@ -68,6 +68,15 @@ final class RepetirCq extends JDialog {
         int cual = 1;
         for (int i = 0; i < pa.length; i++) { pa[i] = PAUSAS[i] + " s"; if (PAUSAS[i] == pausa()) cual = i; }
         g.insets = new Insets(10, 0, 0, 0);
+        if (cat.vozEnLaEmisora())      // 2.58
+            todo.add(fila("Voz", new String[]{"GRABADA EN LA EMISORA", "GRABADA EN EL ORDENADOR"}, cat.vozDelPc() ? 1 : 0, new java.util.ArrayList<>(), i -> {
+                if (cat.vozDelPc() == (i == 1)) return;
+                cat.elegirVoz(i == 1);
+                Point p = getLocation();
+                dispose();
+                cat.abrirRepetirCq();      // cambian los mensajes que hay y el botón de grabar
+                abierta.setLocation(p);
+            }), g);
         todo.add(fila("Escuchar", pa, cual, bPausas, i -> { LibroGuardiaUI.ConfigApp.put("CQ_PAUSA", "" + PAUSAS[i]); cat.pausaCqCambiada(); }), g);
 
         JPanel visor = new JPanel(new BorderLayout(0, 12));
@@ -101,10 +110,10 @@ final class RepetirCq extends JDialog {
         JPanel abajo = new JPanel(new BorderLayout(12, 0));
         abajo.setOpaque(false);
         abajo.add(nota, BorderLayout.CENTER);
-        if (cat.grabaMensajes()) {   // 2.55
+        if (cat.grabaMensajes() || cat.vozDelPc()) {   // 2.55; 2.58: en la FT-857 y la 897, con el micro del ordenador
             JButton grabar = new JButton("Grabar…");
-            grabar.setToolTipText("Grabar en la emisora los mensajes CH 1 a CH 5");
-            grabar.addActionListener(e -> GrabarMensaje.abrir(app));
+            grabar.setToolTipText(cat.vozDelPc() ? "Grabar tu voz en el ordenador: CH 1 a CH 5" : "Grabar en la emisora los mensajes CH 1 a CH 5");
+            grabar.addActionListener(e -> { if (cat.vozDelPc()) VozPc.abrir(app); else GrabarMensaje.abrir(app); });
             JPanel dos = new JPanel(new GridLayout(1, 2, 8, 0));
             dos.setOpaque(false);
             dos.add(grabar);
@@ -113,6 +122,12 @@ final class RepetirCq extends JDialog {
         } else abajo.add(cerrar, BorderLayout.EAST);
         todo.add(abajo, g);
 
+        if (cat.vozDelPc()) {      // 2.58: los menús del DIG, siempre al día: así, si se cambian en la emisora, se sabe al momento
+            if (Memoria857.vale(VozPc.modelo())) VozPc.mirarMenus();
+            javax.swing.Timer t = new javax.swing.Timer(1000, null);
+            t.addActionListener(e -> { if (!isDisplayable()) t.stop(); else if (fase == Fase.PARADO) VozPc.mirarMenus(); });
+            t.start();
+        }
         setContentPane(todo);
         getRootPane().registerKeyboardAction(e -> { if (fase != Fase.PARADO) parar("Parado", false); else dispose(); },
                 KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
@@ -125,6 +140,7 @@ final class RepetirCq extends JDialog {
     @Override public void dispose() {
         parar("Parado", false);
         reloj.stop();
+        VozPc.cerrarPtt();
         if (abierta == this) abierta = null;
         super.dispose();
     }
@@ -195,15 +211,16 @@ final class RepetirCq extends JDialog {
     private void tic() {
         if (fase == Fase.PARADO) return;
         long ya = System.currentTimeMillis();
-        boolean tx = cat.transmitiendoAhora();
+        boolean pc = cat.vozDelPc(), tx = pc && fase == Fase.LLAMANDO ? VozPc.hablando() : cat.transmitiendoAhora();
         if (!cat.catConectado()) { parar("Se ha cortado la conexión con la emisora", true); return; }
         if (!modo.equals(cat.modoParaCq())) { parar("Has cambiado de modo", true); return; }
         long ahoraDial = cat.dialParaCq();
         if (dial > 0 && ahoraDial > 0 && Math.abs(ahoraDial - dial) >= 50) { parar("Has movido el dial", true); return; }
         if (fase == Fase.LLAMANDO) {
+            if (pc && VozPc.fallo() != null) { parar(VozPc.fallo(), true); return; }   // 2.58
             if (cat.mensajeCortado()) { parar("Parado", false); return; }   // el botón PARAR de la pestaña
             if (tx && !visto) { visto = true; inicioTx = ya; }
-            if (!visto && ya - desde > 4000) { parar("No transmite: ¿está grabado el mensaje CH " + canal() + "?" + (cat.pideListaRec() ? " Mira «VOZ ?»" : ""), true); return; }
+            if (!visto && ya - desde > (pc ? 8000 : 4000)) { parar("No transmite: ¿está grabado el mensaje CH " + canal() + "?" + (cat.pideListaRec() ? " Mira «VOZ ?»" : ""), true); return; }
             if (visto && ya - inicioTx > 30_000) { parar("El mensaje dura demasiado", true); return; }
             if (visto && !tx) {
                 duraMs = (int) Math.max(800, ya - inicioTx);
@@ -213,9 +230,10 @@ final class RepetirCq extends JDialog {
                 desde = ya;
             }
         } else {
+            if (pc && VozPc.fallo() != null) { parar(VozPc.fallo(), true); return; }   // 2.58
             if (tx) { parar("Has pulsado el PTT", false); return; }
             if (ya - empezo >= MAXIMO_MS) { parar("Han pasado 10 minutos", false); return; }
-            if (ya - desde >= pausa() * 1000L) { llamar(); return; }
+            if (ya - desde >= pausa() * 1000L && !VozPc.ocupada()) { llamar(); return; }
         }
         pintar();
     }

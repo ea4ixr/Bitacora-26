@@ -50,6 +50,8 @@ public final class MotorDigitales {
     private final long[] desfases = new long[200];
     private int nDesfases = 0, posDesfase = 0;
     private volatile Fuente fuente;
+    /** 2.58: el motor del VFO B: su sonido no se deriva a las otras ventanas (WSPR…), que ya reciben el del A. */
+    private final boolean segundo;
     private volatile boolean enMarcha = false;
     private volatile GeneradorFtx.Modo modo = GeneradorFtx.Modo.FT8;
     private volatile DescodificadorFt8.Opciones opciones = new DescodificadorFt8.Opciones();
@@ -65,7 +67,10 @@ public final class MotorDigitales {
 
     public MotorDigitales(Oyente oyente) { this(oyente, System::currentTimeMillis); }
 
-    public MotorDigitales(Oyente oyente, java.util.function.LongSupplier reloj) {
+    public MotorDigitales(Oyente oyente, java.util.function.LongSupplier reloj) { this(oyente, reloj, false); }
+
+    public MotorDigitales(Oyente oyente, java.util.function.LongSupplier reloj, boolean segundo) {
+        this.segundo = segundo;
         this.oyente = oyente;
         this.reloj = reloj;
     }
@@ -197,6 +202,23 @@ public final class MotorDigitales {
         catch (Exception e) { devolverEntrada(); throw e; }
     }
 
+    /**
+     * 2.58: la misma entrada, con sus dos canales por separado: [0] el izquierdo (VFO A) y [1] el derecho (VFO B). Así mandan el sonido por
+     * USB las emisoras con dos receptores. El derecho vive de lo que lee el izquierdo: al cerrar el izquierdo se acaban los dos.
+     */
+    public static Fuente[] dosCanales(String nombre) throws Exception {
+        FuenteTarjeta izq = (FuenteTarjeta) tarjeta(nombre, "IZQ");
+        if (izq.canales != 2) { izq.close(); throw new Exception("Esa entrada de sonido solo trae un canal, y hacen falta dos (izquierdo y derecho)"); }
+        FuenteTarjeta der = new FuenteTarjeta(null, izq.tasa, 2);
+        der.canal = "DCHA";
+        PARECIDO = 0; NIVEL_DERECHO = -1;
+        izq.gemela = der;
+        return new Fuente[]{izq, der};
+    }
+
+    /** Con dos canales: cuánto se parecen (1 = es el mismo sonido por los dos) y el nivel del derecho y del izquierdo. Cada 10 segundos. */
+    public static volatile double PARECIDO = 0, NIVEL_DERECHO = -1, NIVEL_IZQUIERDO = -1;
+
     private static Fuente abrirTarjeta(String nombre, String canal, boolean deOtraVentana) throws Exception {
         Mixer mixer = null;
         if (nombre != null && !nombre.isBlank())
@@ -238,6 +260,10 @@ public final class MotorDigitales {
         private final double[] energia = new double[2];
         String canal;   // null = el de «Configurar audio»
         String nombre = "";
+        volatile FuenteTarjeta gemela;   // 2.58: la del otro canal
+        private final java.util.concurrent.LinkedBlockingQueue<byte[]> cola = new java.util.concurrent.LinkedBlockingQueue<>(400);
+        private double sII, sDD, sID;
+        private int nPar;
         volatile boolean deOtraVentana;   // 2.46: abierta por DIGITALES, CW, RTTY, WSPR… (no por la pantalla principal)
         private double fase = 0;   // posición fraccionaria de la siguiente muestra de salida
         private final double paso;
@@ -267,7 +293,16 @@ public final class MotorDigitales {
         }
 
         @Override public int leer(float[] buf) {
-            int n = linea.read(bytes, 0, bytes.length);
+            int n;
+            if (linea == null) {   // 2.58: el canal derecho: los mismos datos que ha leído el izquierdo
+                byte[] x;
+                try { x = cola.poll(500, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (InterruptedException e) { return 0; }
+                if (x == null) return 0;
+                n = Math.min(x.length, bytes.length);
+                System.arraycopy(x, 0, bytes, 0, n);
+            } else n = linea.read(bytes, 0, bytes.length);
+            FuenteTarjeta otra = gemela;
+            if (otra != null && n > 0) { otra.cola.offer(java.util.Arrays.copyOf(bytes, n)); parecido(n); }
             int muestras = n / (2 * canales);
             int k = 0;
             double ultima = 0, actual = 0;
@@ -296,7 +331,23 @@ public final class MotorDigitales {
             return k;
         }
 
+        /** ¿Trae cada canal lo suyo, o es el mismo sonido dos veces? */
+        private void parecido(int n) {
+            for (int o = 0; o + 3 < n; o += 4) {
+                double i = (short) ((bytes[o] & 0xFF) | (bytes[o + 1] << 8)), d = (short) ((bytes[o + 2] & 0xFF) | (bytes[o + 3] << 8));
+                sII += i * i; sDD += d * d; sID += i * d;
+            }
+            nPar += n / 4;
+            if (nPar < tasa * 10) return;
+            NIVEL_IZQUIERDO = Math.sqrt(sII / nPar);
+            NIVEL_DERECHO = Math.sqrt(sDD / nPar);
+            PARECIDO = sII > 0 && sDD > 0 ? sID / Math.sqrt(sII * sDD) : 0;
+            sII = sDD = sID = 0;
+            nPar = 0;
+        }
+
         @Override public synchronized void close() {
+            if (linea == null) return;
             try { linea.stop(); } catch (Exception ignored) { }
             try { linea.close(); } catch (Exception ignored) { }
             if (deOtraVentana) { deOtraVentana = false; devolverEntrada(); }   // ya está libre: la pantalla principal puede volver a ella
@@ -339,7 +390,7 @@ public final class MotorDigitales {
             while (enMarcha && f == fuente) {
                 int n = f.leer(buf);
                 if (n <= 0) continue;
-                java.util.function.BiConsumer<float[], Integer> der = DERIVACION;
+                java.util.function.BiConsumer<float[], Integer> der = segundo ? null : DERIVACION;
                 if (der != null) try { der.accept(buf, n); } catch (Throwable ignored) { }
                 long ahora = reloj.getAsLong();
                 double sumaCuadrados = 0;
