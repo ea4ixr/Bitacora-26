@@ -46,6 +46,14 @@ final class Memoria857 {
     boolean enVfo() { return bits(0x68, 6, 2) == 2 && bits(0x68, 1, 5) == 0; }
     /** Donde guarda lo del VFO A o B, en la banda en la que está; -1 = no se sabe. */
     int sitio(boolean enB) { int n = bits(0x6C, enB ? 4 : 0, 4); return n < 0 ? -1 : (enB ? VFO_B : VFO_A) + LARGO * n; }
+    /** ¿Esa caja es la de la frecuencia que se ve? Si acaba de cambiar de banda y aún no lo ha guardado, lo que se lee es de la otra banda. */
+    static boolean cuadra(int sitio, long hz) {
+        int n = (sitio - (sitio >= VFO_B ? VFO_B : VFO_A)) / LARGO;
+        if (sitio < 0 || n > 15) return false;
+        return n == 15 ? ClustersDX.banda(hz).isEmpty() || ClustersDX.banda(hz).equals("CB") : hz >= CAJAS[n][0] * 100_000L && hz <= CAJAS[n][1] * 100_000L;
+    }
+    private static final int[][] CAJAS = {{15, 22}, {30, 45}, {50, 56}, {65, 77}, {95, 110}, {135, 150}, {175, 189}, {205, 220}, {240, 255}, {276, 300}, {480, 560},
+            {760, 1080}, {1080, 1370}, {1370, 1640}, {4100, 4800}};      // en cientos de kHz, con holgura
     long hz(int sitio) { long x = sitio < 0 ? -1 : cuatro(sitio + 12); return x < 0 || x > 47_000_000 ? 0 : x * 10; }
     private static final int[] MODOS = {0x00, 0x01, 0x02, 0x03, 0x04, 0x08, 0x0A, 0x0C};      // LSB, USB, CW, CW-R, AM, FM, DIG y PKT, como los dice la orden 03
     int modo(int sitio) { int x = sitio < 0 ? -1 : bits(sitio, 0, 3); return x < 0 ? -1 : MODOS[x]; }

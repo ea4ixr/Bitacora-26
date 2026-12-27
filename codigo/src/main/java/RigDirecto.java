@@ -875,7 +875,6 @@ final class RigDirecto implements RigCat {
             if (r.length >= 5) {
                 long f = bcdDerecho(r, r.length - 5, 4);
                 if (f > 0) {
-                    if (freq != f * 10) freqDesdeMs = System.currentTimeMillis();
                     freq = f * 10;
                     int c = r[r.length - 1] & 0xFF;
                     if (!pf.ft847) modoByte = c;
@@ -1001,12 +1000,25 @@ final class RigDirecto implements RigCat {
     volatile int seLee = 0;
     /** ¿Se sabe si está en el VFO A o en el B? */
     private volatile boolean vfoLeido = false;
-    private volatile long freqDesdeMs = 0, ordenVfoMs = 0;
-    private int fallosDentro = 0, turnoDentro = 0, mitad = 0;
-    private long mitadMs = 0;
-    private int siguen = -1;      // ¿la frecuencia guardada sigue al dial? 1 sí, 0 no, -1 no se sabe
-    private final long[] hzVivo = new long[2];
-    private final int[] modoVivo = {-1, -1};
+    private volatile long ordenVfoMs = 0;
+    private int fallosDentro = 0, turnoDentro = 0;
+    /**
+     * Lo que se sabe de cada VFO (0 = A, 1 = B): manda la última noticia, lo visto en el dial o lo que la emisora acaba de guardar. Visto en una FT-857 el
+     * 27-dic-2026: el LOCK, el NB, el VFO, el SPLIT, el IPO y la potencia los guarda al momento; la frecuencia, solo al cambiar de VFO o al entrar en los menús.
+     */
+    private final long[] hzSabe = new long[2], hzGuardado = new long[2];
+    private final int[] modoSabe = {-1, -1}, modoGuardado = {-1, -1}, cajaGuardada = new int[2];
+    private void visto(int v, long hz, int mo) { hzSabe[v] = hz; modoSabe[v] = mo & 0x7F; }
+    /** Se ha leído lo que tiene guardado un VFO. Si es el que no está en uso y ha cambiado, es la última noticia. */
+    private void guardado(int v, int s, boolean enUso) {
+        long g = dentro.hz(s);
+        int mo = dentro.modo(s);
+        if (g <= 0) return;
+        if (!enUso && (hzSabe[v] == 0 || g != hzGuardado[v] || mo != modoGuardado[v] || s != cajaGuardada[v])) { hzSabe[v] = g; modoSabe[v] = mo; }
+        hzGuardado[v] = g;
+        modoGuardado[v] = mo;
+        cajaGuardada[v] = s;
+    }
     private final java.util.ArrayDeque<Integer> prisa = new java.util.ArrayDeque<>();
 
     boolean leeDentro() { return pf.dentro && seLee == 1; }
@@ -1046,17 +1058,12 @@ final class RigDirecto implements RigCat {
             vfoLeido = dentro.enVfo();
             boolean b = (r[0] & 1) == 1;
             if (vfoLeido && b != vfoB) { vfoB = b; conPrisa(); }
-            else if (vfoLeido) { hzVivo[b ? 1 : 0] = f; modoVivo[b ? 1 : 0] = mo; }      // la frecuencia se acaba de leer y el VFO es el mismo: es suya
+            else if (vfoLeido) visto(b ? 1 : 0, f, mo);      // la frecuencia se acaba de leer y el VFO es el mismo: es suya
         }
         if (dir == 0x8C && ahora - ordenVfoMs > 1200) split = (r[1] & 0x80) != 0;
-        // ¿La frecuencia que guarda del VFO en uso es la del dial? Si no la sigue, del otro VFO se enseña la última que se le vio
-        int s = dentro.sitio(vfoB);
-        if (vfoLeido && s > 0 && dir == s + 12) { mitad = s; mitadMs = ahora; }
-        if (vfoLeido && s > 0 && dir == s + 14 && mitad == s && freqDesdeMs < mitadMs - 2500) {
-            int si = dentro.hz(s) == f ? 1 : 0;
-            if (si != siguen) ControlEmisora.registroCat("Memoria de la emisora: la frecuencia guardada " + (si == 1 ? "sigue" : "NO sigue") + " al dial (" + dentro.hz(s) + " / " + f + ")");
-            siguen = si;
-        }
+        int a = dentro.sitio(vfoB), o = dentro.sitio(!vfoB);
+        if (vfoLeido && o > 0 && dir == o) guardado(vfoB ? 0 : 1, o, false);      // del otro, el modo es lo último que se lee de los tres
+        if (vfoLeido && a > 0 && dir == a + 14) guardado(vfoB ? 1 : 0, a, true);
     }
 
     private void conPrisa() {
@@ -1125,13 +1132,11 @@ final class RigDirecto implements RigCat {
     /** Frecuencia y modo del VFO que no está en uso; 0 = no se sabe. */
     private long otraHz817() {
         if (!leeDentro() || !vfoLeido) return 0;
-        long g = dentro.hz(dentro.sitio(!vfoB)), suya = hzVivo[vfoB ? 0 : 1];
-        return siguen == 0 && suya > 0 ? suya : g;
+        return hzSabe[vfoB ? 0 : 1];
     }
     private int otroModo817() {
         if (!leeDentro() || !vfoLeido) return 0;
-        int g = dentro.modo(dentro.sitio(!vfoB)), suyo = modoVivo[vfoB ? 0 : 1];
-        int x = siguen == 0 && suyo >= 0 ? suyo & 0x7F : g;
+        int x = modoSabe[vfoB ? 0 : 1];
         return x < 0 ? 0 : modo817(x);
     }
 
@@ -2040,8 +2045,7 @@ final class RigDirecto implements RigCat {
                     default -> throw noTiene("hacer A=B");
                 };
                 if (quiereB != vfoB) {      // la orden 81 cambia de A a B y al revés
-                    hzVivo[vfoB ? 1 : 0] = freq;
-                    modoVivo[vfoB ? 1 : 0] = modoByte;
+                    visto(vfoB ? 1 : 0, freq, modoByte);
                     ordenVfoMs = System.currentTimeMillis();
                     cinco(0, 0, 0, 0, 0x81);
                     vfoB = quiereB;

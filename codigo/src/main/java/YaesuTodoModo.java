@@ -216,7 +216,7 @@ final class YaesuTodoModo {
         for (JComponent c : new JComponent[]{q, t, valor}) c.setToolTipText(ayuda);
         return q;
     }
-    private static String menu(int n, String que) { return "<html>" + que + ".<br>Se cambia en la emisora: mantén FUNC un segundo, SELECT hasta el " + String.format("%03d", n) + ", rueda grande, y mantén FUNC un segundo.</html>"; }
+    private static String menu(int n, String que) { return "<html>" + que + ".<br>Se cambia en la emisora: mantén FUNC un segundo, SELECT hasta el " + String.format("%03d", n) + ", rueda grande, y mantén FUNC un segundo para guardarlo.</html>"; }
     private static String fila(String tecla, String cual) { return "Se cambia en la emisora:<br>pulsa FUNC, gira SELECT hasta la fila <b>" + cual + "</b> y pulsa <b>" + tecla + "</b>."; }
 
     private JPanel chivatos() {
@@ -287,7 +287,7 @@ final class YaesuTodoModo {
         micro.setText(mi < 0 ? "–" : String.valueOf(mi));
         compresor.setText(pr < 0 ? "–" : pr == 0 ? "NO" : fu < 0 ? "SÍ" : String.valueOf(fu));
         int s = si && x.enVfo() ? x.sitio(r.vfoEsB()) : -1;
-        if (s > 0 && !ClustersDX.banda(x.hz(s)).equals(ClustersDX.banda(r.getInt("Freq")))) s = -1;      // recién cambiada de banda: lo que se ha leído aún es de la otra
+        if (!Memoria857.cuadra(s, r.getInt("Freq"))) s = -1;
         int[] v = !si ? null : new int[]{x.bits(0xA8, 5, 1), x.bits(0x6A, 5, 1), x.bits(0xA8, 1, 1), x.bits(0xA8, 0, 1), x.bits(0xA8, 2, 2) < 0 ? -1 : x.bits(0xA8, 2, 2) == 0 ? 0 : 1,
                 s < 0 ? -1 : x.bits(s + 2, 5, 1), s < 0 ? -1 : x.bits(s + 2, 4, 1), x.bits(0x6B, 7, 1), x.bits(0x6B, 5, 1), x.bits(0x6B, 4, 1)};
         int i = 0;
