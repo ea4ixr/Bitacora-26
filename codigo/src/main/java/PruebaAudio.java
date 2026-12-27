@@ -348,9 +348,10 @@ final class PruebaAudio {
                 if (cat != null) pot = cat.bajarPotenciaPrueba();
                 if (pot[0] == 0) {
                     boolean[] sigue = {false};
+                    int ya = cat == null ? -1 : AvisoPotencia.vatios(cat);      // 2.57
                     String enModo = modoAntes != 0 ? " en el modo DATA en el que está ahora" : "";
                     SwingUtilities.invokeAndWait(() -> sigue[0] = JOptionPane.showConfirmDialog(d,
-                            "No puedo bajar la potencia desde aquí.\nBájala TÚ a 10 W (o menos) en la emisora" + enModo + " y pulsa Aceptar.",
+                            "No puedo bajar la potencia desde aquí." + (ya > 0 ? " Ahora está a " + ya + " W." : "") + "\nBájala TÚ a 10 W (o menos) en la emisora" + enModo + " y pulsa Aceptar.",
                             "Probar el audio", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) == JOptionPane.OK_OPTION);
                     if (!sigue[0]) { aviso(estado, "Prueba cancelada."); return; }
                 }

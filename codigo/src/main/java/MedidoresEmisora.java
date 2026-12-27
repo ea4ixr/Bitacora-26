@@ -36,6 +36,7 @@ class MedidoresEmisora extends JComponent {
     private String textoPico = "";
     private long picoMs = 0;
     private boolean tx = false, encendido = false, enTantoPorCiento = false;
+    private boolean conMod = false;      // 2.57: FT-857 y 897: en vez de la compresión dan la modulación, y el ALC y la modulación, en rayas de 0 a 9
     private final Timer reloj = new Timer(33, e -> paso());   // unas 30 veces por segundo
     // Lo que no se mueve (escalas, rótulos, luz del fondo) se dibuja una sola vez y se guarda
     private BufferedImage fijo;
@@ -62,6 +63,12 @@ class MedidoresEmisora extends JComponent {
         repaint();
     }
 
+    void setConModulacion(boolean si) {
+        if (si == conMod) return;
+        conMod = si;
+        repaint();
+    }
+
     // ---------------- lo que llega de la emisora (desde cualquier hilo)
     /** Señal: 0..9 = S0..S9 y luego 1 más por cada 10 dB (15 = S9+60). */
     void senal(double s) { poner(0, s <= 9 ? s / 18 : .5 + (s - 9) / 12, s < 9.05 ? "S" + Math.round(s) : "S9+" + Math.round((s - 9) * 10), 0); }
@@ -71,6 +78,14 @@ class MedidoresEmisora extends JComponent {
     /** 2.49: FT-817, 857 y 897: la potencia, a saltos (ocho rayas), y de la ROE solo dicen si es alta o no. */
     void potenciaAprox(double w) { poner(1, sitioVatios(w), "≈" + (w < 9.95 ? coma(w) : String.valueOf(Math.round(w))) + " W", 0); }
     void roeAlta(boolean si) { poner(2, si ? 1 : .05, si ? "ALTA" : "BIEN", si ? 2 : 0); }
+    // 2.57: lo que dice la orden BD de la FT-857, a saltos. La ROE de cada salto es la de la FT-817 (Hamlib): en la 857 está sin contrastar
+    private static final double[] ROE_SALTOS = {1, 1.4, 1.8, 2.1, 2.3, 3.7, 6, 7, 8, 9, 10};
+    void roeSaltos(int n) {
+        double x = ROE_SALTOS[Math.min(n, ROE_SALTOS.length - 1)];
+        poner(2, n == 0 ? .05 : sitioRoe(x), n == 0 ? "< 1,4" : x > 5 ? "> 5" : "≈" + coma(x), x >= 3 ? 2 : x >= 2 ? 1 : 0);
+    }
+    void alcRayas(int n) { poner(3, n / 9.0, String.valueOf(n), 0); }
+    void modRayas(int n) { poner(4, n / 9.0, String.valueOf(n), 0); }
     void alc(double x) { poner(3, x, Math.round(x * 100) + " %", 0); }
     void compDb(double db) { poner(4, db / 20, Math.round(db) + " dB", 0); }
     void compPorCiento(double x) { poner(4, x, Math.round(x * 100) + " %", 0); }
@@ -139,7 +154,7 @@ class MedidoresEmisora extends JComponent {
 
     /** 2.52: lo que se está viendo, para «Tengo un problema…». */
     String paraInforme() {
-        return "S " + texto[0] + " · PO " + texto[1] + " · ROE " + texto[2] + " · ALC " + texto[3] + " · COMP " + texto[4] + (textoPico.isEmpty() ? "" : " · pico " + textoPico);
+        return "S " + texto[0] + " · PO " + texto[1] + " · ROE " + texto[2] + " · ALC " + texto[3] + (conMod ? " · MOD " : " · COMP ") + texto[4] + (textoPico.isEmpty() ? "" : " · pico " + textoPico);
     }
 
     private void borrar(int i) { quiere[i] = 0; texto[i] = "–"; aviso[i] = 0; }
@@ -226,6 +241,7 @@ class MedidoresEmisora extends JComponent {
         return new Point2D.Double(a[0] + radio * Math.sin(g), a[1] - radio * Math.cos(g));
     }
 
+    private static final Object[][] RAYAS = {{0.0, "0"}, {1 / 3.0, "3"}, {2 / 3.0, "6"}, {1.0, "9"}};
     private Object[][] escala(int i) {
         boolean estrecho = barra(i).width < 130;
         return switch (i) {
@@ -234,8 +250,8 @@ class MedidoresEmisora extends JComponent {
                     : estrecho ? new Object[][]{{0.0, "0"}, {sitioVatios(10), "10"}, {sitioVatios(50), "50"}, {sitioVatios(100), "100"}}
                     : new Object[][]{{0.0, "0"}, {sitioVatios(5), "5"}, {sitioVatios(10), "10"}, {sitioVatios(25), "25"}, {sitioVatios(50), "50"}, {sitioVatios(100), "100 W"}};
             case 2 -> new Object[][]{{0.0, "1"}, {.25, "1,5"}, {.5, "2"}, {.75, "3"}, {1.0, "∞"}};
-            case 3 -> new Object[][]{{0.0, "0"}, {.5, "50"}, {1.0, "100 %"}};
-            default -> enTantoPorCiento ? new Object[][]{{0.0, "0"}, {.5, "50"}, {1.0, "100 %"}} : new Object[][]{{0.0, "0"}, {.5, "10"}, {1.0, "20 dB"}};
+            case 3 -> conMod ? RAYAS : new Object[][]{{0.0, "0"}, {.5, "50"}, {1.0, "100 %"}};
+            default -> conMod ? RAYAS : enTantoPorCiento ? new Object[][]{{0.0, "0"}, {.5, "50"}, {1.0, "100 %"}} : new Object[][]{{0.0, "0"}, {.5, "10"}, {1.0, "20 dB"}};
         };
     }
 
@@ -251,7 +267,7 @@ class MedidoresEmisora extends JComponent {
         if (w < 60 || h < 20) return;
         Graphics2D g = (Graphics2D) g0.create();
         double esc = Math.max(1, g.getTransform().getScaleX());
-        String firma = w + "x" + h + "@" + esc + encendido + enTantoPorCiento;
+        String firma = w + "x" + h + "@" + esc + encendido + enTantoPorCiento + conMod;
         if (fijo == null || !firma.equals(firmaFijo)) { fijo = dibujarFijo(w, h, esc); firmaFijo = firma; }
         AffineTransform antes = g.getTransform();
         g.scale(1 / esc, 1 / esc);
@@ -390,7 +406,7 @@ class MedidoresEmisora extends JComponent {
             segmentos(g, b, 1, p.segOff());
             g.setColor(p.rotulo());
             g.setFont(new Font("Arial", Font.BOLD, 10));
-            g.drawString(NOMBRES[i], b.x - ROTULO + 5, b.y + 5);
+            g.drawString(i == 4 && conMod ? "MOD" : NOMBRES[i], b.x - ROTULO + 5, b.y + 5);
             g.setFont(new Font("Arial", Font.PLAIN, 8));
             fm = g.getFontMetrics();
             double fin = -99;

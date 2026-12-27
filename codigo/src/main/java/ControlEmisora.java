@@ -8146,6 +8146,7 @@ public class ControlEmisora {
             JOptionPane.showMessageDialog(app, "Primero pulsa \"Conectar CAT\".", "SEND", JOptionPane.WARNING_MESSAGE);
             return;
         }
+        if (!AvisoPotencia.dejar(this, app, AvisoPotencia.HABLANDO) || !app.catConectado) return;      // 2.57: FT-857 y 897: dice a qué potencia está y pregunta
         txPedidoSend = true;
         inicioSendMs = System.currentTimeMillis();
         enviarOrden("Transmitiendo (SEND)", rig -> rig.put("Tx", PM_TX));

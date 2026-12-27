@@ -63,6 +63,7 @@ final class RigDirecto implements RigCat {
         // Yaesu 817/857/897/847
         int txLectura = 0;         // 0 no se lee, 1 = distinto de FF (FT-817), 2 = bit 7 a 0 (FT-857/897/847)
         boolean ft847 = false, vfoToggle = true, esperaAbrir = false;
+        boolean dentro = false;    // 2.57: se puede leer lo que guarda en su memoria (FT-857 y 897)
         // Yaesu de estado (FT-840…)
         byte[] ordenEstado = {0, 0, 0, 0x02, 0x10};
         int largoEstado = 19, posFrec = 2, posModo = 7, mascaraModo = 0x07;
@@ -169,6 +170,7 @@ final class RigDirecto implements RigCat {
             else if (m.contains("857")) p.txLectura = 2;
             else if (m.contains("897")) { p.retardoByte = 5; p.txLectura = 2; }
             else { p.ft847 = true; p.baudios = 57600; p.retardoByte = 50; p.txLectura = 2; p.vfoToggle = false; }
+            p.dentro = Memoria857.vale(m);
             return p;
         }
         // ---------------- YAESU de HF antiguas con bloque de estado (orden 10)
@@ -868,11 +870,12 @@ final class RigDirecto implements RigCat {
     private void preguntar817(boolean tambienTx) throws InterruptedException {
         synchronized (cerrojoViejo) {
             synchronized (bytes) { bytes.reset(); }
-            escribirBytes(new byte[]{0, 0, 0, 0, 0x03});
+            escribirBytes(pregunta817(0x03));
             byte[] r = esperarBytes(5, 500);
             if (r.length >= 5) {
                 long f = bcdDerecho(r, r.length - 5, 4);
                 if (f > 0) {
+                    if (freq != f * 10) freqDesdeMs = System.currentTimeMillis();
                     freq = f * 10;
                     int c = r[r.length - 1] & 0xFF;
                     if (!pf.ft847) modoByte = c;
@@ -904,31 +907,239 @@ final class RigDirecto implements RigCat {
     boolean transmite() { return tx; }
     boolean vfoEsB() { return vfoB; }
 
+    /**
+     * 2.57: mientras transmite, las preguntas van con los cinco bytes iguales. Los cuatro primeros no los mira (manual CAT: relleno), y si la radiofrecuencia
+     * se come alguno por el cable, el quinto que le llega sigue siendo esa pregunta y no otra orden. Comprobado con una FT-857.
+     */
+    private byte[] pregunta817(int orden) {
+        byte o = (byte) orden;
+        return (tx || recienPedidoTx()) && !pf.ft847 ? new byte[]{o, o, o, o, o} : new byte[]{0, 0, 0, 0, o};
+    }
+
     /** Una vuelta: frecuencia y modo; si transmite, y la señal (al transmitir, la potencia y el aviso de ROE alta). */
     private void rondaTodoModo(int v) throws InterruptedException {
         if (!tx || v % 4 == 0) preguntar817(false);
-        if ((tx || v % 2 == 0) && enEspera.get() == 0) {
+        if ((tx || v % 2 == 0 || recienPedidoTx()) && enEspera.get() == 0) {
             int b = unByte(0xF7);
             boolean t = b >= 0 && (pf.txLectura == 1 ? b != 0xFF : (b & 0x80) == 0);   // FT-817: FF = recepción; las demás, bit 7 a 0 = transmite
             if (b >= 0 && t != tx) {      // se le pregunta otra vez: un acuse de recibo atrasado (00) parecería que transmite
                 int otra = unByte(0xF7);
                 if (otra < 0 || t != (pf.txLectura == 1 ? otra != 0xFF : (otra & 0x80) == 0)) b = -1; else b = otra;
             }
-            if (b >= 0) { tx = t; if (t) { estadoTx = b; estadoMs = System.currentTimeMillis(); } }
+            if (b >= 0) { tx = t; if (t) { estadoTx = b; estadoMs = System.currentTimeMillis(); } else medidasTx = -1; }
+            if (soltando) {      // 2.57: se le ha dicho que deje de transmitir: se le repite hasta que lo haga
+                sinF7 = b >= 0 ? 0 : sinF7 + 1;
+                if (b >= 0 && !t || sinF7 > 12) soltando = false;      // ya recibe; o no contesta a esa pregunta y no hay forma de saberlo
+                else if (System.currentTimeMillis() - soltarMs > 120) mandarSoltar();
+            }
         }
+        if (tx && pf.dentro && !soltando && enEspera.get() == 0) medirTx();
         if (!tx && enEspera.get() == 0) {
             int b = unByte(0xE7);
             if (b >= 0) { estadoRx = b; estadoMs = System.currentTimeMillis(); }
         }
+        if (!tx && pf.dentro && enEspera.get() == 0) mirarDentro();
         mirarNovedad();
         Thread.sleep(50);
+    }
+
+    // ---- 2.57: potencia, ALC, ROE y modulación al transmitir (FT-857 y 897)
+    /** Las cuatro medidas, de 4 en 4 bits (potencia, ALC, ROE y modulación); -1 = no las ha dado. */
+    volatile int medidasTx = -1;
+    private int sinMedidas = 0;
+    /**
+     * La orden BD no sale en el manual: transmitiendo contesta dos bytes, y recibiendo, uno. Comprobada con una FT-857 el 27-dic-2026.
+     * OJO: BD y BC (escribir en la memoria) se diferencian en un solo bit. Por eso va siempre con los cinco bytes iguales: si por el camino se le cambiara
+     * ese bit, escribiría en BDBD, un sitio que la emisora no tiene, y no en la dirección 0000.
+     */
+    private void medirTx() throws InterruptedException {
+        if (sinMedidas >= 12) return;
+        synchronized (cerrojoViejo) {
+            synchronized (bytes) { bytes.reset(); }
+            byte o = (byte) 0xBD;
+            escribirBytes(new byte[]{o, o, o, o, o});
+            byte[] r = llegan(2, 120);
+            if (r.length == 2) { medidasTx = (r[0] & 0xFF) << 8 | r[1] & 0xFF; sinMedidas = 0; }
+            else if (r.length == 0 && ++sinMedidas == 12) ControlEmisora.registroCat("Medidas al transmitir: la emisora no contesta a la orden BD; no se le pregunta más");
+        }
+    }
+
+    // ---- 2.57: dejar de transmitir, y comprobar que lo ha hecho (FT-817, 818, 857 y 897)
+    private volatile boolean soltando = false;
+    private volatile long soltarMs = 0, pideSoltarMs = 0;
+    private int sinF7 = 0;
+    /** Se le ha dicho que deje de transmitir y, segundo y medio después, sigue transmitiendo. */
+    boolean noSuelta() { return soltando && tx && System.currentTimeMillis() - pideSoltarMs > 1500; }
+    private void soltar817() {
+        pideSoltarMs = System.currentTimeMillis();
+        soltando = true;
+        cinco(0, 0, 0, 0, 0x88);
+        soltarMs = System.currentTimeMillis();
+        for (int i = 0; i < 3 && soltando; i++) {
+            if (haSoltado()) { tx = false; soltando = false; medidasTx = -1; pideTxMs = 0; }
+            else mandarSoltar();
+        }      // si aún no ha soltado (o no contesta), lo sigue mirando y repitiendo la lectura de siempre
+    }
+    private void mandarSoltar() {
+        cinco(0x88, 0x88, 0x88, 0x88, 0x88);      // cinco iguales: aunque se pierda alguno por el cable, el quinto que le llega es «deja de transmitir»
+        soltarMs = System.currentTimeMillis();
+    }
+    /** Dos veces seguidas, para no confundir un «hecho» atrasado (00 o F0) con la respuesta. */
+    private boolean haSoltado() {
+        try {
+            for (int i = 0; i < 2; i++) {
+                int b = unByte(0xF7);
+                if (b < 0 || b == 0xF0 || (pf.txLectura == 1 ? b != 0xFF : (b & 0x80) == 0)) return false;
+            }
+            return true;
+        } catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
+    }
+
+    // ---- 2.57: lo que la FT-857 y la 897 guardan dentro. Solo se lee, con la orden BB. Las que escriben (BC) o la borran (BE) no están en el programa
+    final Memoria857 dentro = new Memoria857();
+    /** 0 = todavía no se ha mirado; 1 = se lee; -1 = esta no se deja o guarda las cosas en otro sitio. */
+    volatile int seLee = 0;
+    /** ¿Se sabe si está en el VFO A o en el B? */
+    private volatile boolean vfoLeido = false;
+    private volatile long freqDesdeMs = 0, ordenVfoMs = 0;
+    private int fallosDentro = 0, turnoDentro = 0, mitad = 0;
+    private long mitadMs = 0;
+    private int siguen = -1;      // ¿la frecuencia guardada sigue al dial? 1 sí, 0 no, -1 no se sabe
+    private final long[] hzVivo = new long[2];
+    private final int[] modoVivo = {-1, -1};
+    private final java.util.ArrayDeque<Integer> prisa = new java.util.ArrayDeque<>();
+
+    boolean leeDentro() { return pf.dentro && seLee == 1; }
+
+    private static final int[] NADA = {};
+    private volatile long pideTxMs = 0;
+    /** Se le acaba de mandar transmitir y puede que aún no se le haya visto hacerlo. */
+    private boolean recienPedidoTx() { return System.currentTimeMillis() - pideTxMs < 1200; }
+    /** Dos bytes seguidos de su memoria; null si no contesta como debe, y NADA si está transmitiendo (entonces no se lee). Se guardan en «dentro». */
+    private int[] leerDentro(int dir) throws InterruptedException {
+        synchronized (cerrojoViejo) {
+            if (tx || recienPedidoTx()) return NADA;
+            synchronized (bytes) { bytes.reset(); }
+            escribirBytes(new byte[]{(byte) (dir >> 8), (byte) dir, 0, 0, (byte) 0xBB});
+            byte[] r = llegan(2, 300);
+            if (r.length != 2) return null;
+            dentro.pon(dir, r[0] & 0xFF, r[1] & 0xFF);
+            return new int[]{r[0] & 0xFF, r[1] & 0xFF};
+        }
+    }
+
+    /** Una pregunta por vuelta: lo que más cambia, cada segundo y pico; lo demás, cada seis. */
+    private void mirarDentro() throws InterruptedException {
+        if (seLee == 0) comprobarMapa();
+        if (seLee != 1) return;
+        long f = freq;
+        int mo = modoByte, dir = siguienteDentro();
+        int[] r = leerDentro(dir);
+        if (r == NADA) return;
+        if (r == null) {
+            if (++fallosDentro >= 8) { seLee = -1; vfoLeido = false; ControlEmisora.registroCat("Memoria de la emisora: ha dejado de contestar; no se lee más"); }
+            return;
+        }
+        fallosDentro = 0;
+        long ahora = System.currentTimeMillis();
+        if (dir == 0x68 && ahora - ordenVfoMs > 1200) {
+            vfoLeido = dentro.enVfo();
+            boolean b = (r[0] & 1) == 1;
+            if (vfoLeido && b != vfoB) { vfoB = b; conPrisa(); }
+            else if (vfoLeido) { hzVivo[b ? 1 : 0] = f; modoVivo[b ? 1 : 0] = mo; }      // la frecuencia se acaba de leer y el VFO es el mismo: es suya
+        }
+        if (dir == 0x8C && ahora - ordenVfoMs > 1200) split = (r[1] & 0x80) != 0;
+        // ¿La frecuencia que guarda del VFO en uso es la del dial? Si no la sigue, del otro VFO se enseña la última que se le vio
+        int s = dentro.sitio(vfoB);
+        if (vfoLeido && s > 0 && dir == s + 12) { mitad = s; mitadMs = ahora; }
+        if (vfoLeido && s > 0 && dir == s + 14 && mitad == s && freqDesdeMs < mitadMs - 2500) {
+            int si = dentro.hz(s) == f ? 1 : 0;
+            if (si != siguen) ControlEmisora.registroCat("Memoria de la emisora: la frecuencia guardada " + (si == 1 ? "sigue" : "NO sigue") + " al dial (" + dentro.hz(s) + " / " + f + ")");
+            siguen = si;
+        }
+    }
+
+    private void conPrisa() {
+        synchronized (prisa) { prisa.clear(); prisa.add(0x6C); }
+    }
+    private int siguienteDentro() {
+        synchronized (prisa) {
+            Integer x = prisa.poll();
+            if (x != null) {
+                if (x == 0x6C) turnoDentro = 1;      // y detrás, lo de los dos VFO
+                return x;
+            }
+        }
+        int t = turnoDentro++, a = dentro.sitio(vfoB), b = dentro.sitio(!vfoB);
+        if (t % 2 == 0 || a < 0) {
+            int[] r = {0x68, 0x6A, 0x8C, 0xA8, Memoria857.sitioPotencia(freq) & ~1};
+            return a < 0 ? 0x6C : r[t / 2 % r.length];
+        }
+        int[] l = {b + 12, b + 14, b, a, a + 2, a + 4, a + 6, a + 8, a + 16, a + 18, a + 12, a + 14, 0x6C, 0x7A, 0x7C, 0x9A, 0xAA, 0xAC};
+        return l[t / 2 % l.length];
+    }
+
+    /**
+     * ¿Está cada cosa donde dice el mapa? En los dos VFO, las cajas de la radio FM, la banda aérea, 2 metros y 70 centímetros tienen que llevar una frecuencia
+     * suya, y la velocidad del CAT, ser la que se está usando. Si no, puede ser otra versión: no se enseña nada de la memoria.
+     */
+    private void comprobarMapa() throws InterruptedException {
+        dentro.olvidar();
+        String mal = null;
+        int[] v = leerDentro(0x76);
+        if (v == null) v = leerDentro(0x76);
+        if (v == NADA) return;
+        if (v == null) mal = "no contesta a la orden BB";
+        else if (velocidad > 0 && (v[1] >> 6 > 2 || new int[]{4800, 9600, 38400}[v[1] >> 6] != velocidad)) mal = "la velocidad guardada no es la del CAT";
+        int[][] cajas = {{11, 76, 108}, {12, 108, 137}, {13, 137, 164}, {14, 410, 480}};
+        for (int base : new int[]{Memoria857.VFO_A, Memoria857.VFO_B}) for (int[] c : cajas) {
+            if (mal != null) break;
+            int s = base + Memoria857.LARGO * c[0];
+            int[] x = leerDentro(s + 12), y = leerDentro(s + 14);
+            if (x == NADA || y == NADA) return;
+            if (x == null || y == null) mal = "no contesta";
+            else if (dentro.hz(s) < c[1] * 1_000_000L || dentro.hz(s) > c[2] * 1_000_000L) mal = String.format("en %04X pone %d Hz", s + 12, dentro.hz(s));
+        }
+        if (mal != null && mal.startsWith("no contesta") && ++fallosDentro < 3) return;      // se vuelve a probar en la siguiente vuelta
+        fallosDentro = 0;
+        seLee = mal == null ? 1 : -1;
+        ControlEmisora.registroCat("Memoria de la emisora: " + (mal == null ? "se puede leer" : "no se lee: " + mal));
+    }
+
+    /** Un trozo entero de su memoria (para los menús y las memorias), sin parar lo demás. En un hilo aparte. false = no se ha podido. */
+    boolean leerTrozo(int desde, int hasta, java.util.function.BooleanSupplier sigue) throws InterruptedException {
+        for (int dir = desde & ~1; dir < hasta; dir += 2) {
+            int[] r = null;
+            for (int i = 0; i < 4 && r == null; i++) {
+                while (tx || barriendo || enEspera.get() > 0) { if (!sigue.getAsBoolean() || !puerto.vivo()) return false; Thread.sleep(40); }      // transmitiendo no se lee
+                if (!sigue.getAsBoolean() || !leeDentro() || !puerto.vivo()) return false;
+                r = leerDentro(dir);
+                if (r == NADA) { r = null; i--; }      // se ha puesto a transmitir: se espera arriba
+                Thread.sleep(r == null ? 250 : 4);
+            }
+            if (r == null) return false;
+        }
+        return true;
+    }
+
+    /** Frecuencia y modo del VFO que no está en uso; 0 = no se sabe. */
+    private long otraHz817() {
+        if (!leeDentro() || !vfoLeido) return 0;
+        long g = dentro.hz(dentro.sitio(!vfoB)), suya = hzVivo[vfoB ? 0 : 1];
+        return siguen == 0 && suya > 0 ? suya : g;
+    }
+    private int otroModo817() {
+        if (!leeDentro() || !vfoLeido) return 0;
+        int g = dentro.modo(dentro.sitio(!vfoB)), suyo = modoVivo[vfoB ? 0 : 1];
+        int x = siguen == 0 && suyo >= 0 ? suyo & 0x7F : g;
+        return x < 0 ? 0 : modo817(x);
     }
 
     /** Pregunta que se contesta con un solo byte; -1 = no ha contestado. */
     private int unByte(int orden) throws InterruptedException {
         synchronized (cerrojoViejo) {
             synchronized (bytes) { bytes.reset(); }
-            escribirBytes(new byte[]{0, 0, 0, 0, (byte) orden});
+            escribirBytes(pregunta817(orden));
             byte[] r = llegan(1, 300);
             return r.length == 0 ? -1 : r[r.length - 1] & 0xFF;
         }
@@ -945,7 +1156,7 @@ final class RigDirecto implements RigCat {
 
     /**
      * Las órdenes de la pestaña de las todo modo: bloqueo (00, 80), modo (07), repetidor (09, F9) y subtono (0A, 0B, 0C).
-     * Solo esas. Las que tocan la memoria interna de la emisora (BB, BC) o la borran entera (BE) no se mandan nunca.
+     * Solo esas. Las que escriben en la memoria interna de la emisora (BC) o la borran entera (BE) no se mandan nunca.
      * Devuelve lo que contesta: 00 = hecho, F0 = ya estaba así, -1 = nada.
      */
     int ordenTodoModo(int b0, int b1, int b2, int b3, int orden) {
@@ -1418,6 +1629,7 @@ final class RigDirecto implements RigCat {
 
     /** Frecuencia del otro VFO; 0 si esta emisora no la dice (o todavía no la ha dicho). */
     private long frecuenciaOtroVfo() {
+        if (fam == Familia.YAESU_817) return otraHz817();      // 2.57
         if (fam == Familia.YAESU && !pf.tieneVs) return otraHz;
         if (fam == Familia.YAESU && !pf.sondeoSplit) return 0;
         return fam == Familia.YAESU || fam == Familia.KENWOOD ? (vfoB ? freqA : freqB) : 0;
@@ -1446,7 +1658,7 @@ final class RigDirecto implements RigCat {
     }
 
     /** Yaesu 817/857/897: 00 LSB, 01 USB, 02 CW, 03 CW-R, 04 AM, 06 WFM, 08 FM, 0A DIG, 0C PKT (+80h estrecho). */
-    private static int modo817(int c) {
+    static int modo817(int c) {
         return switch (c & 0x7F) {
             case 0x00 -> PM_SSB_L; case 0x01 -> PM_SSB_U; case 0x02 -> PM_CW_U; case 0x03 -> PM_CW_L; case 0x04 -> PM_AM;
             case 0x06, 0x08 -> PM_FM; case 0x0A, 0x0C -> PM_DIG_U; default -> 0;
@@ -1608,11 +1820,11 @@ final class RigDirecto implements RigCat {
             case "FreqTx" -> (int) frecuenciaTxSplit();
             case "FreqB" -> (int) freqB;
             case "FreqOtro" -> (int) frecuenciaOtroVfo();   // 2.46
-            case "ModoOtro" -> pf.dosReceptores ? Math.max(0, vfoB ? modoA : modoB) : fam == Familia.YAESU && !pf.tieneVs ? otroModo : 0;
+            case "ModoOtro" -> fam == Familia.YAESU_817 ? otroModo817() : pf.dosReceptores ? Math.max(0, vfoB ? modoA : modoB) : fam == Familia.YAESU && !pf.tieneVs ? otroModo : 0;
             case "Mode" -> pf.dosReceptores ? modoDe(vfoB) : modo;   // 2.48: el de su lado (IF da siempre el de MAIN)
             case "Tx" -> tx ? PM_TX : PM_RX;
             case "Vfo" -> fam == Familia.KENWOOD ? (split ? (vfoB ? PM_VFOBA : PM_VFOAB) : (vfoB ? PM_VFOBB : PM_VFOAA))
-                    : fam == Familia.YAESU && pf.tieneVs && pf.sondeoSplit ? (vfoB ? PM_VFOBB : PM_VFOAA) : 0;
+                    : fam == Familia.YAESU && pf.tieneVs && pf.sondeoSplit || leeDentro() && vfoLeido ? (vfoB ? PM_VFOBB : PM_VFOAA) : 0;
             case "Split" -> split ? PM_SPLITON : PM_SPLITOFF;
             case "Rit" -> (enSub() ? ritB : rit) ? PM_RITON : PM_RITOFF;
             case "Xit" -> (enSub() ? xitB : xit) ? PM_XITON : PM_XITOFF;
@@ -1634,7 +1846,7 @@ final class RigDirecto implements RigCat {
             v = txEnB2 ? freqB : freqA;
         } else if (fam == Familia.KENWOOD) {
             v = vfoB ? freqA : freqB;
-        }
+        } else if (fam == Familia.YAESU_817) v = otraHz817();      // 2.57
         txSplitHz = v;
         return v;
     }
@@ -1803,13 +2015,14 @@ final class RigDirecto implements RigCat {
             }
             case "Mode" -> { int m = modo817De(v); if (m >= 0) cinco(m, 0, 0, 0, 0x07); }
             case "Tx" -> {
-                if (v == PM_TX) cinco(0, 0, 0, 0, 0x08);
+                if (v == PM_TX) { soltando = false; pideTxMs = System.currentTimeMillis(); cinco(0, 0, 0, 0, 0x08); }
                 else if (pf.ft847) cinco(0, 0, 0, 1, 0x88);   // FT-847: así lo manda Hamlib
-                else cinco(0, 0, 0, 0, 0x88);
+                else soltar817();      // 2.57
             }
             case "Split" -> {
                 if (pf.ft847) throw noTiene("poner el SPLIT");
                 split = v == PM_SPLITON;
+                ordenVfoMs = System.currentTimeMillis();
                 cinco(0, 0, 0, 0, split ? 0x02 : 0x82);
             }
             case "Rit" -> {
@@ -1826,7 +2039,14 @@ final class RigDirecto implements RigCat {
                     case PM_VFOSWAP -> !vfoB;
                     default -> throw noTiene("hacer A=B");
                 };
-                if (quiereB != vfoB) { cinco(0, 0, 0, 0, 0x81); vfoB = quiereB; }   // la orden 81 cambia de A a B y al revés
+                if (quiereB != vfoB) {      // la orden 81 cambia de A a B y al revés
+                    hzVivo[vfoB ? 1 : 0] = freq;
+                    modoVivo[vfoB ? 1 : 0] = modoByte;
+                    ordenVfoMs = System.currentTimeMillis();
+                    cinco(0, 0, 0, 0, 0x81);
+                    vfoB = quiereB;
+                    conPrisa();
+                }
             }
             case "RitOffset" -> {   // 2.49: F5: signo (00 = más) y, en los dos últimos, el desplazamiento de 10 en 10 Hz, hasta 9,99 kHz
                 if (pf.ft847) throw new IllegalStateException("el desplazamiento se ajusta en la emisora");

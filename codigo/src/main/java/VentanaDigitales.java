@@ -359,7 +359,7 @@ class VentanaDigitales extends JFrame {
         reloj = new javax.swing.Timer(200, e -> cadaRato());
         reloj.start();
         addWindowListener(new WindowAdapter() {
-            @Override public void windowClosed(WindowEvent e) { cerrada = true; if (rtty != null) rtty.desactivar(); if (cw != null) cw.desactivar(); emisor.cerrar(); reloj.stop(); motor.parar(); cerrarSerie(); }
+            @Override public void windowClosed(WindowEvent e) { cerrada = true; AvisoPotencia.olvidar(AvisoPotencia.DIGITALES); if (rtty != null) rtty.desactivar(); if (cw != null) cw.desactivar(); emisor.cerrar(); reloj.stop(); motor.parar(); cerrarSerie(); }
         });
         setSize(1440, 930);
         setMinimumSize(new Dimension(1100, 700));
@@ -558,6 +558,8 @@ class VentanaDigitales extends JFrame {
     /** Abre la ventana de un modo que va aparte (WSPR...). Se llama por su nombre: si no está, no pasa nada. */
     private void abrirModoExtra(String clase) {
         try {
+            digitales.wspr.VentanaWspr.DEJAR = v -> AvisoPotencia.dejar(app.cat, v, AvisoPotencia.WSPR);      // 2.57: FT-857 y 897: la potencia, antes de la baliza
+            digitales.wspr.VentanaWspr.OTRA_VEZ = () -> AvisoPotencia.toca(app.cat, AvisoPotencia.WSPR);
             Class.forName(clase).getMethod("abrir", Window.class, String.class, String.class,
                             java.util.function.BiFunction.class, java.util.function.BiConsumer.class, java.util.function.LongConsumer.class,
                             String.class, EmisorDigitales.Ptt.class, String.class)
@@ -2506,6 +2508,11 @@ class VentanaDigitales extends JFrame {
 
     /** La primera vez de cada sesión se pide confirmación antes de transmitir. */
     private boolean confirmar() {
+        if (AvisoPotencia.toca(app.cat, AvisoPotencia.DIGITALES)) {      // 2.57: FT-857 y 897: la potencia a la que está; vale también por la confirmación de la primera vez
+            if (!AvisoPotencia.dejar(app.cat, this, AvisoPotencia.DIGITALES)) return false;
+            confirmadoEnEstaSesion = true;
+            return true;
+        }
         if (confirmadoEnEstaSesion || !prot(PROT_CONFIRMAR)) return true;
         long dial = frecuenciaEmisora();
         int r = JOptionPane.showConfirmDialog(this,
@@ -2533,6 +2540,7 @@ class VentanaDigitales extends JFrame {
         String motivo = motivoNoTransmitir();
         if (motivo != null) { btnAfinar.setSelected(false); lblEstado.setText("  " + motivo); return; }
         if (!confirmar()) { btnAfinar.setSelected(false); return; }
+        btnAfinar.setSelected(true);      // 2.57: mientras se preguntaba se quedaba sin marcar, y para acabar había que pulsar PARAR
         txActivo = false;
         emisor.ponerPlan(null);
         prepararTransmision();
@@ -2559,6 +2567,7 @@ class VentanaDigitales extends JFrame {
         if (!txActivo) { emisor.ponerPlan(null); return; }
         String motivo = motivoNoTransmitir();
         if (motivo != null) { desactivarTx(motivo); return; }
+        if (AvisoPotencia.toca(app.cat, AvisoPotencia.DIGITALES)) { desactivarTx("Has cambiado de banda o de potencia: pulsa ACTIVAR TX otra vez."); return; }      // 2.57
         if (FOX.equals(actividad())) { actualizarPlanFox(); return; }
         int i = selIndex();
         String texto = txMsg[i].getText().trim().toUpperCase(Locale.ROOT).replaceAll(" +", " ");

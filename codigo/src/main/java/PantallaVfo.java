@@ -178,6 +178,8 @@ class PantallaVfo extends JPanel {
             conMedidores = si;
             medidores.setVisible(si);
             medidores.setEnTantoPorCiento(enTantoPorCiento);
+            ControlEmisora.EmisoraConfig e = ControlEmisora.emisoraActiva();
+            medidores.setConModulacion(YaesuTodoModo.vale(e) && Memoria857.vale(e.modelo));      // 2.57
         }
 
         /** Un solo marco para todo: medidores arriba, una raya fina y las cifras debajo. */

@@ -67,6 +67,21 @@ final class Memorias extends JDialog {
         LibroGuardiaUI.ConfigApp.put(CLAVE, sb.toString());
     }
 
+    /** 2.57: varias de golpe (las que trae la FT-857 dentro). Las que ya están no se repiten. Devuelve cuántas ha añadido. */
+    static int anadirVarias(List<Memoria> nuevas) {
+        boolean ver = abierta != null && abierta.isDisplayable();
+        List<Memoria> l = ver ? abierta.lista : leer();
+        int n = 0;
+        for (Memoria x : nuevas) {
+            boolean esta = false;
+            for (Memoria m : l) esta |= m.hz == x.hz && m.modo == x.modo && m.rep.equals(x.rep);
+            if (!esta) { l.add(x); n++; }
+        }
+        if (n > 0) guardar(l);
+        if (n > 0 && ver) abierta.montar();
+        return n;
+    }
+
     // ------------------------------------------------------------------ la ventana
     private static Memorias abierta;
     private final LibroGuardiaUI app;

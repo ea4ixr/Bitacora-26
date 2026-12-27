@@ -559,6 +559,7 @@ final class VentanaRtty extends JPanel {
 
     /** Transmite el texto (o, si es null, un tono de MARK durante «afinarMs»). */
     private void transmitir(String texto, int macro, long afinarMs) {
+        if (!AvisoPotencia.dejar(app.cat, this, AvisoPotencia.DIGITALES)) { lblEstado.setText("No se ha transmitido."); return; }      // 2.57
         transmitiendo.set(true);
         cortarTx = false;
         bTx.setText("■ PARAR TX");

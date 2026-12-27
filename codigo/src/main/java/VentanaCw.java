@@ -953,6 +953,7 @@ final class VentanaCw extends JPanel {
 
     /** Transmite el texto (o, si es null, tono o llave apretada durante «afinarMs»). */
     private void transmitir(String texto, int macro, long afinarMs) {
+        if (!AvisoPotencia.dejar(app.cat, this, AvisoPotencia.DIGITALES)) { lblEstado.setText("No se ha transmitido."); return; }      // 2.57
         // 2.52: la emisora tiene que estar en CW para el puerto COM, y en USB o datos para el sonido: si no, transmitiría sin que saliera nada
         Boolean enCwAhora = app.cat.emisoraEnCw();
         final boolean cambiaModo = enCwAhora != null && enCwAhora != manipulaPorCom();

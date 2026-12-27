@@ -212,6 +212,9 @@ public final class VentanaWspr extends JFrame {
     private static java.util.function.LongConsumer SINTONIZAR;
     private static String MI_INDICATIVO = "", SALIDA = "";
     private static digitales.EmisorDigitales.Ptt PTT;
+    /** 2.57: antes de transmitir: el primero pregunta (true = adelante) y el segundo dice si hay que volver a preguntar. Los pone DIGITALES. */
+    public static java.util.function.Predicate<Component> DEJAR;
+    public static java.util.function.BooleanSupplier OTRA_VEZ;
 
     private static String leer(String clave, String def) {
         try { return LEER == null ? def : LEER.apply(clave, def); } catch (Throwable e) { return def; }
@@ -238,6 +241,7 @@ public final class VentanaWspr extends JFrame {
     private final JSlider sNivel = new JSlider(-60, 0, -16);
     private final JLabel lblTx = new JLabel(" ");
     private volatile boolean cortarTx = false, transmitiendo = false;
+    private boolean lista = false;      // 2.57: ya se ha contestado que sí: mientras se pregunta no se transmite
     private long ultimoTurnoTx = -1;
     private final java.util.Random azar = new java.util.Random();
 
@@ -260,6 +264,7 @@ public final class VentanaWspr extends JFrame {
         sNivel.setPreferredSize(new Dimension(110, 22));
         sNivel.setOpaque(false);
         chkTx.addActionListener(e -> {
+            lista = false;
             if (chkTx.isSelected()) {
                 String m = mensajeTx();
                 if (m == null || Wspr.tonos(m) == null) {
@@ -280,11 +285,16 @@ public final class VentanaWspr extends JFrame {
                     chkTx.setSelected(false);
                     return;
                 }
+                if (DEJAR != null && !DEJAR.test(this)) {
+                    chkTx.setSelected(false);
+                    return;
+                }
                 guardar("WSPR_INDICATIVO", txtCall.getText().trim().toUpperCase());
                 guardar("WSPR_LOCATOR", txtGrid.getText().trim().toUpperCase());
                 guardar("WSPR_DBM", String.valueOf(DBM[cbDbm.getSelectedIndex()]));
                 guardar("WSPR_PCT", ((String) cbPct.getSelectedItem()).replace(" %", ""));
                 guardar("WSPR_HZ", txtHz.getText().trim());
+                lista = true;
                 lblTx.setText("  Baliza preparada: transmitirá en algún turno de los próximos.");
             } else {
                 cortarTx = true;
@@ -433,7 +443,12 @@ public final class VentanaWspr extends JFrame {
 
     /** Cada segundo: al empezar un turno par, decide (al azar, con el % elegido) si transmite. */
     private void comprobarTx() {
-        if (!chkTx.isSelected() || transmitiendo) return;
+        if (!lista || !chkTx.isSelected() || transmitiendo) return;
+        if (OTRA_VEZ != null && OTRA_VEZ.getAsBoolean()) {
+            chkTx.setSelected(false);
+            lblTx.setText("  Baliza parada: ha cambiado la banda o la potencia. Márcala otra vez.");
+            return;
+        }
         long ahora = System.currentTimeMillis();
         long inicio = ahora - ahora % 120_000;
         if (ahora - inicio > 900 || inicio == ultimoTurnoTx) return;
