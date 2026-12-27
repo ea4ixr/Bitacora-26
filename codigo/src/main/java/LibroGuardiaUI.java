@@ -12138,6 +12138,7 @@ public class LibroGuardiaUI extends JFrame {
                         Component comp = super.getTableCellRendererComponent(t, v, sel, foco, r, col);
                         comp.setFont(new Font("Dialog", Font.BOLD, t.getFont().getSize()));
                         String txt = v == null ? "" : v.toString();
+                        setToolTipText(txt.isEmpty() ? null : txt);      // 2.58: con varias confirmaciones no cabe entero
                         boolean confirmado = txt.startsWith("★");
                         setText(confirmado ? txt.substring(1).trim() : txt);   // la estrella va ahora junto al indicativo
                         if (!sel) comp.setForeground(confirmado ? TEMA_AMBAR : new Color(120, 130, 145));
