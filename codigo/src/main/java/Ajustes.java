@@ -457,6 +457,7 @@ final class Ajustes {
                 t.doClick(0);
             } else if (c.getClientProperty(TEXTOS) instanceof String[] l && c.getClientProperty(MOSTRAR) instanceof IntConsumer mostrar) {
                 int i = Arrays.asList(l).indexOf(v);
+                if (i < 0 && v.equals("AGC M")) i = Arrays.asList(l).indexOf("AGC S");      // 2.56: guardado en una FT-450, que no tiene medio
                 if (i < 0) return;
                 mostrar.accept((i + l.length - 1) % l.length);      // el de antes: al pulsar pasa al que se quiere, y solo se manda ese
                 ((JButton) c).doClick(0);

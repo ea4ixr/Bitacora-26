@@ -2854,8 +2854,11 @@ public class ControlEmisora {
         mandos.add(mandoEmisora("KEY", "Velocidad del manipulador (CW)", 4, 60, v -> v + " wpm", v -> String.format("KS%03d;", v)));
         JPanel funciones = new JPanel(new GridLayout(2, 6, 3, 4));
         funciones.setOpaque(false);
-        funciones.add(botonCiclo(new String[]{"AGC OFF", "AGC F", "AGC M", "AGC S"}, new String[]{"GT00;", "GT01;", "GT02;", "GT03;"},
-                "AGC: OFF → rápido (F) → medio (M) → lento (S)"));
+        // 2.56: faltaba AUTO y, con la emisora en automático, ponía «AGC S». La FT-450 no tiene medio: en su manual, 2 y 3 son lento
+        if (modelo.contains("FT-450")) funciones.add(botonCiclo(new String[]{"AGC OFF", "AGC F", "AGC S", "AGC AUTO"}, new String[]{"GT00;", "GT01;", "GT03;", "GT04;"},
+                "AGC: OFF → rápido (F) → lento (S) → automático"));
+        else funciones.add(botonCiclo(new String[]{"AGC OFF", "AGC F", "AGC M", "AGC S", "AGC AUTO"}, new String[]{"GT00;", "GT01;", "GT02;", "GT03;", "GT04;"},
+                "AGC: OFF → rápido (F) → medio (M) → lento (S) → automático"));
         funciones.add(botonFuncion("ATT", "RA01;", "RA00;", "Atenuador ON/OFF"));
         funciones.add(botonFuncion("PRE", "PA01;", "PA00;", "Preamplificador ON/OFF (IPO = apagado)"));
         funciones.add(botonFuncion("NB", "NB01;", "NB00;", "Supresor de ruido (Noise Blanker)"));
@@ -4458,6 +4461,7 @@ public class ControlEmisora {
             if (encontrado < 0 && prefijo.equals("GT0")) {   // FT-891: 4, 5 y 6 son AGC automático
                 String d = carga.replaceAll("[^0-9]", "");
                 if (!d.isEmpty() && Integer.parseInt(d) >= 4) encontrado = ordenes.length - 1;
+                else if (d.equals("2")) encontrado = java.util.Arrays.asList(ordenes).indexOf("GT03;");   // 2.56: FT-450, 2 también es lento
             }
             if (encontrado < 0 && prefijo.equals("GT")) {   // AGC: valor libre -> rápido o lento
                 String d = carga.replaceAll("[^0-9]", "");
