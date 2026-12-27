@@ -1984,25 +1984,38 @@ class VentanaDigitales extends JFrame {
             } else if (EU_VHF.equals(a))
                 ex = rptEu(dxSnr <= -99 ? -10 : dxSnr) + String.format("%04d", Math.min(2047, serie())) + " " + miGrid6();
             if (EU_VHF.equals(a)) {
-                txMsg[0].setText(dx + " " + mio + (grid.isEmpty() ? "" : " " + grid));
+                txMsg[0].setText(primerMensaje(dx, mio, grid));
                 txMsg[1].setText("<" + dx + "> <" + mio + "> " + ex);
                 txMsg[2].setText("<" + dx + "> <" + mio + "> R " + ex);
                 rstEnviado = ex;
             } else if (ex != null) {
-                txMsg[0].setText(dx + " " + mio + " " + ex);
-                txMsg[1].setText(dx + " " + mio + " " + ex);
-                txMsg[2].setText(dx + " " + mio + " R " + ex);
+                String con = Ft8Mensaje.pareja(dx, mio, true);
+                txMsg[0].setText(con + " " + ex);
+                txMsg[1].setText(con + " " + ex);
+                txMsg[2].setText(con + " R " + ex);
                 rstEnviado = ex;
             } else {
-                txMsg[0].setText(dx + " " + mio + (grid.isEmpty() ? "" : " " + grid));
-                txMsg[1].setText(dx + " " + mio + " " + inf);
-                txMsg[2].setText(dx + " " + mio + " R" + inf);
+                String con = Ft8Mensaje.pareja(dx, mio, true);
+                txMsg[0].setText(primerMensaje(dx, mio, grid));
+                txMsg[1].setText(con + " " + inf);
+                txMsg[2].setText(con + " R" + inf);
             }
-            txMsg[3].setText(dx + " " + mio + " RR73");
-            txMsg[4].setText(dx + " " + mio + " 73");
+            txMsg[3].setText(Ft8Mensaje.pareja(dx, mio, false) + " RR73");
+            txMsg[4].setText(Ft8Mensaje.pareja(dx, mio, false) + " 73");
         }
-        txMsg[5].setText("CQ " + palabraCq(a) + mio + (grid.isEmpty() ? "" : " " + grid));
+        txMsg[5].setText(mensajeCq(palabraCq(a), mio, grid));
         txSel[dx.isEmpty() ? 5 : 0].setSelected(true);
+    }
+
+    /** 2.58: la primera llamada. Si el que no es normal es el mío, va en claro y sin locator: si no, no sabrían quién llama. */
+    private static String primerMensaje(String dx, String mio, String grid) {
+        boolean yo = Ft8Mensaje.esNormal(mio) && (Ft8Mensaje.esNormal(dx) || !mio.contains("/"));
+        return yo ? Ft8Mensaje.pareja(dx, mio, true) + (grid.isEmpty() ? "" : " " + grid) : Ft8Mensaje.pareja(dx, mio, false);
+    }
+
+    /** 2.58: el CQ de un indicativo que no es normal solo lleva el indicativo: no cabe nada más. */
+    private static String mensajeCq(String palabra, String mio, String grid) {
+        return Ft8Mensaje.esNormal(mio) || mio.isEmpty() ? "CQ " + palabra + mio + (grid.isEmpty() ? "" : " " + grid) : "CQ " + mio;
     }
 
     /** Pone la estación elegida en el contacto de la ventana principal (no lo guarda). */
@@ -2305,17 +2318,17 @@ class VentanaDigitales extends JFrame {
                     enviados.add(new Object[]{p, true});
                     enviados.add(new Object[]{sig, false});
                 } else {
-                    msgs.add(p.call + " " + mio + " RR73");
+                    msgs.add(Ft8Mensaje.pareja(p.call, mio, false) + " RR73");
                     enviados.add(new Object[]{p, true});
                 }
             } else {
-                String m = p.call + " " + mio + " " + informe2(p.snr);
+                String m = Ft8Mensaje.pareja(p.call, mio, true) + " " + informe2(p.snr);
                 if (codificador.aBits(m) == null) { foxCola.remove(p); continue; }
                 msgs.add(m);
                 enviados.add(new Object[]{p, false});
             }
         }
-        if (msgs.size() < n) msgs.add("CQ " + mio + (grid.isEmpty() ? "" : " " + grid));
+        if (msgs.size() < n) msgs.add(mensajeCq("", mio, grid));
         return msgs;
     }
 
@@ -2602,7 +2615,7 @@ class VentanaDigitales extends JFrame {
         pintarMiFrec();
         if (!completo) { lblEstado.setText("  Transmisión cortada."); return; }
         String t = p.texto();
-        Llamada contestada = llamadas.get(t.split(" ")[0]);
+        Llamada contestada = llamadas.get(limpio(t.split(" ")[0]));
         if (contestada != null && contestada.estado == 0) { contestada.estado = 1; pintarMeLlaman(); }
         if (FOX.equals(actividad())) { if (t.equals(foxTextoPlan)) foxTransmitido(inicio); return; }
         if (HOUND.equals(actividad()) && !dxIndicativo.isEmpty() && t.equals(txMsg[2].getText().trim()) && houndFoxHz > 0) {
