@@ -3195,7 +3195,10 @@ public class ControlEmisora {
                 + "grabado en ella. <b>PARAR</b> lo corta. No hace falta tarjeta de sonido.</div></html>"));
         if (es891) {
             boolean seVe = listaRec891.startsWith("1");
-            pon.accept(new JLabel(ancho + "<b>Cómo se graban en la FT-891</b><br>1. La lista <b>REC SETTING</b> viene escondida de fábrica"
+            JButton grabar = new JButton("Grabar desde aquí…");   // 2.55
+            grabar.addActionListener(e -> { SwingUtilities.getWindowAncestor(grabar).dispose(); SwingUtilities.invokeLater(() -> GrabarMensaje.abrir(app)); });
+            pon.accept(grabar);
+            pon.accept(new JLabel(ancho + "<b>Cómo se graban en la propia FT-891</b><br>1. La lista <b>REC SETTING</b> viene escondida de fábrica"
                     + (seVe ? ". En la tuya ya está a la vista." : app.catConectado ? ": pulsa este botón y la emisora la enseñará."
                     : ": conecta el CAT y vuelve aquí, o ponla en su menú 05-11.") + "</div></html>"));
             if (!seVe && app.catConectado) {
@@ -3695,6 +3698,7 @@ public class ControlEmisora {
                 if (cual > 0 && btnMeter != null && !recienUsado(btnMeter)) SwingUtilities.invokeLater(() -> mostrarMeter(cual));
                 continue;
             }
+            if (prefijo.equals("LM") && panelEs891) { GrabarMensaje.contesta(carga); continue; }   // 2.55: ¿está grabando un mensaje de voz?
             java.util.function.Consumer<String> lector = null;
             for (int largo = 6; largo >= 3 && lector == null; largo--) {   // 2.33: hasta 6 (EX1601 de la FT-891)
                 if (r.length() < largo) continue;
@@ -4251,6 +4255,19 @@ public class ControlEmisora {
         if (!modoEsSsb() && !modoSinAncho()) return "Los mensajes de voz son para fonía (LSB, USB, AM o FM)";
         return null;
     }
+    // ---- 2.55: grabar los mensajes de voz desde aquí. Solo la FT-891: es la que lo ha pedido y la que se puede probar
+    boolean grabaMensajes() { return panelEs891; }
+    /** Por qué no se puede grabar ahora, o null si se puede. El manual lo admite en LSB, USB y AM. */
+    String porQueNoSePuedeGrabar() {
+        if (!app.catConectado) return "Primero pulsa «Conectar CAT»";
+        if (!panelEs891) return "Con esta emisora, los mensajes se graban en ella";
+        if (emisoraTransmitiendo || txPedidoSend || txDigitales) return "La emisora está transmitiendo";
+        if (enDatos() || !modoEsSsb() && !"AM".equals(modoActualCtrl)) return "Pon la emisora en LSB, USB o AM para grabar";
+        return null;
+    }
+    void grabarMensaje(int n) { ordenDirecta("Grabar mensaje de voz CH " + n, "LM0" + n + ";"); }
+    void preguntarGrabacion() { if (app.catConectado) enviarOrden("¿Está grabando?", rig -> rig.pregunta("LM0;")); }
+    void pararGrabacion() { if (app.catConectado) ordenDirecta("Parar la grabación", "LM00;"); }
     boolean mensajesDeVozSabidos(int n) { return "SI".equals(LibroGuardiaUI.ConfigApp.get("MENSAJES_VOZ_SABIDO", "NO")) || explicarMensajes(n); }
     long dialParaCq() { return dialHz(); }
 

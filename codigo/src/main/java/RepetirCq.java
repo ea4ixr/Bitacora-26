@@ -101,7 +101,16 @@ final class RepetirCq extends JDialog {
         JPanel abajo = new JPanel(new BorderLayout(12, 0));
         abajo.setOpaque(false);
         abajo.add(nota, BorderLayout.CENTER);
-        abajo.add(cerrar, BorderLayout.EAST);
+        if (cat.grabaMensajes()) {   // 2.55
+            JButton grabar = new JButton("Grabar…");
+            grabar.setToolTipText("Grabar en la emisora los mensajes CH 1 a CH 5");
+            grabar.addActionListener(e -> GrabarMensaje.abrir(app));
+            JPanel dos = new JPanel(new GridLayout(1, 2, 8, 0));
+            dos.setOpaque(false);
+            dos.add(grabar);
+            dos.add(cerrar);
+            abajo.add(dos, BorderLayout.EAST);
+        } else abajo.add(cerrar, BorderLayout.EAST);
         todo.add(abajo, g);
 
         setContentPane(todo);
