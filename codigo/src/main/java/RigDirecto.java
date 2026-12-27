@@ -971,7 +971,7 @@ final class RigDirecto implements RigCat {
     /** Se le ha dicho que deje de transmitir y, segundo y medio después, sigue transmitiendo. */
     boolean noSuelta() { return soltando && tx && System.currentTimeMillis() - pideSoltarMs > 1500; }
     private void soltar817() {
-        pideSoltarMs = System.currentTimeMillis();
+        pideSoltarMs = soltarMs = System.currentTimeMillis();
         soltando = true;
         cinco(0, 0, 0, 0, 0x88);
         soltarMs = System.currentTimeMillis();
