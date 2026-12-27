@@ -69,7 +69,7 @@ final class AvisoPotencia {
                     : r.seLee >= 0 ? "Leyendo a qué potencia está la <b>" + corto + "</b>" + b + "…"
                     : "No he podido leer a qué potencia está la <b>" + corto + "</b>. Mírala en la emisora, en su menú 075.")
                     + "<br><br>Desde aquí no se puede cambiar. En la emisora:<br><b>1.</b> Mantén <b>FUNC</b> un segundo.<br><b>2.</b> Gira <b>SELECT</b> hasta el <b>075</b>."
-                    + "<br><b>3.</b> Pon los vatios con la rueda grande.<br><b>4.</b> Mantén <b>FUNC</b> un segundo para guardarlo." + (w > 0 ? " Aquí se verá al momento." : "") + (uso == HABLANDO ? "" : "<br><br>Para cortar cuando quieras, el botón PARAR.")
+                    + "<br><b>3.</b> Pon los vatios con la rueda grande.<br><b>4.</b> Mantén <b>FUNC</b> un segundo para guardarlo." + (w > 0 ? " Se verá aquí." : "") + (uso == HABLANDO ? "" : "<br><br>Para cortar cuando quieras, el botón PARAR.")
                     + "<br><br><b>¿Seguro que quieres transmitir" + (w > 0 ? " a " + w + " W" : "") + "?</b></div></html>");
             texto.setPreferredSize(null);
             Dimension t = texto.getPreferredSize();
