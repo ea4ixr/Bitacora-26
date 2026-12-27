@@ -78,6 +78,10 @@ CRÉDITOS DE PIEZAS AJENAS
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 
+* Lo que tienen guardado la Yaesu FT-857 y la FT-897 (src/main/java/Memoria857.java):
+  en qué sitio va cada cosa, sacado de CHIRP (chirp/drivers/ft857.py, de Marco
+  Filippi, IZ3GME, y colaboradores), licencia GPL v3. https://chirpmyradio.com
+
 * JACOB (Java COM Bridge), para hablar con OmniRig: licencia LGPL.
 * Apache PDFBox, para los diplomas en PDF: licencia Apache 2.0.
 * SQLite JDBC (Xerial), para la base de datos: licencia Apache 2.0.
