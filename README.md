@@ -25,6 +25,18 @@ También puedes ver todas las versiones y sus novedades en [Descargas](https://g
 
 ---
 
+## ☕ Apoya el proyecto
+
+<img src="capturas/logo-bitacora26.png" width="150" alt="Logo de Bitácora 26">
+
+Bitácora 26 es gratuita y se comparte con todos los colegas. Si te ayuda en tu estación o en tu radioclub y quieres invitarme a un café, te lo agradeceré mucho: ayuda a pagar el servidor y las herramientas con las que se hace. ¡73 y buenos DX!
+
+**[☕ Invitar a un café (PayPal)](https://www.paypal.com/donate/?hosted_button_id=GGPUFZFWW58JQ)**
+
+Es un donativo voluntario, de una sola vez. No es una suscripción ni da derecho a nada a cambio.
+
+---
+
 ## ✨ Qué puede hacer
 
 ### Libro de guardia

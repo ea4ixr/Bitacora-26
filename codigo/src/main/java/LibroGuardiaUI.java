@@ -2791,22 +2791,85 @@ public class LibroGuardiaUI extends JFrame {
         firma.setForeground(new Color(130, 145, 170));
         pie.add(firma, BorderLayout.WEST);
         if (btnCerrar != null) pie.add(btnCerrar, BorderLayout.EAST);
-        // ---- Mensaje (sin donativos: Bitácora 26 es gratuita y no pide dinero) ----
+        // ---- Donativo: mensaje y botón «Donar con PayPal» (abre la página de donativos en el navegador). 2.61: vuelve, a petición de Javier ----
         JPanel donar = new JPanel(new BorderLayout(14, 0));
         donar.setBackground(TEMA_FONDO_2);
         donar.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 1, 0, TEMA_LINEA),
                 BorderFactory.createEmptyBorder(10, 24, 10, 24)));
-        JLabel txtDonar = new JLabel("<html><div style='width:480px'>" + NOMBRE_VISIBLE + " es gratuita y se "
-                + "comparte con todos los colegas. ¡73 y buenos DX!</div></html>");
+        JLabel txtDonar = new JLabel("<html><div style='width:270px'>" + NOMBRE_VISIBLE + " es gratuita y se "
+                + "comparte con todos los colegas. Si te ayuda en tu estación o en tu radioclub y quieres "
+                + "invitarme a un café, te lo agradeceré mucho. ¡73 y buenos DX!</div></html>");
         txtDonar.setFont(new Font("Arial", Font.PLAIN, 12));
         txtDonar.setForeground(TEMA_TEXTO);
+        IconoBotonDonar iconoDonar = new IconoBotonDonar();
+        JLabel btnDonar = new JLabel(iconoDonar);
+        btnDonar.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        btnDonar.setToolTipText("Abre la página de donativos de PayPal en el navegador");
+        btnDonar.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override public void mouseClicked(java.awt.event.MouseEvent e) { if (SwingUtilities.isLeftMouseButton(e)) abrirEnlace.accept(URL_DONAR); }
+            @Override public void mouseEntered(java.awt.event.MouseEvent e) { iconoDonar.encima = true; btnDonar.repaint(); }
+            @Override public void mouseExited(java.awt.event.MouseEvent e) { iconoDonar.encima = false; btnDonar.repaint(); }
+        });
+        ImageIcon logoDonar = iconoRecortado("/icono_app.png", 50);   // el logo de Bitácora 26 (Javier, 28-dic)
+        if (logoDonar != null) donar.add(new JLabel(logoDonar), BorderLayout.WEST);
         donar.add(txtDonar, BorderLayout.CENTER);
+        donar.add(btnDonar, BorderLayout.EAST);
         JPanel abajo = new JPanel(new BorderLayout());
         abajo.setOpaque(false);
         abajo.add(donar, BorderLayout.NORTH);
         abajo.add(pie, BorderLayout.SOUTH);
         raiz.add(abajo, BorderLayout.SOUTH);
         return raiz;
+    }
+
+    /** Página de donativos de PayPal de Bitácora 26 (de una sola vez, sin cuotas). */
+    static final String URL_DONAR = "https://www.paypal.com/donate/?hosted_button_id=GGPUFZFWW58JQ";
+
+    /** Botón «Donar con PayPal» dibujado por el programa: pastilla amarilla con una taza de café. */
+    static class IconoBotonDonar implements Icon {
+        boolean encima;
+        private static final int ALTO = 38;
+        private static final Font LETRA = new Font("Arial", Font.BOLD, 14);
+        private static final String TEXTO = "Donar con PayPal";
+        private int ancho() {
+            java.awt.image.BufferedImage im = new java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g = im.createGraphics();
+            int w = g.getFontMetrics(LETRA).stringWidth(TEXTO);
+            g.dispose();
+            return 46 + w + 20;
+        }
+        @Override public int getIconWidth() { return ancho(); }
+        @Override public int getIconHeight() { return ALTO; }
+        @Override public void paintIcon(Component c, Graphics g0, int x, int y) {
+            Graphics2D g = (Graphics2D) g0.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            int w = ancho() - 1, h = ALTO - 1;
+            g.setPaint(new GradientPaint(x, y, encima ? new Color(255, 214, 102) : new Color(255, 200, 70),
+                    x, y + h, encima ? new Color(245, 180, 40) : new Color(240, 170, 30)));
+            g.fill(new java.awt.geom.RoundRectangle2D.Float(x, y, w, h, h, h));
+            g.setColor(encima ? new Color(255, 255, 255, 200) : new Color(160, 110, 10));
+            g.setStroke(new BasicStroke(1.2f));
+            g.draw(new java.awt.geom.RoundRectangle2D.Float(x + 0.5f, y + 0.5f, w - 1, h - 1, h - 1, h - 1));
+            // Taza de café
+            Color azul = new Color(0, 48, 135);
+            g.setColor(azul);
+            int tx = x + 16, ty = y + 13;
+            g.fill(new java.awt.geom.RoundRectangle2D.Float(tx, ty, 16, 14, 5, 5));
+            g.setStroke(new BasicStroke(2.2f));
+            g.draw(new java.awt.geom.Arc2D.Float(tx + 12, ty + 2, 9, 9, -90, 180, java.awt.geom.Arc2D.OPEN));
+            g.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            for (int k = 0; k < 2; k++) {
+                java.awt.geom.Path2D.Float humo = new java.awt.geom.Path2D.Float();
+                humo.moveTo(tx + 5 + k * 6, ty - 2);
+                humo.curveTo(tx + 2 + k * 6, ty - 5, tx + 8 + k * 6, ty - 7, tx + 5 + k * 6, ty - 10);
+                g.draw(humo);
+            }
+            g.setFont(LETRA);
+            FontMetrics fm = g.getFontMetrics();
+            g.drawString(TEXTO, x + 46, y + (ALTO - fm.getHeight()) / 2 + fm.getAscent());
+            g.dispose();
+        }
     }
 
     // ===================== ACTUALIZACIONES AUTOMÁTICAS (desde GitHub) =====================
