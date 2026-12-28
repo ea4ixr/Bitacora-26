@@ -2630,7 +2630,7 @@ public class ControlEmisora {
             ultimaPotencia = (int) Math.round(w);
             ultimaPotenciaMs = System.currentTimeMillis();
             if (sl == null || recienUsado(sl)) return;
-            ponerDesdeEmisora(() -> {
+            ponerDesdeEmisora(sl, () -> {
                 int min = cab == 2 ? 5 : 1, max = cab == 2 ? 100 : 10;
                 if (sl.getMinimum() != min || sl.getMaximum() != max) { sl.setMinimum(min); sl.setMaximum(max); }
                 sl.setValue(Math.max(min, Math.min(max, (int) Math.round(w))));
@@ -2744,7 +2744,7 @@ public class ControlEmisora {
             if (d.length() != cifras || recienUsado(t)) return;
             int nivel = Integer.parseInt(d);
             if (nivel > 0) nivelFtx1[cual][enVfoB() ? 1 : 0] = Math.min(10, nivel);
-            ponerDesdeEmisora(() -> t.setSelected(nivel > 0));
+            ponerDesdeEmisora(t, () -> t.setSelected(nivel > 0));
         });
         return t;
     }
@@ -2790,7 +2790,7 @@ public class ControlEmisora {
         JToggleButton pre = botonFuncion("PRE", "PA01;", "PA00;", "Preamplificador ON/OFF (IPO = apagado)");
         lectoresEmisora.put("PA0", carga -> {   // en HF puede estar en AMP 1 o AMP 2: los dos son «encendido»
             if (carga.isEmpty() || recienUsado(pre)) return;
-            ponerDesdeEmisora(() -> pre.setSelected(carga.charAt(0) != '0'));
+            ponerDesdeEmisora(pre, () -> pre.setSelected(carga.charAt(0) != '0'));
         });
         funciones.add(pre);
         funciones.add(botonNivelFtx1("NB", "NL", 0, 3, "Supresor de ruido (Noise Blanker)"));
@@ -2891,7 +2891,7 @@ public class ControlEmisora {
                     java.util.regex.Matcher m = java.util.regex.Pattern.compile("([+-])(\\d{1,4})").matcher(carga);
                     if (!m.find() || recienUsado(slShift)) return;
                     int v = Integer.parseInt(m.group(2)) * (m.group(1).equals("-") ? -1 : 1);
-                    ponerDesdeEmisora(() -> { slShift.setValue(Math.max(-1200, Math.min(1200, v))); slShift.putClientProperty("tocado", Boolean.TRUE); slShift.repaint(); });
+                    ponerDesdeEmisora(slShift, () -> { slShift.setValue(Math.max(-1200, Math.min(1200, v))); slShift.putClientProperty("tocado", Boolean.TRUE); slShift.repaint(); });
                 });
             }
             filtroY.add(pShift);
@@ -3091,7 +3091,7 @@ public class ControlEmisora {
             else if (c == '1' && !prSeguro && apagadoMs[0] > 0 && System.currentTimeMillis() - apagadoMs[0] > 150) { prUnoDos = true; prSeguro = true; }
             if (recienUsado(t)) return;
             boolean on = c == (prUnoDos ? '2' : '1');
-            ponerDesdeEmisora(() -> t.setSelected(on));
+            ponerDesdeEmisora(t, () -> t.setSelected(on));
         });
         botonFuncionPorTexto.put(texto, t);
         controlesSoloCat.add(t);
@@ -3601,6 +3601,12 @@ public class ControlEmisora {
             try { r.run(); } finally { actualizandoDesdeEmisora = false; }
         });
     }
+
+    /**
+     * 2.61: lo mismo, mirando otra vez al ir a ponerlo si ese mando se acaba de mover en el programa (a mano o con un ajuste de un toque).
+     * Si la respuesta llegaba en ese mismo instante, el mando volvía al valor de antes y ese era el que se le mandaba a la emisora.
+     */
+    private void ponerDesdeEmisora(JComponent mando, Runnable r) { ponerDesdeEmisora(() -> { if (!recienUsado(mando)) r.run(); }); }
 
     /** Recibe los avisos de OmniRig. JACOB llama a este método cuando llega una respuesta de la emisora. */
     public class ReceptorOmniRig {
@@ -4153,7 +4159,7 @@ public class ControlEmisora {
             if (recienUsado(sl)) return;
             Integer v = leer.apply(carga);
             if (v == null) return;
-            ponerDesdeEmisora(() -> {
+            ponerDesdeEmisora(sl, () -> {
                 sl.setValue(Math.max(sl.getMinimum(), Math.min(sl.getMaximum(), v)));
                 valor.setText(texto.apply(sl.getValue()));
                 sl.putClientProperty("tocado", Boolean.TRUE);
@@ -4563,7 +4569,7 @@ public class ControlEmisora {
             }
             if (encontrado >= 0) {
                 int fin = encontrado;
-                ponerDesdeEmisora(() -> mostrar.accept(fin));
+                ponerDesdeEmisora(b, () -> mostrar.accept(fin));
             }
         });
         controlesSoloCat.add(b);
@@ -4585,8 +4591,8 @@ public class ControlEmisora {
         lectoresEmisora.put(prefijo, carga -> {
             if (recienUsado(t)) return;
             String respuesta = prefijo + carga + ";";
-            if (respuesta.equals(ordenOn)) ponerDesdeEmisora(() -> t.setSelected(true));
-            else if (respuesta.equals(ordenOff)) ponerDesdeEmisora(() -> t.setSelected(false));
+            if (respuesta.equals(ordenOn)) ponerDesdeEmisora(t, () -> t.setSelected(true));
+            else if (respuesta.equals(ordenOff)) ponerDesdeEmisora(t, () -> t.setSelected(false));
         });
         botonFuncionPorTexto.put(texto, t);
         controlesSoloCat.add(t);
@@ -4689,7 +4695,7 @@ public class ControlEmisora {
                     for (int k = 1; k < vals.length; k++) if (Math.abs(vals[k] - hz) < Math.abs(vals[mejor] - hz)) mejor = k;
                     fin = mejor;
                 }
-                ponerDesdeEmisora(() -> {
+                ponerDesdeEmisora(sl, () -> {
                     sl.setValue(fin);
                     sl.putClientProperty("tocado", Boolean.TRUE);
                     valor.setText(esLo ? hzTexto(vals[fin]) : textoShift(vals[fin]));
@@ -4708,7 +4714,7 @@ public class ControlEmisora {
                 int[] vals = esLo ? valoresLo : valoresHi;
                 if (d.isEmpty() || recienUsado(sl) || "CW".equals(modoActualCtrl) || vals.length == 0) return;
                 int fin = Math.max(0, Math.min(vals.length - 1, Integer.parseInt(d)));
-                ponerDesdeEmisora(() -> {
+                ponerDesdeEmisora(sl, () -> {
                     sl.setValue(fin);
                     sl.putClientProperty("tocado", Boolean.TRUE);
                     valor.setText(hzTexto(vals[fin]));
@@ -4722,7 +4728,7 @@ public class ControlEmisora {
                 int mejor = 0;
                 for (int k = 1; k < valoresLo.length; k++) if (Math.abs(valoresLo[k] - hz) < Math.abs(valoresLo[mejor] - hz)) mejor = k;
                 int fin = mejor;
-                ponerDesdeEmisora(() -> {
+                ponerDesdeEmisora(sl, () -> {
                     sl.setValue(fin);
                     sl.putClientProperty("tocado", Boolean.TRUE);
                     valor.setText(hzTexto(valoresLo[fin]));
@@ -4742,7 +4748,7 @@ public class ControlEmisora {
             int mejor = 0;
             for (int k = 1; k < vals.length; k++) if (Math.abs(vals[k] - hz) < Math.abs(vals[mejor] - hz)) mejor = k;
             int fin = mejor;
-            ponerDesdeEmisora(() -> {
+            ponerDesdeEmisora(sl, () -> {
                 sl.setValue(fin);
                 sl.putClientProperty("tocado", Boolean.TRUE);
                 valor.setText(hzTexto(vals[fin]));
@@ -4805,7 +4811,7 @@ public class ControlEmisora {
                     String d = carga.replaceAll("[^0-9]", "");
                     if (d.length() < 3 || de50 != potencia891En50 || recienUsado(sl)) return;
                     int v = Integer.parseInt(d.substring(0, 3));
-                    ponerDesdeEmisora(() -> {
+                    ponerDesdeEmisora(sl, () -> {
                         sl.setValue(Math.max(sl.getMinimum(), Math.min(sl.getMaximum(), v)));
                         valor.setText(sl.getValue() + " W");
                         sl.putClientProperty("tocado", Boolean.TRUE);
@@ -5616,7 +5622,7 @@ public class ControlEmisora {
             lectoresEmisora.put("ST", carga -> {
                 if (tgSplit == null || recienUsado(tgSplit) || carga.isEmpty()) return;
                 boolean on = carga.charAt(0) != '0';
-                ponerDesdeEmisora(() -> tgSplit.setSelected(on));
+                ponerDesdeEmisora(tgSplit, () -> tgSplit.setSelected(on));
             });
             lectoresEmisora.put("FA", this::respuestaFaFt891);
             lectoresEmisora.put("CF0", carga -> {
@@ -5629,7 +5635,7 @@ public class ControlEmisora {
             JToggleButton t = botonFuncionPorTexto.get("TUNER");
             if (t == null || recienUsado(t) || carga.length() < 2) return;
             boolean enLinea = carga.charAt(1) == '1';
-            ponerDesdeEmisora(() -> t.setSelected(enLinea));
+            ponerDesdeEmisora(t, () -> t.setSelected(enLinea));
         });
 
         // El S-meter y la ROE ya no se muestran (se quitaron para que los mandos vayan más ágiles)
