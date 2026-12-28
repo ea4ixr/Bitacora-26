@@ -392,7 +392,10 @@ final class RigDirecto implements RigCat {
         switch (pf.fam) {
             case KENWOOD -> {
                 r.escribir(";");                   // tira lo que la emisora tenga a medias
-                if (pf.ai0) r.escribir("AI0;");   // que no mande avisos por su cuenta (solo contesta)
+                if (AVISOS && avisaKenwood(modelo) && baudios >= 19200) {   // 2.62: que diga ella cada mando y cada tecla que se toca
+                    r.avisando = true;
+                    r.escribir("AI2;");
+                } else if (pf.ai0) r.escribir("AI0;");   // que no mande avisos por su cuenta (solo contesta)
             }
             case YAESU -> {
                 r.escribir(";");
@@ -859,6 +862,7 @@ final class RigDirecto implements RigCat {
                         if (pf.txPorTq && v % 2 == 0) escribir("TQ;");
                         // 2.25: con split, las dos frecuencias. 2.46: y sin split, de vez en cuando, para ver el otro VFO
                         if (split ? v % 2 == 1 : !tx && v % 6 == 3) escribir("FA;FB;");
+                        if (avisando && v % 40 == 7) escribir("AI;");   // 2.62: por si se ha apagado y encendido (al apagarla deja de avisar)
                         Thread.sleep(pausaSondeo());   // 2.47: antes, siempre 250
                     }
                 }
@@ -1227,6 +1231,12 @@ final class RigDirecto implements RigCat {
             if (yaesu && r.startsWith("OI")) { leerOi(r); continue; }   // 2.46
             if (yaesu && r.startsWith("AI")) { if (avisando && r.equals("AI0;")) escribir("AI1;"); continue; }   // 2.47
             if (yaesu && r.length() == 4 && r.startsWith("TX")) tx = r.charAt(2) != '0';
+            if (avisando && !yaesu) {   // 2.62: los avisos de la TS-870 (lo que no se le ha preguntado)
+                if (r.startsWith("AI")) { if (r.equals("AI0;")) escribir("AI2;"); continue; }
+                if (r.equals("TX;")) tx = true;
+                else if (r.equals("RX;")) tx = false;
+                else if (r.length() == 4 && avisoDeEstado(r)) pedirEstado();      // el modo, el VFO, el SPLIT, el RIT o el XIT: el estado entero, ya
+            }
             if (barriendo) medidaDelBarrido(r);   // 2.49
             if (pf.txPorTq && r.length() == 4 && r.startsWith("TQ")) { tx = r.charAt(2) == '1'; continue; }
             if (yaesu && pf.sondeoSplit && r.length() == 4) {
@@ -1303,6 +1313,7 @@ final class RigDirecto implements RigCat {
         String agc = null;
         int fallos = 0;
         try {
+            if (avisando && !yaesu) escribir("AI0;");   // 2.62: la TS-870 dice sola la señal: sin avisos, para que ninguna medida sea de la frecuencia de antes
             Thread.sleep(120);      // que acabe de contestar a lo de antes
             if (yaesu) agc = agcRapido();
             for (int i = 0; i < lista.length; i++) {
@@ -1328,6 +1339,7 @@ final class RigDirecto implements RigCat {
 
     private void volver(long hz, String agc) throws InterruptedException {
         for (int k = 0; k < 2; k++) { irPara(hz); Thread.sleep(40); }      // dos veces: que no se quede en otra
+        if (avisando && !yaesu) escribir("AI2;");   // 2.62
         if (agc != null) escribir(agc);
         if (!binario) escribir(yaesu ? "IF;TX;" : "IF;");
         Thread.sleep(60);
@@ -1383,6 +1395,18 @@ final class RigDirecto implements RigCat {
     /** Yaesu modernas que avisan solas de lo que cambia (orden AI1 de sus manuales): se ve la frecuencia en cuanto se mueve el dial. */
     static boolean avisaSola(String m) {
         return m != null && (m.contains("FT-891") || m.contains("991") || m.contains("FT-710") || m.contains("FTDX10"));   // FTDX10 incluye FTDX101
+    }
+
+    /** 2.62: Kenwood TS-870 (orden AI2, comprobada con la de Javier el 28-dic-2026): avisa de cada mando y de cada tecla que se toca, y también de la señal. */
+    static boolean avisaKenwood(String m) { return m != null && m.contains("TS-870"); }
+
+    /** ¿Ha cambiado de verdad? También se le pregunta por estas cosas de vez en cuando (y «FR0;» o «MD1;» llegan entonces sin que haya cambiado nada). */
+    private final java.util.Map<String, Character> ultimoEstado = new java.util.concurrent.ConcurrentHashMap<>();
+    private boolean avisoDeEstado(String r) {
+        String k = r.substring(0, 2);
+        if (!java.util.Set.of("MD", "FR", "FT", "RT", "XT").contains(k)) return false;
+        Character antes = ultimoEstado.put(k, r.charAt(2));
+        return antes == null || antes != r.charAt(2);
     }
 
     private volatile boolean avisando = false;
