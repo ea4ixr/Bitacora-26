@@ -3572,6 +3572,23 @@ public class ControlEmisora {
     /** Órdenes de los mandos (AF, PWR, filtros...): se preguntan más a menudo que las teclas. */
     private final java.util.Set<String> prefijosMandos = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+    // 2.61 (TS-870 con conexión directa): el mando que se está girando en la emisora se pregunta más a menudo, para que su barra lo siga
+    private volatile String mandoGirado = "", mandoSinContestar = "";   // el que se gira, y el último preguntado que aún no ha contestado
+    private volatile long mandoGiradoMs = 0;
+    private final Map<String, int[]> ultimosMandos = new java.util.concurrent.ConcurrentHashMap<>();   // sus dos últimos números
+
+    private void mirarGiro(String r) {
+        if (r.length() < 4) return;
+        String pf = r.substring(0, 2);
+        if (pf.equals(mandoSinContestar)) mandoSinContestar = "";
+        String d = prefijosMandos.contains(pf) ? r.replaceAll("[^0-9]", "") : "";
+        if (d.isEmpty() || d.length() > 9) return;
+        int v = Integer.parseInt(d);
+        int[] u = ultimosMandos.computeIfAbsent(pf, k -> new int[]{v, v});
+        if (Math.abs(v - u[0]) > 1 && Math.abs(v - u[1]) > 1) { mandoGirado = pf; mandoGiradoMs = System.currentTimeMillis(); }   // un temblor (A, B, A…) no es girar
+        if (v != u[0]) { u[1] = u[0]; u[0] = v; }
+    }
+
     /** Si el usuario acaba de tocar un mando, durante 3 segundos no se le pisa con lo que dice la emisora. */
     private static boolean recienUsado(JComponent c) {
         Object t = c.getClientProperty("usadoMs");
@@ -3737,9 +3754,13 @@ public class ControlEmisora {
                 RigCat rig;
                 if (directo != null) {
                     // Conexión directa: las respuestas llegan del puerto, sin OmniRig
+                    boolean es870 = tipoMedidores(emisoraActiva()) == 2;   // 2.61
+                    mandoGirado = mandoSinContestar = "";
+                    ultimosMandos.clear();
                     directo.alResponder(r -> {
                         registroCatTrafico("Directa -> " + r);
                         consultasPendientes = 0;
+                        if (es870) mirarGiro(r);
                         procesarRespuestaEmisora(r);
                     });
                     rig = directo;
@@ -3767,7 +3788,7 @@ public class ControlEmisora {
                 // cola: le tocaba cada varios segundos, y al transmitir no se preguntaba nada; por eso iba a tirones)
                 final int tipoMed = directo == null ? 0 : tipoMedidores(emisoraActiva());
                 final int cadaMed = directo != null && emisoraActiva() != null && emisoraActiva().baudios >= 19200 ? 70 : 110;
-                long ultimoMedidor = 0, ultimoTono = 0, esperaMax = 1500;
+                long ultimoMedidor = 0, ultimoTono = 0, esperaMax = 1500, ultimoMando = 0;
                 int turnoMed = 0, sinVoltaje = 0, turnoTono = 0;
                 boolean voltaje = directo != null && daVoltaje(emisoraActiva()), pedidoVoltaje = false;   // 2.47
                 boolean tx = false;
@@ -3872,12 +3893,18 @@ public class ControlEmisora {
                     }
                     // Los mandos (AF, RF, PWR...) solo se leen mientras se ve la pestaña de la emisora. Y con la cascada
                     // abierta, despacio: si no, el cable va lleno y OmniRig tarda en leer la frecuencia (la cascada iba a tirones).
+                    // 2.61 (Javier): donde los medidores tienen su turno (TS-870 y Yaesu con conexión directa), los mandos llevan su propio
+                    // reloj. Antes se miraba «ultimoEnvio», que los medidores ponen al día cada 140-220 ms: con la cascada abierta no pasaba
+                    // nunca el medio segundo y, al girar un mando o pulsar una tecla en la emisora, en el programa no cambiaba nada.
                     boolean seVenMandos = panelEmisoraActual != null && (panelEmisoraActual.isShowing() || mandosHacenFalta);
                     boolean conCascada = panelCascada != null && panelCascada.isShowing();
                     boolean tocaTono = (preguntarTono || quiereBkIn) && !tx && ahora - ultimoTono > (quiereBkIn ? 1200 : 5000);   // 2.49: en CW, el PITCH, para que la línea roja caiga en la señal
                     if (consultaExtra == null && !tx && !tocaTono) {
                         if (!seVenMandos) { Thread.sleep(tipoMed > 0 ? 10 : 200); continue; }
-                        if (conCascada && ahora - ultimoEnvio < 500) { Thread.sleep(20); continue; }
+                        long desdeMando = ahora - ultimoMando;
+                        boolean aunNo = tipoMed == 2 ? desdeMando < 100 || !mandoSinContestar.isEmpty() && desdeMando < 400
+                                : tipoMed == 0 && conCascada && ahora - ultimoEnvio < 500;
+                        if (aunNo) { Thread.sleep(tipoMed > 0 ? 5 : 20); continue; }
                     }
                     String orden;
                     String extra = consultaExtra;
@@ -3904,9 +3931,27 @@ public class ControlEmisora {
                         java.util.Collections.sort(mandos);
                         java.util.Collections.sort(resto);
                         if (!panelYaesuGen) resto.add(panelEs891 ? "MS" : "RM");   // qué medidor tiene elegido la emisora (botón METER)
-                        if (fase != 3 && !mandos.isEmpty()) orden = mandos.get(idxMandos++ % mandos.size()) + ";";
+                        if (tipoMed == 2 && !mandos.isEmpty()) {   // 2.61: TS-870: un mando y una tecla en cada turno; y mientras se gira un mando, ese en vez de la tecla (una vez sí y otra no)
+                            String segundo = turno % 2 == 0 && ahora - mandoGiradoMs < 1500 && mandos.contains(mandoGirado) ? mandoGirado : resto.get(idxResto++ % resto.size());
+                            mandoSinContestar = segundo;
+                            orden = mandos.get(idxMandos++ % mandos.size()) + ";" + segundo + ";";
+                        }
+                        else if (fase != 3 && !mandos.isEmpty()) orden = mandos.get(idxMandos++ % mandos.size()) + ";";
                         else orden = resto.get(idxResto++ % resto.size()) + ";";
-                        if (mandosHacenFalta) mandosLeidos.add(orden.substring(0, orden.length() - 1));
+                        if (mandosHacenFalta) mandosLeidos.addAll(java.util.Arrays.asList(orden.split(";")));
+                        if (tipoMed > 0) {
+                            if (!app.catConectado || miSesion != sesionCat) break;   // ya se ha cambiado de emisora
+                            ultimoMando = ahora;
+                            esperaMax = 400;   // si a un mando no contesta, los medidores no se quedan parados
+                            if (tipoMed == 2 || conCascada) {   // sin frenar la lectura de la frecuencia (el dial y la cascada)
+                                consultasPendientes = 1;
+                                ultimoEnvio = ahora;
+                                orden = ordenFtx1(orden);
+                                registroCatTrafico("Rig " + numeroRig + " <- " + orden);
+                                try { directo.preguntaMedidor(orden); } catch (Exception ex) { registroCat("ERROR al preguntar " + orden + ": " + ex.getMessage()); }
+                                continue;
+                            }
+                        }
                     }
                     if (!app.catConectado || miSesion != sesionCat) break;   // ya se ha cambiado de emisora
                     consultasPendientes = 1;
