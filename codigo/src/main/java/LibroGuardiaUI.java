@@ -2791,12 +2791,23 @@ public class LibroGuardiaUI extends JFrame {
         firma.setForeground(new Color(130, 145, 170));
         pie.add(firma, BorderLayout.WEST);
         if (btnCerrar != null) pie.add(btnCerrar, BorderLayout.EAST);
-        // ---- Donativo: mensaje y botón «Donar con PayPal» (abre la página de donativos en el navegador). 2.61: vuelve, a petición de Javier ----
+        JPanel donar = franjaDonativo(abrirEnlace, 270);   // 2.61: vuelve, a petición de Javier
+        JPanel abajo = new JPanel(new BorderLayout());
+        abajo.setOpaque(false);
+        abajo.add(donar, BorderLayout.NORTH);
+        abajo.add(pie, BorderLayout.SOUTH);
+        raiz.add(abajo, BorderLayout.SOUTH);
+        return raiz;
+    }
+
+    /** 2.62: el donativo: el logo, el mensaje y el botón «Donar con PayPal», que abre su página en el navegador. Sale en «Información de la
+     *  aplicación» y abajo del todo en la ventana de cada actualización (Javier, 28-dic: «para que al menos sea visible en cada actualización»). */
+    static JPanel franjaDonativo(java.util.function.Consumer<String> abrirEnlace, int anchoTexto) {
         JPanel donar = new JPanel(new BorderLayout(14, 0));
         donar.setBackground(TEMA_FONDO_2);
         donar.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 1, 0, TEMA_LINEA),
                 BorderFactory.createEmptyBorder(10, 24, 10, 24)));
-        JLabel txtDonar = new JLabel("<html><div style='width:270px'>" + NOMBRE_VISIBLE + " es gratuita y se "
+        JLabel txtDonar = new JLabel("<html><div style='width:" + anchoTexto + "px'>" + NOMBRE_VISIBLE + " es gratuita y se "
                 + "comparte con todos los colegas. Si te ayuda en tu estación o en tu radioclub y quieres "
                 + "invitarme a un café, te lo agradeceré mucho. ¡73 y buenos DX!</div></html>");
         txtDonar.setFont(new Font("Arial", Font.PLAIN, 12));
@@ -2814,12 +2825,7 @@ public class LibroGuardiaUI extends JFrame {
         if (logoDonar != null) donar.add(new JLabel(logoDonar), BorderLayout.WEST);
         donar.add(txtDonar, BorderLayout.CENTER);
         donar.add(btnDonar, BorderLayout.EAST);
-        JPanel abajo = new JPanel(new BorderLayout());
-        abajo.setOpaque(false);
-        abajo.add(donar, BorderLayout.NORTH);
-        abajo.add(pie, BorderLayout.SOUTH);
-        raiz.add(abajo, BorderLayout.SOUTH);
-        return raiz;
+        return donar;
     }
 
     /** Página de donativos de PayPal de Bitácora 26 (de una sola vez, sin cuotas). */
@@ -2887,7 +2893,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.61";
+    static final String VERSION_APP = "2.62";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -3232,6 +3238,32 @@ public class LibroGuardiaUI extends JFrame {
 
     private void preguntarActualizar(VersionNueva nueva) { preguntarActualizar(nueva, null); }
 
+    /** 2.62: una pregunta con sus botones y, debajo de ellos, abajo del todo, la franja del donativo. Devuelve el número del botón, o -1 si se cierra con la X. */
+    static int preguntarConDonativo(Component padre, JComponent panel, String titulo, int tipo, Object[] opciones, java.util.function.Consumer<String> abrirEnlace) {
+        JOptionPane op = new JOptionPane(panel, tipo, JOptionPane.YES_NO_OPTION, null, opciones, opciones[0]);
+        JDialog d = op.createDialog(padre, titulo);
+        JPanel donar = franjaDonativo(abrirEnlace, 270);
+        EstiloB26.noTocar(donar);   // tiene sus propios colores
+        d.getContentPane().add(donar, BorderLayout.SOUTH);
+        d.pack();
+        d.setLocationRelativeTo(padre);
+        d.setVisible(true);
+        d.dispose();
+        return java.util.Arrays.asList(opciones).indexOf(op.getValue());
+    }
+
+    static final String LINEA_DONATIVO = "¿Te ayuda Bitácora 26?";
+
+    /** Las novedades, sin la línea del donativo: es para las versiones anteriores a la 2.62, que no llevan la franja. */
+    static String notasParaVer(String notas) {
+        return notas.lines().filter(l -> !l.startsWith(LINEA_DONATIVO)).collect(java.util.stream.Collectors.joining("\n")).replaceAll("\n{3,}", "\n\n").trim();
+    }
+
+    private static void abrirEnElNavegador(String url) {
+        try { Desktop.getDesktop().browse(new URI(url)); }
+        catch (Exception ex) { JOptionPane.showMessageDialog(null, "No se pudo abrir el navegador.\nDirección: " + url, "Enlace", JOptionPane.WARNING_MESSAGE); }
+    }
+
     /** @param minima si no es null, la actualización es obligatoria: «Salir» en vez de «Ahora no», y la ventana no se cierra con la X. */
     private void preguntarActualizar(VersionNueva nueva, String minima) {
         boolean obligatoria = minima != null;
@@ -3247,7 +3279,7 @@ public class LibroGuardiaUI extends JFrame {
                 + "Versión nueva: <b>" + nueva.version() + "</b></html>");
         panel.add(arriba, BorderLayout.NORTH);
         if (!nueva.notas().isEmpty()) {
-            JTextArea notas = new JTextArea(nueva.notas(), 8, 46);
+            JTextArea notas = new JTextArea(notasParaVer(nueva.notas()), 8, 46);
             notas.setEditable(false);
             notas.setLineWrap(true);
             notas.setWrapStyleWord(true);
@@ -3274,8 +3306,8 @@ public class LibroGuardiaUI extends JFrame {
         panel.add(abajo, BorderLayout.SOUTH);
         Object[] opciones = {"Actualizar ahora", obligatoria ? "Salir" : "Ahora no"};
         while (true) {
-            int r = JOptionPane.showOptionDialog(this, panel, obligatoria ? "Actualización obligatoria" : "Actualización disponible",
-                    JOptionPane.YES_NO_OPTION, obligatoria ? JOptionPane.WARNING_MESSAGE : JOptionPane.QUESTION_MESSAGE, null, opciones, opciones[0]);
+            int r = preguntarConDonativo(this, panel, obligatoria ? "Actualización obligatoria" : "Actualización disponible",
+                    obligatoria ? JOptionPane.WARNING_MESSAGE : JOptionPane.QUESTION_MESSAGE, opciones, LibroGuardiaUI::abrirEnElNavegador);
             if (obligatoria && r == 1) System.exit(0);   // «Salir»: sin actualizar no se usa
             if (obligatoria && r != 0) continue;          // la X no la cierra
             if (r != 0) return;
