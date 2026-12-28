@@ -61,9 +61,11 @@ final class RepetirCq extends JDialog {
         g.weightx = 1;
         int canal = Math.min(canal(), canales);
 
-        String[] ch = new String[canales];
-        for (int i = 0; i < canales; i++) ch[i] = "CH " + (i + 1);
+        // 2.59: siempre cinco botones, aunque la emisora solo guarde cuatro mensajes: la ventana y los botones miden lo mismo en las dos opciones de VOZ
+        String[] ch = new String[5];
+        for (int i = 0; i < ch.length; i++) ch[i] = "CH " + (i + 1);
         todo.add(fila("Mensaje", ch, canal - 1, bCanales, i -> { LibroGuardiaUI.ConfigApp.put("CQ_CANAL", "" + (i + 1)); duraMs = 5000; }), g);
+        for (int i = canales; i < bCanales.size(); i++) { bCanales.get(i).setEnabled(false); bCanales.get(i).setToolTipText("Tu emisora solo guarda " + canales + " mensajes"); }
         String[] pa = new String[PAUSAS.length];
         int cual = 1;
         for (int i = 0; i < pa.length; i++) { pa[i] = PAUSAS[i] + " s"; if (PAUSAS[i] == pausa()) cual = i; }
@@ -110,8 +112,10 @@ final class RepetirCq extends JDialog {
         JPanel abajo = new JPanel(new BorderLayout(12, 0));
         abajo.setOpaque(false);
         abajo.add(nota, BorderLayout.CENTER);
-        if (cat.grabaMensajes() || cat.vozDelPc()) {   // 2.55; 2.58: en la FT-857 y la 897, con el micro del ordenador
+        boolean seGraba = cat.grabaMensajes() || cat.vozDelPc();   // 2.55; 2.58: en la FT-857 y la 897, con el micro del ordenador
+        if (seGraba || cat.vozEnLaEmisora()) {
             JButton grabar = new JButton("Grabar…");
+            grabar.setVisible(seGraba);      // 2.59: si aquí no se graba, su hueco se queda: la ventana no cambia de ancho
             grabar.setToolTipText(cat.vozDelPc() ? "Grabar tu voz en el ordenador: CH 1 a CH 5" : "Grabar en la emisora los mensajes CH 1 a CH 5");
             grabar.addActionListener(e -> { if (cat.vozDelPc()) VozPc.abrir(app); else GrabarMensaje.abrir(app); });
             JPanel dos = new JPanel(new GridLayout(1, 2, 8, 0));
@@ -162,7 +166,8 @@ final class RepetirCq extends JDialog {
             JToggleButton b = new JToggleButton(textos[i], i == elegido);
             b.setUI(new ControlEmisora.BotonEmisoraUI());
             b.setFont(new Font("Arial", Font.BOLD, 14));
-            b.setPreferredSize(new Dimension(80, 38));
+            b.setMargin(new Insets(2, 4, 2, 4));
+            b.setPreferredSize(new Dimension(Math.max(80, b.getFontMetrics(b.getFont()).stringWidth(textos[i]) + 40), 38));      // 2.59: que quepa el texto entero
             b.setFocusable(false);
             b.addActionListener(e -> { parar("Parado", false); alElegir.accept(n); linea.repaint(); });
             g.add(b);
