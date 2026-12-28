@@ -3466,7 +3466,7 @@ class VentanaDigitales extends JFrame {
     }
 
     private static JLabel nota(String t) {
-        JLabel l = lbl("<html><div style='width:330px'><span style='color:#8fa6c8'>" + t + "</span></div></html>", f(Font.PLAIN, 12), TEXTO);
+        JLabel l = lbl("<html><div style='width:300px'><span style='color:#8fa6c8'>" + t + "</span></div></html>", f(Font.PLAIN, 12), TEXTO);
         l.setAlignmentX(0);
         return l;
     }
