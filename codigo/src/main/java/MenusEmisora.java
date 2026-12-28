@@ -399,6 +399,9 @@ final class MenusEmisora {
     private static final Tabla T891 = new Tabla("Yaesu FT-891", FT891, 4, GRUPOS_891, true, "1801", 16, "1607,0506", "Los menús 17-01 (RESET) y 18 no se cambian desde aquí.");
     private static final Tabla T870 = new Tabla("Kenwood TS-870", TS870, 3, GRUPOS_870, false, "000", 4, "029,031", null);
 
+    /** 2.62: el subtono número n de las Kenwood («88,5» es el 8), o «» si no lo hay. */
+    static String subtono(int n) { return n < 1 || n > Menu.SUBTONOS.length ? "" : Menu.SUBTONOS[n - 1].replace(" Hz", ""); }
+
     /** La tabla de ese modelo, o null si aún no la tenemos (cada modelo numera los menús a su manera). */
     static Tabla tablaDe(String modelo) { return modelo == null ? null : modelo.contains("FT-891") ? T891 : modelo.contains("TS-870") ? T870 : null; }
     static boolean tiene(String modelo) { return tablaDe(modelo) != null; }

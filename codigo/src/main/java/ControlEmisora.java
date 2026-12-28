@@ -3313,6 +3313,7 @@ public class ControlEmisora {
 
     /** 2.49: los menús de la emisora (FT-891): lo que tiene puesto y lo que falta por preguntar. La ventana es VentanaMenus. */
     final MenusEmisora menus = new MenusEmisora();
+    final Memorias870 memorias870 = new Memorias870();   // 2.62
 
     /** 2.49: cambia un menú (orden EX). «despues» corre en cuanto ha salido por el cable, para volver a leerlo. */
     void ordenMenu(String descripcion, String orden, Runnable despues) {
@@ -3663,6 +3664,7 @@ public class ControlEmisora {
             String carga = r.substring(2);
             if (prefijo.equals("AC")) { ultimoAc = carga; ultimoAcMs = System.currentTimeMillis(); }   // 2.04: ACOPLAR
             if (prefijo.equals("EX")) menus.llega(r);   // 2.49
+            if (prefijo.equals("MR")) { memorias870.llega(r); continue; }   // 2.62
             if (prefijo.equals("BI") && carga.matches("[01]")) { bkIn = carga.charAt(0) - '0'; bkInMs = System.currentTimeMillis(); }   // 2.52
             java.util.List<String> poner = filtrosBanda.llega(r);   // 2.49: filtros de cada banda
             if (poner != null) for (String o : poner) { registroCat("Filtros de la banda: " + o); ordenesCat.add(rig -> rig.orden(o)); }
@@ -3777,6 +3779,7 @@ public class ControlEmisora {
                 }
                 trafico = 0;
                 menus.olvidar(emisoraActiva() == null ? "" : emisoraActiva().modelo);   // 2.49: conexión nueva: los menús se vuelven a leer
+                memorias870.olvidar();   // 2.62
                 filtrosBanda.empezar(emisoraActiva());
                 String tipo = "?", estado = "?";
                 try { tipo = rig.getTexto("RigType"); } catch (Exception ignored) { }
@@ -3890,9 +3893,11 @@ public class ControlEmisora {
                         continue;
                     }
                     String pm = tx ? null : menus.siguiente(directo == null ? 1 : 4, ahora);   // 2.49: con su ventana abierta, los menús (en tandas de 4)
+                    if (pm == null && !tx) pm = memorias870.siguiente(directo == null ? 1 : 4, ahora);   // 2.62: con su ventana abierta, las memorias de la TS-870
                     if (pm != null) {
                         consultasPendientes = 1;
                         ultimoEnvio = ahora;
+                        if (tipoMed == 2) esperaMax = 400;   // 2.62: si una no contesta, los medidores no se quedan parados
                         registroCatTrafico("Rig " + numeroRig + " <- " + pm);
                         consultarEmisora(rig, pm);
                         continue;
@@ -4216,6 +4221,12 @@ public class ControlEmisora {
                 leido[0] = true;
             });
         });
+        lectoresEmisora.put("CG", carga -> {   // 2.62: el mando CAR avisa con CG, que es el mismo número que la salida de PL
+            String d = carga.replaceAll("[^0-9]", "");
+            if (d.length() != 3 || recienUsado(out)) return;
+            int v = Math.min(255, Integer.parseInt(d));
+            ponerDesdeEmisora(out, () -> { out.setValue(v); vOut.setText(pct.apply(v)); out.putClientProperty("tocado", Boolean.TRUE); out.repaint(); });
+        });
         return new JPanel[]{filaMando(new JLabel("P.IN"), in, vIn), filaMando(new JLabel("P.OUT"), out, vOut)};   // nombres cortos: caben en el hueco del nombre
     }
 
@@ -4242,11 +4253,13 @@ public class ControlEmisora {
     private JButton btnRepetirCq, btnPausaCq;
 
     /** Debajo de los mensajes de voz: REPETIR CQ y su pausa y, si tenemos los de su modelo, los menús de la emisora. */
-    JPanel filaExtras(boolean voz, JButton otro) {
-        JPanel f = new JPanel(new GridBagLayout());
-        f.setOpaque(false);
+    JPanel filaExtras(boolean voz, JButton otro) { return filaExtras(voz, otro, null); }
+
+    /** @param canales los CH, delante de REPETIR CQ (2.62, TS-870: sus menús van en otra fila); null = no van aquí */
+    private JPanel filaExtras(boolean voz, JButton otro, JButton[] canales) {
         java.util.List<JComponent> l = new ArrayList<>();
         java.util.List<Double> peso = new ArrayList<>();
+        if (canales != null) for (JButton b : canales) { l.add(b); peso.add(0.75); }
         if (voz) {
             vozPropia = !RigDirecto.todoModo(panelModelo);      // 2.58: los mensajes los guarda la emisora
             btnRepetirCq = botonCtrl("REPETIR CQ");
@@ -4271,13 +4284,22 @@ public class ControlEmisora {
             b.addActionListener(e -> EcualizadorMic.abrir(app));
             l.add(b); peso.add(1.35);
         }
-        if (MenusEmisora.tiene(panelModelo)) {
-            JButton b = botonCtrl("MENÚS…");
-            b.setToolTipText("Los menús de la emisora: verlos, buscarlos, cambiarlos y guardar una copia");
-            b.addActionListener(e -> VentanaMenus.abrir(app));
-            l.add(b); peso.add(1.1);
-        }
+        if (MenusEmisora.tiene(panelModelo) && canales == null) { l.add(botonMenus()); peso.add(1.1); }
         if (otro != null) { l.add(otro); peso.add(1.1); }
+        return filaDe(l, peso);
+    }
+
+    private JButton botonMenus() {
+        JButton b = botonCtrl("MENÚS…");
+        b.setToolTipText("Los menús de la emisora: verlos, buscarlos, cambiarlos y guardar una copia");
+        b.addActionListener(e -> VentanaMenus.abrir(app));
+        return b;
+    }
+
+    /** Una fila de botones, cada uno con el ancho que le toca según su peso. */
+    private JPanel filaDe(java.util.List<JComponent> l, java.util.List<Double> peso) {
+        JPanel f = new JPanel(new GridBagLayout());
+        f.setOpaque(false);
         GridBagConstraints g = new GridBagConstraints();
         g.fill = GridBagConstraints.BOTH;
         for (int i = 0; i < l.size(); i++) {
@@ -4291,6 +4313,77 @@ public class ControlEmisora {
             f.add(c, g);
         }
         return f;
+    }
+
+    // ============= 2.62: LO QUE FALTABA DEL FRONTAL DE LA TS-870 (Javier, 28-dic-2026: «si se puede controlar absolutamente todo, mejor») =============
+    /** Los mensajes de voz (CH 1 a CH 4), REPETIR CQ y su pausa. */
+    private JPanel filaVoz870() {
+        botonesMensaje = new JButton[4];
+        for (int ch = 1; ch <= 4; ch++) botonesMensaje[ch - 1] = botonMensajeTs870(ch);
+        return filaExtras(true, null, botonesMensaje);
+    }
+
+    /** Los menús, las memorias y ACOPLAR. */
+    private JPanel filaMenus870() {
+        JButton acoplar = botonAcoplar(panelModelo, "ACOPLAR  (a " + POTENCIA_ACOPLAR + " W)");
+        JPanel f = filaDe(java.util.List.of(botonMenus(), botonMemorias870(), acoplar), java.util.List.of(1.0, 1.15, 2.0));
+        acoplar.setFont(new Font("Arial", Font.BOLD, 11));
+        return f;
+    }
+
+    private JButton botonMemorias870() {
+        JButton b = botonCtrl("MEMORIAS…");
+        b.setToolTipText("Las 100 memorias de la emisora: verlas, ir a una, grabarlas y guardar una copia");
+        b.addActionListener(e -> VentanaMemorias870.abrir(app));
+        return b;
+    }
+
+    /**
+     * FULL/SEMI: en CW, cómo vuelve a recibir entre letra y letra. La emisora solo lo admite en CW y con el VOX puesto; si no, contesta «?;»
+     * (comprobado con la de Javier). Orden BI: 0 = no hay, 1 = SEMI, 2 = FULL.
+     */
+    private JButton botonFullSemi() {
+        JButton b = botonCtrl("FULL/SEMI");
+        b.setToolTipText("<html>En CW, cómo vuelve a recibir la emisora: FULL, entre letra y letra; SEMI, un poco después de acabar (D.CW).<br>Hay que estar en CW y con el VOX puesto.</html>");
+        int[] estado = {0};
+        java.util.function.IntConsumer mostrar = v -> {
+            estado[0] = v;
+            b.setText(v == 1 ? "SEMI" : v == 2 ? "FULL" : "FULL/SEMI");
+            b.setForeground(v > 0 ? VERDE_ENCENDIDO : UIManager.getColor("Button.foreground"));
+        };
+        b.addActionListener(e -> {
+            if (!emisoraConOrdenesDsp()) return;
+            if (estado[0] == 0) { avisoCtrl("FULL/SEMI: en CW y con el VOX puesto"); return; }
+            int otro = estado[0] == 1 ? 2 : 1;
+            mostrar.accept(otro);
+            b.putClientProperty("usadoMs", System.currentTimeMillis());
+            ordenDirecta(otro == 2 ? "FULL" : "SEMI", "BI" + otro + ";");
+        });
+        lectoresEmisora.put("BI", carga -> {
+            if (recienUsado(b) || !carga.matches("[012]")) return;
+            int v = carga.charAt(0) - '0';
+            ponerDesdeEmisora(b, () -> mostrar.accept(v));
+        });
+        controlesSoloCat.add(b);
+        return b;
+    }
+
+    private long megaHz = 0, megaMs = 0;
+
+    /** Como la tecla 1MHz de la emisora: la frecuencia, un megahercio arriba o abajo. */
+    private JButton botonMega(int sentido) {
+        JButton b = botonCtrl(sentido > 0 ? "+1 MHz" : "−1 MHz");
+        b.setToolTipText("La frecuencia, 1 MHz " + (sentido > 0 ? "más arriba" : "más abajo") + " (como la tecla 1MHz de la emisora)");
+        b.addActionListener(e -> {
+            long ahora = System.currentTimeMillis(), de = ahora - megaMs < 700 ? megaHz : ultimaFreqCatHz, hz = de + sentido * 1_000_000L;   // varios clics seguidos: cada uno suma
+            if (de <= 0 || emisoraTransmitiendo) return;
+            if (hz < 30_000 || hz > 30_000_000) { avisoCtrl("La emisora va de 30 kHz a 30 MHz"); return; }
+            megaHz = hz;
+            megaMs = ahora;
+            enviarOrden(b.getText(), rig -> ponerFrecuenciaEmisora(rig, (int) hz));
+        });
+        controlesSoloCat.add(b);
+        return b;
     }
 
     /** Para el ecualizador: un botón de la pestaña de los de encender y apagar (MIC EQ, PROC…). */
@@ -4428,6 +4521,23 @@ public class ControlEmisora {
         if (enDatos()) return modoCrudo == RigDirecto.PM_DIG_L ? "LSB" : "USB";
         return app.cbModo.getSelectedItem() == null ? "" : app.cbModo.getSelectedItem().toString();
     }
+
+    /** 2.62: a una memoria de la emisora: si transmite en otra frecuencia, con SPLIT; si no, sin él. */
+    void irAMemoria(long rx, int modo, long tx) {
+        irA(rx, modo);
+        boolean dos = tx > 0 && tx != rx;
+        if (!app.catConectado || !dos && !splitPuesto()) return;
+        enviarOrden(dos ? "SPLIT" : "sin SPLIT", rig -> {
+            if (dos) {
+                boolean enB = false;
+                try { int v = rig.getInt("Vfo"); enB = v == PM_VFOB || v == PM_VFOBB || v == PM_VFOBA; } catch (Exception ignored) { }
+                rig.put(enB ? "FreqA" : "FreqB", (int) tx);
+            }
+            rig.put("Split", dos ? PM_SPLITON : PM_SPLITOFF);
+        });
+    }
+    /** Dónde transmite, si está puesto el SPLIT; 0 = donde recibe. */
+    long txConSplit() { return splitPuesto() ? txSplitHz : 0; }
 
     int modoDeAhora() {
         if (app.catConectado && modoCrudo != 0 && !nombreModo(modoCrudo).isEmpty()) return modoCrudo;
@@ -5500,7 +5610,9 @@ public class ControlEmisora {
             // (registro de Javier 12-dic girando el mando DELAY de su TS-870)
             mandos.add(mandoEmisora("DELAY", "Retardo del VOX (mando DELAY de la emisora)", 150, 2700, v -> v + " ms",
                     v -> String.format("VD%04d;", v), 4));
-            JPanel hueco = new JPanel(); hueco.setOpaque(false); mandos.add(hueco);   // 11 mandos: la última fila con uno
+            // 2.62: el mismo mando DELAY lleva también el retardo de CW con SEMI (orden SD, de 50 en 50 ms)
+            mandos.add(mandoEmisora("D.CW", "Lo que tarda en volver a recibir en CW, con SEMI (mando DELAY de la emisora)", 50, 800, v -> v + " ms",
+                    v -> String.format("SD%04d;", Math.round(v / 50f) * 50), 4));
         }
         }
 
@@ -5528,6 +5640,7 @@ public class ControlEmisora {
         // Funciones (2 filas de 7)
         JPanel funciones = new JPanel(new GridLayout(0, columnasFunciones(), 3, 4));   // 2.47: en pantallas pequeñas, cinco por fila (se leen enteros)
         funciones.setOpaque(false);
+        JPanel funciones870 = null;
         if (es891) {
             // Yaesu FT-891. TUNER solo enciende o apaga el acoplador externo: NUNCA arranca la sintonía (AC002), que transmite
             funciones.add(botonCiclo(new String[]{"AGC OFF", "AGC F", "AGC M", "AGC S", "AGC AUTO"},
@@ -5603,15 +5716,20 @@ public class ControlEmisora {
                         + "Para sintonizar (que transmite) usa el botón AT TUNE de la emisora."));
         funciones.add(crearBotonMeter());
         if (ts870) {   // 2.14: el resto de teclas del frontal de la TS-870 que se pueden manejar por el cable
-            funciones.add(botonFuncion("FINE", "FS1;", "FS0;", "FINE: paso fino del dial"));
-            funciones.add(botonFuncion("F.LOCK", "LK1;", "LK0;", "F.LOCK: bloquea el dial de la emisora"));
-            funciones.add(botonFuncion("SCAN", "SC1;", "SC0;", "SCAN: búsqueda (exploración) de la emisora"));
-            botonesMensaje = new JButton[4];   // 2.49
-            for (int ch = 1; ch <= 4; ch++) funciones.add(botonesMensaje[ch - 1] = botonMensajeTs870(ch));
+            funciones870 = new JPanel(new GridLayout(0, LibroGuardiaUI.PANTALLA_PEQUENA ? 3 : 6, 3, 4));   // 2.62: esta fila, de seis: caben FULL/SEMI y los saltos de 1 MHz
+            funciones870.setOpaque(false);
+            funciones870.add(botonFuncion("FINE", "FS1;", "FS0;", "FINE: paso fino del dial"));
+            funciones870.add(botonFuncion("F.LOCK", "LK1;", "LK0;", "F.LOCK: bloquea el dial de la emisora"));
+            funciones870.add(botonFuncion("SCAN", "SC1;", "SC0;", "SCAN: búsqueda (exploración) de la emisora"));
+            funciones870.add(botonFullSemi());
+            funciones870.add(botonMega(-1));
+            funciones870.add(botonMega(1));
         }
         }
         // Con 7 botones por fila, letra un poco más pequeña para que quepan los nombres largos
-        for (Component c : funciones.getComponents()) {
+        java.util.List<Component> todosLosBotones = new ArrayList<>(java.util.Arrays.asList(funciones.getComponents()));
+        if (funciones870 != null) todosLosBotones.addAll(java.util.Arrays.asList(funciones870.getComponents()));
+        for (Component c : todosLosBotones) {
             if (c instanceof AbstractButton ab) {
                 ab.setFont(new Font("Arial", Font.BOLD, ab.getText() == null || ab.getText().length() <= 8 ? 10 : LibroGuardiaUI.PANTALLA_PEQUENA ? 8 : 9));   // «AGC A/OFF» también cabe
                 ab.setMargin(es891 || LibroGuardiaUI.PANTALLA_PEQUENA ? margenFuncion() : new Insets(5, 0, 5, 0));
@@ -5647,7 +5765,8 @@ public class ControlEmisora {
                 : ts870 ? new JComponent[]{mandos,
                 (JComponent) Box.createVerticalStrut(5), rotuloSeccion("FILTRO DSP"), (JComponent) Box.createVerticalStrut(2), filtro,
                 (JComponent) Box.createVerticalStrut(5), rotuloSeccion("FUNCIONES"), (JComponent) Box.createVerticalStrut(2), funciones,
-                (JComponent) Box.createVerticalStrut(4), filaExtras(true, null)}   // 2.49
+                (JComponent) Box.createVerticalStrut(4), funciones870, (JComponent) Box.createVerticalStrut(4), filaVoz870(),   // 2.62
+                (JComponent) Box.createVerticalStrut(4), filaMenus870()}
                 : new JComponent[]{mandos,
                 (JComponent) Box.createVerticalStrut(5), rotuloSeccion("FILTRO DSP"), (JComponent) Box.createVerticalStrut(2), filtro,
                 (JComponent) Box.createVerticalStrut(5), rotuloSeccion("FUNCIONES"), (JComponent) Box.createVerticalStrut(2), funciones};
@@ -5657,7 +5776,7 @@ public class ControlEmisora {
             c.setMaximumSize(new Dimension(Integer.MAX_VALUE, c.getPreferredSize().height));
             p.add(c);
         }
-        if (!es891) anadirAcoplar(p, panelModelo);
+        if (!es891 && !ts870) anadirAcoplar(p, panelModelo);   // 2.62: en la TS-870 va con MENÚS… y MEMORIAS…
         p.add(Box.createVerticalGlue());
         cargarFiltrosSegunModo();
         for (JComponent c : controlesSoloCat) c.setEnabled(app.catConectado);
