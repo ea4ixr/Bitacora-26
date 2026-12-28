@@ -14473,21 +14473,39 @@ public class LibroGuardiaUI extends JFrame {
             synchronized (CANDADO) { escribir(props); }
         }
 
+        /*
+         * 2.63 (29-dic-2026): Windows no deja cambiar el archivo mientras otro programa lo tiene abierto (Google Drive o el antivirus, al verlo
+         * recién guardado): salía «No se pudo escribir config.properties» y ese cambio no llegaba al disco hasta el siguiente. Ahora se intenta
+         * varias veces seguidas (una décima de segundo como mucho, para no parar el programa) y, si sigue ocupado, se sigue por detrás y al
+         * cerrar. Mientras, lo cambiado está en memoria. Todo esto, siempre con el CANDADO.
+         */
+        private static final int[] ESPERAS = {5, 15, 30, 50};      // ms
+        private static boolean pendiente, porDetras, alCerrar;
+
         /** Escribe en un archivo aparte y lo cambia por el bueno de golpe; luego actualiza la copia. */
         private static void escribir(java.util.Properties props) {
             File f = obtenerFichero();
             File tmp = new File(f.getParentFile(), FICHERO + ".tmp");
             try {
-                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp)) {
-                    props.store(fos, "Configuracion de " + CarpetaDatos.NOMBRE);
-                    fos.getFD().sync();
+                boolean escrito = false;
+                for (int vez = pendiente ? ESPERAS.length : 0; ; vez++) try {      // si ya se sabe que está ocupado, sin esperar
+                    if (!escrito) try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp)) {
+                        props.store(fos, "Configuracion de " + CarpetaDatos.NOMBRE);
+                        fos.getFD().sync();
+                    }
+                    escrito = true;
+                    try {
+                        java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                                java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                    } catch (java.nio.file.AtomicMoveNotSupportedException sinAtomico) {
+                        java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    }
+                    break;
+                } catch (java.io.IOException ocupado) {
+                    if (vez >= ESPERAS.length) throw ocupado;
+                    try { Thread.sleep(ESPERAS[vez]); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw ocupado; }
                 }
-                try {
-                    java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                            java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-                } catch (java.nio.file.AtomicMoveNotSupportedException sinAtomico) {
-                    java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                }
+                pendiente = false;
                 apuntarLeido(f, props);
                 // La copia solo se actualiza si no se ha encogido mucho (así un fallo nunca estropea también la copia)
                 if (lineasCopia < 0 || !ficheroCopia().isFile()) { java.util.Properties copia = leerArchivo(ficheroCopia()); lineasCopia = copia == null ? -1 : copia.size(); }
@@ -14496,9 +14514,48 @@ public class LibroGuardiaUI extends JFrame {
                     lineasCopia = props.size();
                 }
             } catch (Exception e) {
-                System.err.println("No se pudo escribir " + FICHERO + ": " + e.getMessage());
+                if (!pendiente) System.out.println("[CONFIGURACION] " + FICHERO + " está ocupado: se guarda en cuanto se pueda (" + e.getMessage() + ")");
+                pendiente = true;
+                seguirPorDetras();
             }
         }
+
+        /** Lo que no se ha podido guardar se sigue intentando sin parar el programa: 10 segundos muy seguido y un par de minutos más. */
+        private static void seguirPorDetras() {
+            if (!alCerrar) {
+                alCerrar = true;
+                try {
+                    Runtime.getRuntime().addShutdownHook(new Thread(() -> { for (int i = 0; i < 20 && !guardarPendiente(); i++) dormir(100); }, "GuardarAjustesAlCerrar"));
+                } catch (IllegalStateException yaSeCierra) { }
+            }
+            if (porDetras) return;
+            porDetras = true;
+            long desde = System.currentTimeMillis();
+            Thread t = new Thread(() -> {
+                boolean ya = false, seguir = true;
+                for (int i = 1; seguir; i++) {
+                    dormir(i <= 20 ? 500 : 5000);
+                    synchronized (CANDADO) {      // mirarlo y terminar, de una vez: nadie se mete en medio
+                        ya = guardarPendiente();
+                        seguir = porDetras = !ya && i < 45;
+                    }
+                }
+                if (ya) System.out.println("[CONFIGURACION] " + FICHERO + " ya está guardado (" + (System.currentTimeMillis() - desde) + " ms después)");
+                else System.err.println("No se pudo escribir " + FICHERO + ": otro programa lo tiene abierto o no se deja cambiar");
+            }, "GuardarAjustes");
+            t.setDaemon(true);
+            t.start();
+        }
+
+        /** true = ya no queda nada por guardar. */
+        private static boolean guardarPendiente() {
+            synchronized (CANDADO) {
+                if (pendiente && enMemoria != null) escribir(enMemoria);
+                return !pendiente;
+            }
+        }
+
+        private static void dormir(int ms) { try { Thread.sleep(ms); } catch (InterruptedException ignored) { } }
 
         public static String get(String clave, String defecto) {
             String v = cargar().getProperty(clave);
