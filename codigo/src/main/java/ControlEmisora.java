@@ -4320,7 +4320,12 @@ public class ControlEmisora {
     private JPanel filaVoz870() {
         botonesMensaje = new JButton[4];
         for (int ch = 1; ch <= 4; ch++) botonesMensaje[ch - 1] = botonMensajeTs870(ch);
-        return filaExtras(true, null, botonesMensaje);
+        if (!LibroGuardiaUI.PANTALLA_PEQUENA) return filaExtras(true, null, botonesMensaje);
+        JPanel dos = new JPanel(new GridLayout(2, 1, 0, 4));      // en pantallas pequeñas, los CH en su fila: si no, REPETIR CQ no se lee entero
+        dos.setOpaque(false);
+        dos.add(filaDe(java.util.List.of(botonesMensaje), java.util.List.of(1.0, 1.0, 1.0, 1.0)));
+        dos.add(filaExtras(true, null, new JButton[0]));
+        return dos;
     }
 
     /** Los menús, las memorias y ACOPLAR. */
