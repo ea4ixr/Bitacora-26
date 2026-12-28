@@ -784,6 +784,9 @@ final class RigDirecto implements RigCat {
     }
 
     /** Quien recibe las respuestas que no son de la frecuencia (S-meter, AF, filtros…). */
+    /** 2.62: la última vez que ha contestado «?;» (no entiende esa orden, o ahora no la puede hacer). */
+    volatile long noEntiendeMs = 0;
+
     void alResponder(Consumer<String> c) { oyente = c == null ? r -> { } : c; }
 
     boolean contesta() { return System.currentTimeMillis() - ultimaRespuestaMs < 3000; }
@@ -1215,6 +1218,7 @@ final class RigDirecto implements RigCat {
         for (String r : completas) {
             if (!r.startsWith("DD4")) CharlaEmisora.contestado(r);   // 2.52 (menos el espectro de la TS-890S)
             if (r.startsWith("?") && pf.dosReceptores && apuntes++ < 200) ControlEmisora.registroCat("   Directa -> " + r + " (no entiende una orden)");   // 2.48
+            if (r.startsWith("?")) noEntiendeMs = System.currentTimeMillis();   // 2.62
             if (r.length() < 3 || r.startsWith("?")) continue;
             ultimaRespuestaMs = System.currentTimeMillis();
             if (pf.dosReceptores && r.startsWith("SM") && (r = senalDeSuLado(r)) == null) continue;   // 2.52

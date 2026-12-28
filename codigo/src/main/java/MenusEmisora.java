@@ -292,6 +292,7 @@ final class MenusEmisora {
             "Filtros al recibir", "Espectro", "Pasos del dial", "Ecualizador", "Transmisión", "", "Versión"};
 
     // Kenwood TS-870S: orden EX + número (3 cifras) + valor (4 cifras). Tabla del apéndice D de su manual; de fábrica, la del capítulo 5.
+    // Leídos los 69 en la de Javier el 28-dic-2026: todos con valores de esta tabla. Cómo se leen, en «los menús que va enseñando su pantalla».
     // Al final, el grupo: son nuestros (la emisora los lleva todos seguidos).
     private static final String TS870 = """
             000|MENU.A/B|Juego de menús que se usa|L,4,0,A/B|0000|1
@@ -373,12 +374,14 @@ final class MenusEmisora {
         final int cifras, grupoAlEmpezar;      // cifras del número de menú en la orden EX
         final String[] grupos;
         final boolean gruposDeLaEmisora;       // sus números de grupo salen en la emisora
+        final boolean soloElDeLaPantalla;      // 2.62: TS-870: solo dice el menú que tiene en su pantalla
         final List<Menu> todos;
         private final Map<String, Menu> porNumero = new HashMap<>();
 
         private Tabla(String emisora, String filas, int cifras, String[] grupos, boolean deLaEmisora, String primero, int alEmpezar, String favoritos, String aviso) {
             this.emisora = emisora; this.cifras = cifras; this.grupos = grupos; this.gruposDeLaEmisora = deLaEmisora; this.primero = primero;
             this.grupoAlEmpezar = alEmpezar; this.favoritos = favoritos; this.aviso = aviso;
+            soloElDeLaPantalla = emisora.contains("TS-870");
             List<Menu> l = new ArrayList<>();
             for (String f : filas.split("\n")) {
                 String[] c = f.strip().split("\\|", -1);
@@ -447,11 +450,12 @@ final class MenusEmisora {
         enviados.clear();
         mudos.clear();
         noAceptados.clear();
+        if (tabla.soloElDeLaPantalla) empezarPantalla();   // 2.62
         avisar();
     }
 
     void oir(Runnable r) { if (!oyentes.contains(r)) oyentes.add(r); }
-    void dejarDeOir(Runnable r) { oyentes.remove(r); }
+    void dejarDeOir(Runnable r) { oyentes.remove(r); if (tabla.soloElDeLaPantalla) guardarSabidos(); }
 
     /** Muchos avisos seguidos se juntan en uno. */
     private void avisar() {
@@ -461,13 +465,140 @@ final class MenusEmisora {
 
     /** Lo que tiene puesto (o lo que se le acaba de mandar); null = aún no se sabe. */
     String valor(String num) { String e = enviados.get(num); return e != null ? e : valores.get(num); }
-    boolean noContesta(String num) { return mudos.contains(num); }
+    boolean noContesta(String num) { return tabla.soloElDeLaPantalla ? callada() : mudos.contains(num); }
     /** ¿Se ha mandado un cambio y la emisora aún no lo ha confirmado? */
-    boolean enCamino(String num) { return enviados.containsKey(num); }
+    boolean enCamino(String num) { Cambio c = porConfirmar; return enviados.containsKey(num) || c != null && c.menu.num.equals(num); }
     int leidos() { return valores.size(); }
-    int faltan() { synchronized (cola) { return cola.size() + preguntados.size(); } }
+    int faltan() {
+        if (tabla.soloElDeLaPantalla) return tabla.todos.size() - valores.size();   // 2.62: los que aún no ha enseñado la emisora
+        synchronized (cola) { return cola.size() + preguntados.size(); }
+    }
+
+    // ------------------------------------------------------------------ 2.62: TS-870: los menús que va enseñando su pantalla
+    /*
+     * Medido con la de Javier (28-dic-2026):
+     *  - «EX;» contesta el menú que la emisora ha enseñado el último en su pantalla: «EX0240008;». Con el número («EX024;») contesta «?;».
+     *  - «EX0240008;» cambia ese menú, sin que haga falta estar dentro de MENU. No contesta nada, y no se puede volver a preguntar.
+     * Por eso se van apuntando según pasa por ellos con el mando M.CH, y lo apuntado se guarda para la próxima vez.
+     */
+    private record Cambio(Menu menu, String antes, String puesto) { }
+    private final Map<String, Long> cuandoVisto = new ConcurrentHashMap<>();     // con esta conexión
+    private volatile String enPantalla = "";
+    private volatile long enPantallaMs = 0, preguntadoMs = 0, sabidosMs = 0;
+    private volatile Cambio porConfirmar;            // lo último que se ha mandado: si la emisora no lo entiende, contesta «?;»
+    private volatile long porConfirmarMs = 0;
+    private volatile String viejo = "";              // «0020002»: lo que decía el que está en su pantalla antes de cambiarlo desde aquí
+    private volatile boolean porGuardar = false;
+    private volatile int sinContestar = 0;
+    private static final int CONFIRMAR = 150, CALLADA = 40;
+    private boolean callada() { return sinContestar >= CALLADA; }
+
+    /** El menú que la emisora tiene ahora en su pantalla (o tuvo el último); «» = no se sabe. */
+    String enPantalla() { return enPantalla; }
+    long enPantallaMs() { return enPantallaMs; }
+    /** Cuándo se apuntaron todos (0 = nunca). */
+    long sabidosMs() { return sabidosMs; }
+    /** Los que aún no ha enseñado. */
+    List<Menu> sinVer() { List<Menu> r = new ArrayList<>(); for (Menu m : tabla.todos) if (!valores.containsKey(m.num)) r.add(m); return r; }
+
+    private String claveSabidos() { return "MENUS_SABIDOS_TS870" + ("0001".equals(valores.get("000")) ? "B" : "A"); }
+
+    private void empezarPantalla() {
+        cuandoVisto.clear();
+        enPantalla = viejo = "";
+        porConfirmar = null;
+        enPantallaMs = 0;
+        sinContestar = 0;
+        porGuardar = false;
+        recordar(LibroGuardiaUI.ConfigApp.get("MENUS_JUEGO_TS870", "0000"));
+    }
+
+    /** Lo que se apuntó la última vez de ese juego de menús (el A o el B). */
+    private void recordar(String juego) {
+        valores.clear();
+        sabidosMs = 0;
+        String t = LibroGuardiaUI.ConfigApp.get("MENUS_SABIDOS_TS870" + (juego.equals("0001") ? "B" : "A"), "");
+        int i = t.indexOf('|');
+        if (i < 0) return;
+        try { sabidosMs = Long.parseLong(t.substring(0, i)); } catch (NumberFormatException e) { return; }
+        for (String c : t.substring(i + 1).split(",")) if (c.length() == 8 && c.charAt(3) == ':' && tabla.de(c.substring(0, 3)) != null) valores.put(c.substring(0, 3), c.substring(4));
+        if (!valores.isEmpty()) valores.put("000", juego);
+    }
+
+    private void guardarSabidos() {
+        if (!porGuardar || valores.isEmpty()) return;
+        porGuardar = false;
+        StringBuilder sb = new StringBuilder().append(sabidosMs).append('|');
+        for (Menu m : tabla.todos) { String v = valores.get(m.num); if (v != null && v.length() == 4) sb.append(m.num).append(':').append(v).append(','); }
+        LibroGuardiaUI.ConfigApp.put(claveSabidos(), sb.toString());
+        LibroGuardiaUI.ConfigApp.put("MENUS_JUEGO_TS870", valores.getOrDefault("000", "0000"));
+    }
+
+    /** Se ha pasado del juego de menús A al B (o al revés): cada uno lleva sus valores. */
+    private void otroJuego(String juego) {
+        porGuardar = true;
+        guardarSabidos();
+        cuandoVisto.clear();
+        recordar(juego);
+        valores.put("000", juego);
+        porGuardar = true;
+    }
+
+    private void deLaPantalla(Menu m, String v) {
+        long t = System.currentTimeMillis();
+        if (callada()) avisar();
+        sinContestar = 0;
+        boolean otro = !m.num.equals(enPantalla);
+        if (otro) { enPantalla = m.num; enPantallaMs = t; viejo = ""; }
+        else if ((m.num + v).equals(viejo)) return;      // la emisora aún enseña lo de antes de cambiarlo desde aquí
+        String antes = valores.get(m.num);
+        if (m.num.equals("000") && antes != null && !antes.equals(v)) otroJuego(v);
+        boolean nuevo = cuandoVisto.put(m.num, t) == null;
+        valores.put(m.num, v);
+        if (nuevo && cuandoVisto.size() == tabla.todos.size() || sabidosMs == 0 && valores.size() == tabla.todos.size()) { sabidosMs = t; porGuardar = true; guardarSabidos(); }
+        if (!otro && !nuevo && v.equals(antes)) return;
+        if (!v.equals(antes)) { porGuardar = true; enPantallaMs = t; }
+        avisar();
+    }
+
+    /** La siguiente pregunta: qué menú enseña ahora. Y, si se acaba de cambiar uno, mira si la emisora lo ha entendido. */
+    private String mirarPantalla(long ahora) {
+        Cambio c = porConfirmar;
+        if (c != null) {
+            if (ahora - porConfirmarMs < CONFIRMAR) return null;
+            RigDirecto r = RigDirecto.actual;
+            porConfirmar = null;
+            if (r != null && r.noEntiendeMs >= porConfirmarMs && r.noEntiendeMs < porConfirmarMs + CONFIRMAR) {      // «?;»: no lo ha aceptado
+                if (c.menu.num.equals("000")) otroJuego(c.antes); else valores.put(c.menu.num, c.antes);
+                noAceptados.put(c.menu.num, c.antes);
+                porGuardar = true;
+            }
+            avisar();
+        }
+        if (porGuardar && ahora - enPantallaMs > 1500) guardarSabidos();
+        if (oyentes.isEmpty() || ahora - preguntadoMs < (callada() ? 1500 : 130)) return null;
+        preguntadoMs = ahora;
+        if (++sinContestar == CALLADA) avisar();
+        return "EX;";
+    }
+
+    private boolean cambiarSinVer(ControlEmisora ce, Menu m, String crudo, boolean tambienTransmitiendo) {
+        String antes = valores.get(m.num);
+        if (m.soloLeer || m.valor(crudo) == null || antes == null || porConfirmar != null || !ce.catConectado() || ce.transmitiendoAhora() && !tambienTransmitiendo) return false;
+        noAceptados.remove(m.num);
+        Cambio c = new Cambio(m, antes, crudo);
+        porConfirmar = c;
+        porConfirmarMs = Long.MAX_VALUE - CONFIRMAR;      // hasta que salga por el cable
+        if (m.num.equals(enPantalla)) viejo = m.num + antes;
+        if (m.num.equals("000")) otroJuego(crudo); else valores.put(m.num, crudo);
+        porGuardar = true;
+        ce.ordenMenu("Menú " + m.numero() + ": " + m.texto(crudo), "EX" + m.num + crudo + ";", () -> porConfirmarMs = System.currentTimeMillis());
+        avisar();
+        return true;
+    }
 
     void pedirTodos() {
+        if (tabla.soloElDeLaPantalla) return;
         if (mudos.contains(tabla.primero)) return;   // no los dice: no se insiste (hasta que se vuelva a conectar)
         List<String> l = new ArrayList<>();
         l.add(tabla.primero);
@@ -476,6 +607,7 @@ final class MenusEmisora {
     }
 
     void pedir(Collection<String> nums) {
+        if (tabla.soloElDeLaPantalla) return;
         if (mudos.contains(tabla.primero)) return;
         synchronized (cola) {
             if (!valores.containsKey(tabla.primero) && !preguntados.containsKey(tabla.primero)) cola.add(tabla.primero);   // sin ese no se cambia nada
@@ -497,6 +629,7 @@ final class MenusEmisora {
 
     /** El hilo del CAT: la siguiente pregunta (varias juntas con conexión directa), o null si no hay nada que preguntar. */
     String siguiente(int cuantos, long ahora) {
+        if (tabla.soloElDeLaPantalla) return mirarPantalla(ahora);
         synchronized (cola) {
             for (Iterator<Map.Entry<String, Long>> i = preguntados.entrySet().iterator(); i.hasNext(); ) {   // las que no han contestado
                 Map.Entry<String, Long> e = i.next();
@@ -525,6 +658,7 @@ final class MenusEmisora {
         String num = r.substring(2, fin), v = r.substring(fin);
         Menu m = de(num);
         if (m == null) return;
+        if (tabla.soloElDeLaPantalla) { deLaPantalla(m, v); return; }
         boolean preguntado;
         synchronized (cola) { preguntado = preguntados.remove(num) != null; intentos.remove(num); }
         String pedido = enviados.get(num);
@@ -534,7 +668,6 @@ final class MenusEmisora {
             if (!Objects.equals(m.valor(pedido), m.valor(v))) noAceptados.put(num, v);
         }
         String antes = valores.put(num, v);
-        if (tabla == T870 && num.equals("000") && antes != null && !v.equals(antes)) pedirTodos();   // TS-870: el menú A y el B llevan cada uno sus valores
         if (!v.equals(antes) || pedido != null || faltan() == 0) avisar();
     }
 
@@ -542,6 +675,7 @@ final class MenusEmisora {
     boolean cambiar(ControlEmisora ce, Menu m, String crudo) { return cambiar(ce, m, crudo, false); }
 
     boolean cambiar(ControlEmisora ce, Menu m, String crudo, boolean tambienTransmitiendo) {
+        if (tabla.soloElDeLaPantalla) return cambiarSinVer(ce, m, crudo, tambienTransmitiendo);
         if (m.soloLeer || m.valor(crudo) == null || !valores.containsKey(tabla.primero) || !ce.catConectado() || ce.transmitiendoAhora() && !tambienTransmitiendo) return false;
         noAceptados.remove(m.num);
         enviados.put(m.num, crudo);

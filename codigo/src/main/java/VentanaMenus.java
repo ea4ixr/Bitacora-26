@@ -69,8 +69,9 @@ final class VentanaMenus extends JDialog {
         JLabel lb = new JLabel("Buscar:");
         lb.setFont(new Font("Arial", Font.BOLD, 13));
         lb.setForeground(EstiloB26.TEXTO);
-        buscar.putClientProperty("JTextField.placeholderText", "potencia, micro, 16-01…");
-        buscar.setToolTipText("Busca por su nombre en castellano, por el que sale en la emisora o por su número (16-01)");
+        String ejemplo = tabla.soloElDeLaPantalla ? "24" : "16-01";
+        buscar.putClientProperty("JTextField.placeholderText", tabla.soloElDeLaPantalla ? "brillo, pitido, 24…" : "potencia, micro, 16-01…");
+        buscar.setToolTipText("Busca por su nombre en castellano, por el que sale en la emisora o por su número (" + ejemplo + ")");
         buscar.setFont(new Font("Arial", Font.PLAIN, 14));
         buscar.setForeground(EstiloB26.TEXTO);
         buscar.setCaretColor(EstiloB26.TEXTO);
@@ -178,6 +179,7 @@ final class VentanaMenus extends JDialog {
         // Lo que se ve se vuelve a leer cada poco: si se cambia en la propia emisora, aquí también
         vigila = new javax.swing.Timer(3000, x -> {
             if (!cat.catConectado()) { completa = false; refrescar(); return; }
+            if (tabla.soloElDeLaPantalla) { refrescar(); return; }   // 2.62: se le pregunta sin parar qué menú enseña
             if (menus.faltan() > 0) return;
             if (menus.leidos() < tabla.todos.size() / 4) { completa = false; menus.pedirTodos(); } else menus.pedir(new ArrayList<>(pintadas.keySet()));
         });
@@ -187,7 +189,42 @@ final class VentanaMenus extends JDialog {
         montar();
     }
 
+    // ---- 2.62: TS-870: la ventana va al menú que se está viendo en la pantalla de la emisora
+    private String visto = null;                  // el que enseñaba la última vez que se miró
+    private final javax.swing.Timer irAlQueSeVe = new javax.swing.Timer(450, x -> irAlQueSeVe());
+    { irAlQueSeVe.setRepeats(false); }
+
+    /** El que se ve en la emisora desde hace poco, o «» si hace rato que no se toca. */
+    private String recienVisto() { return tabla.soloElDeLaPantalla && System.currentTimeMillis() - menus.enPantallaMs() < 6000 && menus.enPantallaMs() != alAbrirMs ? menus.enPantalla() : ""; }
+
+    private void mirarElQueSeVe() {
+        String ahora = menus.enPantalla();
+        if (ahora.isEmpty() || ahora.equals(visto)) return;
+        boolean alAbrir = visto == null;          // el último que enseñó: nadie lo está mirando ahora
+        visto = ahora;
+        if (alAbrir) alAbrirMs = menus.enPantallaMs(); else irAlQueSeVe.restart();
+    }
+    private long alAbrirMs = 0;
+
+    private void irAlQueSeVe() {
+        MenusEmisora.Menu m = tabla.de(menus.enPantalla());
+        if (m == null || !isDisplayable() || !buscar.getText().isBlank() || !bGrupos.isSelected()) return;
+        if (!Integer.valueOf(m.grupo()).equals(listaGrupos.getSelectedValue())) listaGrupos.setSelectedValue(m.grupo(), true);
+        SwingUtilities.invokeLater(() -> { Fila f = pintadas.get(m.num); if (f != null) filas.scrollRectToVisible(f.getBounds()); });
+    }
+
+    /** Lo que se dice abajo en la TS-870. */
+    private String comoVa(int leidos, int total) {
+        List<MenusEmisora.Menu> l = menus.sinVer();
+        if (leidos < 3) return "Pulsa MENU en la emisora y gira M.CH hasta pasar por todos: se van apuntando solos";
+        if (l.size() > 5) return "Sigue girando M.CH en la emisora: van " + leidos + " de " + total;
+        StringBuilder sb = new StringBuilder(l.size() == 1 ? "Solo falta el menú " : "Faltan los menús ");
+        for (int i = 0; i < l.size(); i++) sb.append(i == 0 ? "" : i == l.size() - 1 ? " y " : ", ").append(l.get(i).numero());
+        return sb.append(": pasa por ").append(l.size() == 1 ? "él" : "ellos").append(" en la emisora con M.CH").toString();
+    }
+
     @Override public void dispose() {
+        irAlQueSeVe.stop();
         if (vigila != null) vigila.stop();
         menus.dejarDeOir(oyente);
         if (abierta == this) abierta = null;
@@ -262,6 +299,10 @@ final class VentanaMenus extends JDialog {
         boolean con = cat.catConectado();
         int total = tabla.todos.size(), leidos = menus.leidos(), faltan = menus.faltan();
         if (con && menus.tabla() != tabla) { dispose(); return; }   // se ha conectado otra emisora
+        if (con && tabla.soloElDeLaPantalla) {   // 2.62
+            mirarElQueSeVe();
+            if (faltan > 0) completa = false;      // al pasar del juego de menús A al B, que lleva los suyos
+        }
         if (con && !completa && faltan == 0 && leidos > total * 2 / 3) {
             completa = true;
             if (copias().isEmpty()) guardar(true);   // la primera vez, una copia sola: para poder volver a como estaba
@@ -280,9 +321,13 @@ final class VentanaMenus extends JDialog {
         bGuardar.setEnabled(con && completa);
         bRecuperar.setEnabled(con && completa);
         if (!con) poner("Conecta la emisora (Conectar CAT) para ver sus menús", NARANJA);
+        else if (tabla.soloElDeLaPantalla && menus.noContesta(tabla.primero)) poner("La emisora no dice sus menús ahora", NARANJA);
         else if (menus.noContesta(tabla.primero) && leidos < total * 2 / 3) poner("Esta emisora no contesta a los menús. Puede que tenga un programa interno antiguo", NARANJA);
-        else if (!completa) poner("Leyendo los menús de la emisora… " + leidos + " de " + total, EstiloB26.AMBAR);
-        else if (!mensaje.isEmpty()) poner(mensaje, colorMensaje);
+        else if (!completa) poner(tabla.soloElDeLaPantalla ? comoVa(leidos, total) : "Leyendo los menús de la emisora… " + leidos + " de " + total, EstiloB26.AMBAR);
+        else if (!mensaje.isEmpty() && (recienVisto().isEmpty() || colorMensaje == NARANJA)) poner(mensaje, colorMensaje);
+        else if (!recienVisto().isEmpty()) { MenusEmisora.Menu m = tabla.de(recienVisto()); poner("En la emisora: " + m.numero() + " · " + m.nombre + ": " + m.texto(menus.valor(m.num)), EstiloB26.AMBAR); }
+        else if (tabla.soloElDeLaPantalla) poner("Apuntados el " + LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(menus.sabidosMs()), java.time.ZoneId.systemDefault()).format(FECHA)
+                + ". Si cambias alguno en la emisora, aquí se ve al pasar por él", VERDE_CLARO);
         else { File u = ultimaCopia(); poner(u == null ? "Todavía no hay ninguna copia" : "Copia guardada: " + fechaDe(u).format(FECHA), u == null ? NOTA : VERDE_CLARO); }
     }
 
@@ -424,6 +469,17 @@ final class VentanaMenus extends JDialog {
 
         @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE, getPreferredSize().height); }
 
+        private boolean enLaEmisora;      // 2.62: es el que se está viendo en la pantalla de la emisora
+        @Override protected void paintComponent(Graphics g) {
+            if (enLaEmisora) {
+                g.setColor(new Color(58, 46, 18));
+                g.fillRect(0, 0, getWidth(), getHeight());
+                g.setColor(EstiloB26.AMBAR);
+                g.fillRect(0, 0, 4, getHeight());
+            }
+            super.paintComponent(g);
+        }
+
         private void ponerNumero(int v) { numero.setText(m.texto(v)); }
 
         private void mandarBarra() {
@@ -446,6 +502,8 @@ final class VentanaMenus extends JDialog {
         }
 
         void ponerse(boolean conectada) {
+            boolean ahi = conectada && m.num.equals(recienVisto());
+            if (ahi != enLaEmisora) { enLaEmisora = ahi; repaint(); }
             String v = menus.valor(m.num);
             Integer n = m.valor(v);
             boolean se = conectada && v != null;   // si dice un valor que no conocemos, se enseña tal cual y se puede poner otro
@@ -689,7 +747,7 @@ final class VentanaMenus extends JDialog {
         int total = quedan.size();
         List<String> mal = new ArrayList<>();
         String[] puesto = {null, null};
-        javax.swing.Timer t = new javax.swing.Timer(60, null);
+        javax.swing.Timer t = new javax.swing.Timer(60, null);      // la TS-870 tarda más: hay que ver que no conteste «?;» (MenusEmisora.enCamino)
         t.addActionListener(x -> {
             if (!isDisplayable()) { t.stop(); return; }
             if (!cat.catConectado()) { t.stop(); decir("Se ha cortado la conexión: quedaban " + (quedan.size() + (puesto[0] == null ? 0 : 1)) + " menús por poner", NARANJA); refrescar(); return; }
