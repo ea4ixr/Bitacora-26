@@ -1162,7 +1162,8 @@ class VentanaDigitales extends JFrame {
         });
         pr.add(cbProfundidad);
         p.add(pr);
-        JPanel po = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 4));
+        p.add(Box.createVerticalStrut(4));
+        JPanel po = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 1));
         po.setOpaque(false);
         po.setAlignmentX(0);
         po.add(lbl("Nivel de salida", f(Font.PLAIN, 13), TEXTO));
@@ -2976,16 +2977,18 @@ class VentanaDigitales extends JFrame {
     private String ultimoMio = "";
 
     // ------------------------------------------------------------------ ajustes
+    /** 2.60: la ventana de ajustes ya no bloquea DIGITALES (se puede AFINAR con ella abierta): hay una como mucho. */
+    private JDialog ajustes;
+    private String ajustesDe = "";
+
     private void abrirAjustes() {
-        JDialog d = new JDialog(this, "Ajustes de DIGITALES", true);
+        if (ajustes != null && ajustes.isDisplayable()) { ajustes.setVisible(true); ajustes.toFront(); return; }
+        JDialog d = new JDialog(this, "Ajustes de DIGITALES", false);
+        ajustes = d;
+        ajustesDe = AudioEmisora.nombre();
+        d.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         d.getRootPane().putClientProperty("b26.noVestir", true);   // panel de trabajo: se queda como está
-        JPanel raiz = new JPanel(new GridBagLayout());
-        GridBagConstraints rg = new GridBagConstraints();
-        rg.fill = GridBagConstraints.BOTH;
-        rg.insets = new Insets(4, 4, 4, 4);
-        rg.weightx = 1;
-        raiz.setBackground(FONDO);
-        raiz.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        d.getRootPane().putClientProperty("b26.maximizar", true);
         JComboBox<String> entrada = new JComboBox<>();
         entrada.addItem("(la de por defecto de Windows)");
         for (String n : MotorDigitales.entradas()) entrada.addItem(n);
@@ -3015,8 +3018,7 @@ class VentanaDigitales extends JFrame {
             }
             try { sNivel.setValue(Integer.parseInt(r[2])); } catch (Exception ignored) { }
         });
-        rg.gridx = 0; rg.gridy = 0; rg.weighty = 0;
-        raiz.add(caja("SONIDO (la tarjeta de la emisora)", columna(
+        JComponent cSonido = caja("SONIDO (la tarjeta de la emisora)", columna(
                 btnProbarAudio,
                 fila("Entrada (lo que se oye)", dosCombos(entrada, canEnt)),
                 fila("Salida (lo que se transmite)", dosCombos(salida, canSal)),
@@ -3025,7 +3027,7 @@ class VentanaDigitales extends JFrame {
                         + "Elige la tarjeta de sonido que va a la emisora: la que lleve<br>"
                         + "la propia emisora o la del interfaz externo (la FT-891 no trae).<br>"
                         + "Entrada: que la barra de audio quede a media altura.<br>"
-                        + "Salida: sube el «Nivel de salida» sin que se encienda el ALC.</span></html>", f(Font.PLAIN, 12), TEXTO))), rg);
+                        + "Salida: sube el «Nivel de salida» sin que se encienda el ALC.</span></html>", f(Font.PLAIN, 12), TEXTO)));
         long fAhora = frecuenciaEmisora();
         String[][] metodos = {{"CAT", "CAT (como el botón SEND)"}, {"VOX", "VOX"},
                 {"RTS", "RTS de un puerto COM"}, {"DTR", "DTR de un puerto COM"}};
@@ -3099,14 +3101,13 @@ class VentanaDigitales extends JFrame {
         pp.setOpaque(false);
         pp.setAlignmentX(0);
         pp.add(probar);
-        rg.gridx = 1;
-        raiz.add(caja("EMISORA Y PTT", columna(
+        JComponent cPtt = caja("EMISORA Y PTT", columna(
                 fila("Pasar a transmisión", cbPtt),
                 fila("Puerto (RTS / DTR)", cbPuerto),
                 fila("Modo al transmitir", cbModoTx),
                 pp, lPrueba,
                 info(fAhora > 0 ? "Frecuencia de la emisora: " + formatoMhz(fAhora) + " MHz." : "Ahora no sé en qué frecuencia está la emisora."),
-                nota("La frecuencia se lee por el CAT. La fuente del audio (delante o detrás) se elige en el menú de la emisora."))), rg);
+                nota("La frecuencia se lee por el CAT. La fuente del audio (delante o detrás) se elige en el menú de la emisora.")));
         // PROTECCIONES: cada una con su casilla (vienen todas puestas)
         String[][] protecciones = {{PROT_VIGILANTE, "Parar a los 6 minutos sin tocar nada"}, {PROT_CQ, "Parar si nadie contesta a 5 CQ seguidos"},
                 {PROT_RELOJ, "No transmitir si el reloj va desfasado más de 1 s"}, {PROT_CB, "No transmitir en CB"},
@@ -3118,8 +3119,7 @@ class VentanaDigitales extends JFrame {
         pProt.setOpaque(false);
         for (String[] x : protecciones) { JCheckBox c = chk(x[1], x[0]); c.setAlignmentX(0); cProt.add(c); pProt.add(c); }
         pProt.add(nota("Vienen todas puestas. Si quitas alguna, la responsabilidad es tuya. El botón PARAR siempre corta al momento."));
-        rg.gridx = 2;
-        raiz.add(caja("PROTECCIONES", pProt), rg);
+        JComponent cProtecciones = caja("PROTECCIONES", pProt);
         // COLORES (como Ajustes → Colores de WSJT-X), donde antes estaba INTERNET
         Runnable releer = () -> SwingUtilities.invokeLater(() -> {
             ultimaCargaLog = 0;
@@ -3128,8 +3128,7 @@ class VentanaDigitales extends JFrame {
             pintarMiFrec();
         });
         ColoresDigitales.Apartado colores = new ColoresDigitales.Apartado(d, releer);
-        rg.gridx = 0; rg.gridy = 1; rg.gridwidth = 2; rg.weighty = 1;
-        raiz.add(caja("COLORES", colores.componente), rg);
+        JComponent cColores = caja("COLORES", colores.componente);
         // AVISOS de la columna de la derecha de la lista
         JCheckBox cPais = chk("País nuevo en esta banda, en rosa", "DIGITALES_AVISO_PAIS");
         JCheckBox cGrid = chk("Locator nuevo en esta banda, en rosa", "DIGITALES_AVISO_LOCATOR");
@@ -3180,7 +3179,7 @@ class VentanaDigitales extends JFrame {
         cbAct.addActionListener(e -> explicar.run());
         explicar.run();
         // cada opción en su propia fila (etiqueta a la izquierda y la casilla a la derecha, que no se aprieten)
-        JPanel me = new JPanel(new GridBagLayout());
+        JPanel me = new AlAncho();
         me.setOpaque(false);
         GridBagConstraints mg = new GridBagConstraints();
         mg.insets = new Insets(3, 2, 3, 2);
@@ -3203,27 +3202,38 @@ class VentanaDigitales extends JFrame {
         JPanel relleno = new JPanel();
         relleno.setOpaque(false);
         me.add(relleno, mg);
-        JScrollPane scMe = new JScrollPane(me, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+        JScrollPane scMe = new JScrollPane(me, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         scMe.setBorder(null);
         scMe.setOpaque(false);
         scMe.getViewport().setOpaque(false);
         scMe.getVerticalScrollBar().setUnitIncrement(16);
         JComponent modosEsp = caja("MODOS ESPECIALES (concursos y expediciones)", scMe);
-        JPanel derecha = new JPanel(new BorderLayout(0, 8));
-        derecha.setOpaque(false);
-        derecha.add(avisos, BorderLayout.NORTH);
-        derecha.add(modosEsp);
-        if (panelOpciones != null) derecha.add(caja("OPCIONES", panelOpciones), BorderLayout.SOUTH);
-        rg.gridx = 2; rg.gridwidth = 1;
-        raiz.add(derecha, rg);
+        JComponent cOpciones = panelOpciones == null ? null : caja("OPCIONES", panelOpciones);
+        PanelAjustes raiz = new PanelAjustes(cSonido, cPtt, cProtecciones, cColores, avisos, modosEsp, cOpciones);
+        JScrollPane rueda = new JScrollPane(raiz);
+        rueda.setBorder(null);
+        rueda.getViewport().setBackground(FONDO);
+        rueda.getVerticalScrollBar().setUnitIncrement(20);
+        rueda.setPreferredSize(new Dimension(640, 400));      // que la ventana no crezca sola hasta salirse de la pantalla
+        rueda.addComponentListener(new ComponentAdapter() { @Override public void componentResized(ComponentEvent e) { raiz.colocar(rueda.getWidth()); } });
+        // con el ratón encima de un cuadro que no tiene barra propia, la rueda mueve la ventana
+        for (JScrollPane dentro : new JScrollPane[]{scMe, (JScrollPane) colores.componente})
+            dentro.addMouseWheelListener(e -> { if (!dentro.getVerticalScrollBar().isVisible()) rueda.dispatchEvent(SwingUtilities.convertMouseEvent(dentro, e, rueda)); });
         JPanel todo = new JPanel(new BorderLayout());
         todo.setBackground(FONDO);
-        todo.add(raiz);
+        todo.add(rueda);
         JPanel bot = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         bot.setOpaque(false);
-        JButton cancelar = boton("Cancelar"), aceptar = boton("Aceptar");
+        JButton cancelar = boton("Cancelar"), bAplicar = boton("Aplicar"), aceptar = boton("Aceptar");
+        bAplicar.setToolTipText("Guarda los cambios y deja la ventana abierta");
+        aceptar.setToolTipText("Guarda los cambios y cierra la ventana");
+        JLabel lHecho = lbl(" ", f(Font.BOLD, 13), VERDE);
+        lHecho.setBorder(BorderFactory.createEmptyBorder(0, 16, 0, 0));
+        javax.swing.Timer borraHecho = new javax.swing.Timer(4000, e -> lHecho.setText(" "));
+        borraHecho.setRepeats(false);
+        int[] serieAlAbrir = {serie()};
         cancelar.addActionListener(e -> d.dispose());
-        aceptar.addActionListener(e -> {
+        Runnable guardar = () -> {
             String e1 = entrada.getSelectedIndex() <= 0 ? "" : (String) entrada.getSelectedItem();
             boolean cambio = !e1.equals(AudioEmisora.entrada());
             String s1 = salida.getSelectedIndex() <= 0 ? "" : (String) salida.getSelectedItem();
@@ -3255,7 +3265,9 @@ class VentanaDigitales extends JFrame {
             LibroGuardiaUI.ConfigApp.put("DIGITALES_FD_CLASE", tClase.getText().trim().toUpperCase());
             LibroGuardiaUI.ConfigApp.put("DIGITALES_FD_SECCION", tSeccion.getText().trim().toUpperCase());
             LibroGuardiaUI.ConfigApp.put("DIGITALES_RU_INTERCAMBIO", tRu.getText().trim().toUpperCase());
-            LibroGuardiaUI.ConfigApp.putInt("DIGITALES_SERIE", (Integer) sSerie.getValue());
+            // el número de serie sube solo con cada contacto: solo se guarda si se ha cambiado aquí
+            if ((Integer) sSerie.getValue() != serieAlAbrir[0]) LibroGuardiaUI.ConfigApp.putInt("DIGITALES_SERIE", (Integer) sSerie.getValue());
+            serieAlAbrir[0] = (Integer) sSerie.getValue();
             LibroGuardiaUI.ConfigApp.putInt("DIGITALES_FOX_SENALES", (Integer) sSenales.getValue());
             leerAjustesRapidos();
             String ahora = actividad();
@@ -3263,7 +3275,6 @@ class VentanaDigitales extends JFrame {
             if (!ahora.equals(antes)) { foxCola.clear(); foxLlaman.clear(); foxTextoPlan = ""; nuevoContacto(); }
             // colores
             colores.aplicar();
-            d.dispose();
             generarMensajes();
             actualizarPie();
             releer.run();
@@ -3272,15 +3283,179 @@ class VentanaDigitales extends JFrame {
             if (!actividadCache.equals(ahora))
                 lblEstado.setText("  " + nombreActividad(actividadCache) + " solo funciona en FT8: en FT4 se trabaja normal.");
             if (cambio && btnEscuchar.isSelected()) escuchar(true);
-        });
+        };
+        aceptar.addActionListener(e -> { if (!ajustesAlDia()) return; d.dispose(); guardar.run(); });
+        bAplicar.addActionListener(e -> { if (!ajustesAlDia()) return; guardar.run(); lHecho.setText("✓ Cambios aplicados"); borraHecho.restart(); });
         bot.add(cancelar);
+        bot.add(bAplicar);
         bot.add(aceptar);
-        todo.add(bot, BorderLayout.SOUTH);
+        JPanel pie = new JPanel(new BorderLayout());
+        pie.setOpaque(false);
+        pie.add(lHecho, BorderLayout.WEST);
+        pie.add(bot, BorderLayout.CENTER);
+        pie.add(new Esquina(d), BorderLayout.EAST);
+        todo.add(pie, BorderLayout.SOUTH);
         d.setContentPane(todo);
         Rectangle pantalla = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        d.setMinimumSize(new Dimension(Math.min(600, pantalla.width), Math.min(380, pantalla.height)));
         d.setSize(Math.min(1320, pantalla.width - 20), Math.min(960, pantalla.height - 20));
         d.setLocationRelativeTo(this);
+        // como se dejó la última vez, si sigue cabiendo en la pantalla
+        String[] m = LibroGuardiaUI.ConfigApp.get("VENTANA_AJUSTES_DIG", "").split(",");
+        try {
+            Rectangle r = new Rectangle(Integer.parseInt(m[0]), Integer.parseInt(m[1]), Integer.parseInt(m[2]), Integer.parseInt(m[3]));
+            boolean cabe = false;
+            for (GraphicsDevice g : GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices())
+                if (g.getDefaultConfiguration().getBounds().contains(r)) cabe = true;
+            if (cabe) d.setBounds(r);
+        } catch (Exception ignored) { }
+        Rectangle queda = d.getBounds();
+        d.addWindowListener(new WindowAdapter() {
+            // al ponerle la barra de arriba crecía 2 puntos cada vez que se abría
+            @Override public void windowOpened(WindowEvent e) {
+                SwingUtilities.invokeLater(() -> SwingUtilities.invokeLater(() -> { if (Math.abs(d.getWidth() - queda.width) <= 8) d.setBounds(queda); }));
+            }
+            @Override public void windowClosed(WindowEvent e) {
+                Rectangle r = d.getBounds();
+                LibroGuardiaUI.ConfigApp.put("VENTANA_AJUSTES_DIG", r.x + "," + r.y + "," + r.width + "," + r.height);
+                if (ajustes == d) ajustes = null;
+            }
+        });
         d.setVisible(true);
+    }
+
+    /** Si con la ventana abierta se ha cambiado de emisora, lo que enseña es de la otra: no se guarda, se cierra. */
+    private boolean ajustesAlDia() {
+        if (AudioEmisora.nombre().equals(ajustesDe)) return true;
+        ajustes.dispose();
+        lblEstado.setText("  Has cambiado de emisora: abre otra vez AJUSTES…");
+        return false;
+    }
+
+    /** Los cuadros de los ajustes, en tres, dos o una columna según lo ancha que sea la ventana. Lo que no cabe, con la barra de al lado. */
+    private static final class PanelAjustes extends JPanel implements Scrollable {
+        private static final int TRES = 1290, DOS = 880, MINIMO = 520;
+        private final JComponent sonido, ptt, protecciones, colores, avisos, especiales, opciones;
+        private int columnas;
+
+        PanelAjustes(JComponent sonido, JComponent ptt, JComponent protecciones, JComponent colores, JComponent avisos, JComponent especiales, JComponent opciones) {
+            super(new GridBagLayout());
+            this.sonido = sonido; this.ptt = ptt; this.protecciones = protecciones; this.colores = colores;
+            this.avisos = avisos; this.especiales = especiales; this.opciones = opciones;
+            setBackground(FONDO);
+            setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+            colocar(TRES);
+        }
+
+        void colocar(int ancho) {
+            int n = ancho >= TRES ? 3 : ancho >= DOS ? 2 : 1;
+            if (n == columnas) return;
+            columnas = n;
+            removeAll();
+            GridBagConstraints g = new GridBagConstraints();
+            g.fill = GridBagConstraints.BOTH;
+            g.insets = new Insets(4, 4, 4, 4);
+            g.weightx = 1;
+            g.gridx = 0; g.gridy = 0;
+            if (n == 3) {
+                add(sonido, g);
+                g.gridx = 1; add(ptt, g);
+                g.gridx = 2; add(protecciones, g);
+                g.gridx = 0; g.gridy = 1; g.gridwidth = 2; g.weighty = 1;
+                add(colores, g);
+                JPanel derecha = new JPanel(new BorderLayout(0, 8));
+                derecha.setOpaque(false);
+                derecha.add(avisos, BorderLayout.NORTH);
+                derecha.add(especiales);
+                if (opciones != null) derecha.add(opciones, BorderLayout.SOUTH);
+                g.gridx = 2; g.gridwidth = 1;
+                add(derecha, g);
+            } else {
+                JComponent[][] cs = n == 2 ? new JComponent[][]{{sonido, ptt, opciones}, {protecciones, avisos, especiales}}
+                        : new JComponent[][]{{sonido, ptt, opciones, protecciones, avisos, especiales}};
+                JPanel lado = new JPanel(new GridLayout(1, n, 8, 0));
+                lado.setOpaque(false);
+                for (JComponent[] col : cs) {
+                    JPanel c = new JPanel(new GridBagLayout());
+                    c.setOpaque(false);
+                    GridBagConstraints h = new GridBagConstraints();
+                    h.fill = GridBagConstraints.BOTH; h.weightx = 1; h.gridx = 0;
+                    int queda = 0;
+                    for (JComponent x : col) if (x != null) queda++;
+                    for (JComponent x : col) if (x != null) { h.insets = new Insets(0, 0, --queda > 0 ? 8 : 0, 0); h.weighty = queda == 0 ? 1 : 0; c.add(new Firme(x), h); }
+                    lado.add(c);
+                }
+                add(new Firme(lado), g);
+                g.gridy = 1; g.weighty = 1;
+                add(new Firme(colores), g);
+            }
+            revalidate();
+            repaint();
+        }
+
+        /** Con tres columnas, lo de COLORES y MODOS ESPECIALES lleva su propia barra: basta con que se vea lo demás. */
+        private int altoTres() {
+            Insets i = getInsets();
+            int arriba = Math.max(sonido.getPreferredSize().height, Math.max(ptt.getPreferredSize().height, protecciones.getPreferredSize().height));
+            return i.top + i.bottom + 16 + arriba + avisos.getPreferredSize().height + 16 + 190 + (opciones == null ? 0 : opciones.getPreferredSize().height);
+        }
+        @Override public Dimension getPreferredSize() {
+            Dimension d = super.getPreferredSize();
+            return columnas == 3 ? new Dimension(d.width, altoTres()) : new Dimension(Math.min(d.width, MINIMO), d.height);
+        }
+        @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
+        @Override public int getScrollableUnitIncrement(Rectangle r, int o, int s) { return 20; }
+        @Override public int getScrollableBlockIncrement(Rectangle r, int o, int s) { return Math.max(40, r.height - 40); }
+        @Override public boolean getScrollableTracksViewportWidth() { return columnas > 1 || getParent() == null || getParent().getWidth() >= MINIMO; }
+        @Override public boolean getScrollableTracksViewportHeight() { return getParent() != null && getParent().getHeight() >= getPreferredSize().height; }
+    }
+
+    /** Se puede estrechar, pero no aplastar: su alto es siempre el que necesita. */
+    private static final class Firme extends JPanel {
+        Firme(JComponent c) { super(new BorderLayout()); setOpaque(false); add(c); }
+        @Override public Dimension getMinimumSize() { return new Dimension(40, getPreferredSize().height); }
+    }
+
+    /** Un panel que dentro de su barra siempre ocupa el ancho que hay. */
+    private static final class AlAncho extends JPanel implements Scrollable {
+        AlAncho() { super(new GridBagLayout()); }
+        @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
+        @Override public int getScrollableUnitIncrement(Rectangle r, int o, int s) { return 16; }
+        @Override public int getScrollableBlockIncrement(Rectangle r, int o, int s) { return Math.max(16, r.height - 16); }
+        @Override public boolean getScrollableTracksViewportWidth() { return true; }
+        @Override public boolean getScrollableTracksViewportHeight() { return false; }
+    }
+
+    /** La esquina de abajo a la derecha, para estirar la ventana: el borde es muy fino y cuesta cogerlo. */
+    private static final class Esquina extends JComponent {
+        Esquina(Window w) {
+            setPreferredSize(new Dimension(24, 24));
+            setCursor(Cursor.getPredefinedCursor(Cursor.SE_RESIZE_CURSOR));
+            setToolTipText("Arrastra para cambiar el tamaño");
+            MouseAdapter m = new MouseAdapter() {
+                private Point p; private Dimension t;
+                @Override public void mousePressed(MouseEvent e) { p = e.getLocationOnScreen(); t = w.getSize(); }
+                @Override public void mouseDragged(MouseEvent e) {
+                    if (p == null) return;
+                    Point q = e.getLocationOnScreen();
+                    Dimension min = w.getMinimumSize();
+                    w.setSize(Math.max(min.width, t.width + q.x - p.x), Math.max(min.height, t.height + q.y - p.y));
+                    w.validate();
+                }
+                @Override public void mouseReleased(MouseEvent e) { p = null; }
+            };
+            addMouseListener(m);
+            addMouseMotionListener(m);
+        }
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = (Graphics2D) g0.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setColor(new Color(143, 166, 200));
+            g.setStroke(new BasicStroke(1.6f));
+            int x = getWidth() - 7, y = getHeight() - 7;
+            for (int k = 4; k <= 12; k += 4) g.drawLine(x - k, y, x, y - k);
+            g.dispose();
+        }
     }
 
     /** Una línea informativa (no se puede tocar porque no hay nada que elegir). */

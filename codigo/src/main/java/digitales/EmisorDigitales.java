@@ -104,6 +104,7 @@ public final class EmisorDigitales {
     public void ponerSalida(String nombre) { salida = nombre == null ? "" : nombre; }
     /** Nivel del audio en dB (0 = el máximo, -40 = muy bajo). */
     public void ponerNivelDb(double db) { nivelDb = Math.max(-60, Math.min(0, db)); }
+    private double amplitud() { return Math.pow(10, nivelDb / 20.0) * 32000; }
     /** Avisa de que el periodo que empezó en inicio (ms UTC) ya está descodificado. */
     public void descodificado(long inicio) { if (inicio > descodificadoHasta) descodificadoHasta = inicio; }
     /** Si no se está escuchando, no hay que esperar a ninguna descodificación. */
@@ -286,7 +287,7 @@ public final class EmisorDigitales {
             linea = abridor.abrir(salida);
             int fs = linea.tasa(), canales = linea.canales();
             float[] a = remuestrear(a12, fs);
-            double amp = Math.pow(10, nivelDb / 20.0) * 32000;
+            double amp = amplitud();
             if (cortar) return;
             ptt.poner(true);
             pttPuesto = true;
@@ -313,8 +314,10 @@ public final class EmisorDigitales {
                     if (i >= a.length) break;
                 }
                 int n = Math.min(trozo, a.length - i);
+                double antes = amp, nueva = amplitud();      // 2.60: el nivel se puede mover mientras transmite (poco a poco, sin chasquido)
+                amp = nueva;
                 for (int k = 0; k < n; k++) {
-                    int v = (int) Math.round(a[i + k] * amp);
+                    int v = (int) Math.round(a[i + k] * (antes == nueva ? nueva : antes + (nueva - antes) * (k + 1) / n));
                     v = Math.max(-32767, Math.min(32767, v));
                     for (int c = 0; c < canales; c++) {
                         int o = (k * canales + c) * 2;
@@ -348,7 +351,7 @@ public final class EmisorDigitales {
         try {
             linea = abridor.abrir(salida);
             int fs = linea.tasa(), canales = linea.canales();
-            double amp = Math.pow(10, nivelDb / 20.0) * 32000;
+            double amp = amplitud();
             ptt.poner(true);
             pttPuesto = true;
             Thread.sleep(ANTES_PTT_MS);
@@ -358,9 +361,11 @@ public final class EmisorDigitales {
             long fin = System.currentTimeMillis() + AFINAR_MAX_MS;
             int rampa = fs / 100, hechas = 0;
             while (afinando && !cortar && System.currentTimeMillis() < fin) {
+                double antes = amp, nueva = amplitud();      // 2.60: al afinar, el nivel de salida se oye al momento
+                amp = nueva;
                 for (int k = 0; k < trozo; k++) {
                     double env = Math.min(1.0, (hechas + k) / (double) rampa);
-                    int v = (int) Math.round(Math.sin(fase) * amp * env);
+                    int v = (int) Math.round(Math.sin(fase) * (antes == nueva ? nueva : antes + (nueva - antes) * (k + 1) / trozo) * env);
                     fase += dfase;
                     if (fase > 2 * Math.PI) fase -= 2 * Math.PI;
                     for (int c = 0; c < canales; c++) {

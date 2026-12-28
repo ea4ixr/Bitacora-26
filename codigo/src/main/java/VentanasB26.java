@@ -48,6 +48,16 @@ public class VentanasB26 {
       max.addActionListener(e->f.setExtendedState((f.getExtendedState()&Frame.MAXIMIZED_BOTH)!=0?Frame.NORMAL:Frame.MAXIMIZED_BOTH));
       if(f.isResizable()){ bs.add(min); bs.add(max);} else bs.add(min);
     }
+    // 2.60: los diálogos que lo piden (Ajustes de DIGITALES) también se pueden poner a toda la pantalla y volver
+    Runnable grande = null;
+    if(w instanceof JDialog dg && dg.isResizable() && Boolean.TRUE.equals(rp.getClientProperty("b26.maximizar"))){
+      Rectangle[] antes={null};
+      grande=()->{ Rectangle p=GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        if(p.equals(dg.getBounds())){ if(antes[0]!=null) dg.setBounds(antes[0]); else { dg.setSize(p.width*3/4,p.height*3/4); dg.setLocationRelativeTo(null); } }
+        else { antes[0]=dg.getBounds(); dg.setBounds(p); } dg.validate(); };
+      JButton max=boton("□",false); Runnable gr=grande; max.addActionListener(e->gr.run()); bs.add(max);
+    }
+    final Runnable aLoGrande=grande;
     JButton x=boton("✕",true); x.addActionListener(e->w.dispatchEvent(new WindowEvent(w,WindowEvent.WINDOW_CLOSING)));
     bs.add(x); barra.add(bs,BorderLayout.EAST);
     // Mover la ventana arrastrando la barra (botón izquierdo); doble clic: maximizar
@@ -56,7 +66,7 @@ public class VentanasB26 {
       public void mouseDragged(MouseEvent e){ if(p0==null) return; if(w instanceof Frame f && (f.getExtendedState()&Frame.MAXIMIZED_BOTH)!=0) return;
         Point p=e.getLocationOnScreen(); w.setLocation(w0.x+p.x-p0.x, w0.y+p.y-p0.y); }
       public void mouseReleased(MouseEvent e){ p0=null; }
-      public void mouseClicked(MouseEvent e){ if(e.getClickCount()==2 && SwingUtilities.isLeftMouseButton(e) && w instanceof Frame f && f.isResizable())
+      public void mouseClicked(MouseEvent e){ if(aLoGrande!=null){ if(e.getClickCount()==2 && SwingUtilities.isLeftMouseButton(e)) aLoGrande.run(); return; } if(e.getClickCount()==2 && SwingUtilities.isLeftMouseButton(e) && w instanceof Frame f && f.isResizable())
         f.setExtendedState((f.getExtendedState()&Frame.MAXIMIZED_BOTH)!=0?Frame.NORMAL:Frame.MAXIMIZED_BOTH); } };
     for(JComponent c:new JComponent[]{barra,tit}){ c.addMouseListener(mover); c.addMouseMotionListener(mover); }
     tp.add(barra,BorderLayout.CENTER);
