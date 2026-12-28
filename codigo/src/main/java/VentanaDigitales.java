@@ -2987,7 +2987,6 @@ class VentanaDigitales extends JFrame {
         ajustes = d;
         ajustesDe = AudioEmisora.nombre();
         d.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
-        d.getRootPane().putClientProperty("b26.noVestir", true);   // panel de trabajo: se queda como está
         d.getRootPane().putClientProperty("b26.maximizar", true);
         JComboBox<String> entrada = new JComboBox<>();
         entrada.addItem("(la de por defecto de Windows)");
@@ -3151,6 +3150,8 @@ class VentanaDigitales extends JFrame {
         JSpinner sSerie = new JSpinner(new SpinnerNumberModel(serie(), 1, 7999, 1));
         sSerie.setToolTipText("Número de serie que llevará el próximo contacto (EU VHF y RTTY Roundup); sube solo al guardar cada contacto");
         JSpinner sSenales = new JSpinner(new SpinnerNumberModel(foxSenales(), 1, 5, 1));
+        EstiloB26.numero(sSerie);      // 2.60: como en las demás ventanas
+        EstiloB26.numero(sSenales);
         sSenales.setToolTipText("Como FOX: cuántas señales se transmiten a la vez (cada una con menos potencia)");
         JButton bFox = boton("Ventana FOX…");
         bFox.addActionListener(e -> abrirVentanaFox());
@@ -3224,7 +3225,7 @@ class VentanaDigitales extends JFrame {
         todo.add(rueda);
         JPanel bot = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         bot.setOpaque(false);
-        JButton cancelar = boton("Cancelar"), bAplicar = boton("Aplicar"), aceptar = boton("Aceptar");
+        JButton cancelar = new JButton("Cancelar"), bAplicar = new JButton("Aplicar"), aceptar = new JButton("Aceptar");
         bAplicar.setToolTipText("Guarda los cambios y deja la ventana abierta");
         aceptar.setToolTipText("Guarda los cambios y cierra la ventana");
         JLabel lHecho = lbl(" ", f(Font.BOLD, 13), VERDE);
@@ -3298,7 +3299,7 @@ class VentanaDigitales extends JFrame {
         d.setContentPane(todo);
         Rectangle pantalla = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
         d.setMinimumSize(new Dimension(Math.min(600, pantalla.width), Math.min(380, pantalla.height)));
-        d.setSize(Math.min(1320, pantalla.width - 20), Math.min(960, pantalla.height - 20));
+        d.setSize(Math.min(1380, pantalla.width - 20), Math.min(960, pantalla.height - 20));
         d.setLocationRelativeTo(this);
         // como se dejó la última vez, si sigue cabiendo en la pantalla
         String[] m = LibroGuardiaUI.ConfigApp.get("VENTANA_AJUSTES_DIG", "").split(",");
@@ -3334,7 +3335,7 @@ class VentanaDigitales extends JFrame {
 
     /** Los cuadros de los ajustes, en tres, dos o una columna según lo ancha que sea la ventana. Lo que no cabe, con la barra de al lado. */
     private static final class PanelAjustes extends JPanel implements Scrollable {
-        private static final int TRES = 1290, DOS = 880, MINIMO = 520;
+        private static final int TRES = 1270, DOS = 880, MINIMO = 520;
         private final JComponent sonido, ptt, protecciones, colores, avisos, especiales, opciones;
         private int columnas;
 
@@ -3466,7 +3467,7 @@ class VentanaDigitales extends JFrame {
     }
 
     private static JLabel nota(String t) {
-        JLabel l = lbl("<html><div style='width:300px'><span style='color:#8fa6c8'>" + t + "</span></div></html>", f(Font.PLAIN, 12), TEXTO);
+        JLabel l = lbl("<html><div style='width:250px'><span style='color:#8fa6c8'>" + t + "</span></div></html>", f(Font.PLAIN, 12), TEXTO);
         l.setAlignmentX(0);
         return l;
     }

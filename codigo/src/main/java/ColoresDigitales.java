@@ -249,6 +249,7 @@ final class ColoresDigitales {
             // LoTW
             tLotw = campo(lotwUrl);
             sDias = new JSpinner(new SpinnerNumberModel(lotwDias, 1, 3650, 1));
+            EstiloB26.numero(sDias);
             JLabel eLotw = etiqueta(DatosDigitales.estadoLotw());
             JButton bLotw = boton("Buscar ahora");
             bLotw.addActionListener(e -> descargar(bLotw, eLotw, () -> tLotw.getText().trim(), DatosDigitales::ficheroLotw,
