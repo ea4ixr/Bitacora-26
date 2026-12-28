@@ -1609,6 +1609,7 @@ final class RigDirecto implements RigCat {
                 int m = modoKenwood(r.charAt(29));
                 if (m != 0) modo = m;
                 vfoB = r.charAt(30) == '1';
+                enMemoria = r.charAt(30) == '2';   // 2.62
                 split = r.charAt(32) == '1';
                 if (!tx && r.charAt(30) == '0') freqA = freq;   // 2.46: así la del otro VFO está siempre al día
                 else if (!tx && vfoB) freqB = freq;
@@ -1841,6 +1842,14 @@ final class RigDirecto implements RigCat {
         }
     }
 
+    /** 2.62: TS-870: la emisora está en una de sus memorias (tecla M/V): si no se vuelve antes al VFO A, la frecuencia que se le manda no se ve. */
+    private volatile boolean enMemoria = false;
+    private void salirDeMemoria() {
+        if (!enMemoria || !tipo.contains("TS-870")) return;
+        enMemoria = false;
+        escribir("FR0;FT0;");
+    }
+
     private String ordenFrecuencia(String vfo, long hz) {
         return vfo + (yaesu ? String.format("%0" + cifras + "d", hz) : String.format("%011d", hz)) + ";";
     }
@@ -1940,8 +1949,8 @@ final class RigDirecto implements RigCat {
     private void putKenwood(String p, int v) {
         String fr = pf.ordenVfo;
         switch (p) {
-            case "Freq" -> escribir(ordenFrecuencia(vfoB ? "FB" : "FA", v));
-            case "FreqA" -> escribir(ordenFrecuencia("FA", v));
+            case "Freq" -> { salirDeMemoria(); escribir(ordenFrecuencia(vfoB ? "FB" : "FA", v)); }
+            case "FreqA" -> { salirDeMemoria(); escribir(ordenFrecuencia("FA", v)); }
             case "FreqB" -> escribir(ordenFrecuencia("FB", v));
             case "Mode" -> { String o = ordenModo(v); if (o != null) escribir(o); }
             case "Tx" -> escribir(v == PM_TX ? "TX;" : "RX;");

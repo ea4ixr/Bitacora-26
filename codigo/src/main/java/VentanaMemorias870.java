@@ -96,6 +96,7 @@ final class VentanaMemorias870 extends JDialog {
                 if (!sel) setForeground(!hay ? APAGADO : c == 1 ? EstiloB26.AMBAR : CLARO);
                 setHorizontalAlignment(c == 1 || c == 4 ? RIGHT : c == 0 ? CENTER : LEFT);
                 setFont(new Font("Arial", c == 1 && hay ? Font.BOLD : Font.PLAIN, 13));
+                setBorder(BorderFactory.createEmptyBorder(0, 6, 0, 8));
                 return this;
             }
         };
@@ -126,7 +127,7 @@ final class VentanaMemorias870 extends JDialog {
         bGuardar.putClientProperty(EstiloB26.PRINCIPAL, Boolean.TRUE);
         bGuardar.setToolTipText("Apunta en un archivo las 100 memorias como están ahora");
         bRecuperar.setToolTipText("Vuelve a dejar las memorias como estaban en una copia (antes enseña qué va a cambiar)");
-        bGuardar.addActionListener(x -> guardar());
+        bGuardar.addActionListener(x -> guardar(false));
         bRecuperar.addActionListener(x -> recuperar());
         JPanel bs = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         bs.setOpaque(false);
@@ -172,7 +173,7 @@ final class VentanaMemorias870 extends JDialog {
         refrescar();
     }
 
-    private boolean estaba = true;
+    private boolean estaba = true, guardadaSola = false;
     private void refrescar() {
         boolean con = cat.catConectado();
         ControlEmisora.EmisoraConfig e = ControlEmisora.emisoraActiva();
@@ -180,6 +181,10 @@ final class VentanaMemorias870 extends JDialog {
         int van = memorias.sabidas();
         if (con && van == 0 && !memorias.leyendo() && !memorias.noContesta()) memorias.leerTodas();      // se ha vuelto a conectar
         completa = van == Memorias870.CUANTAS;
+        if (con && completa && !guardadaSola) {
+            guardadaSola = true;
+            if (copias().isEmpty()) { guardar(true); return; }      // la primera vez, una copia sola: para poder volver a como estaban
+        }
         for (int n = 0; n < Memorias870.CUANTAS; n++) if (memorias.noAceptada(n) && poniendo == null) { mensaje = "La emisora no ha aceptado la memoria " + String.format("%02d", n); colorMensaje = NARANJA; }
         int hay = 0;
         for (int n = 0; n < Memorias870.CUANTAS; n++) { Memorias870.Memoria m = memorias.de(n); if (m != null && !m.vacia()) hay++; }
@@ -188,7 +193,7 @@ final class VentanaMemorias870 extends JDialog {
         else if (memorias.noContesta()) poner("La emisora no contesta a las memorias", NARANJA);
         else if (!completa) poner("Leyendo las memorias… " + van + " de " + Memorias870.CUANTAS, EstiloB26.AMBAR);
         else if (!mensaje.isEmpty()) poner(mensaje, colorMensaje);
-        else { File u = ultimaCopia(); poner(hay + (hay == 1 ? " memoria" : " memorias") + " con algo" + (u == null ? " · todavía no hay ninguna copia" : " · copia del " + fechaDe(u).format(FECHA)), u == null ? EstiloB26.NOTA : VERDE_CLARO); }
+        else { File u = ultimaCopia(); poner(hay + (hay == 1 ? " memoria" : " memorias") + (u == null ? "" : " · copia del " + fechaDe(u).format(FECHA)), u == null ? EstiloB26.NOTA : VERDE_CLARO); }
         if (con != estaba) { estaba = con; tabla.repaint(); }
         botones();
     }
@@ -370,10 +375,10 @@ final class VentanaMemorias870 extends JDialog {
         return LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(f.lastModified()), java.time.ZoneId.systemDefault());
     }
 
-    private void guardar() {
+    private void guardar(boolean sola) {
         if (!completa) return;
         LocalDateTime ya = LocalDateTime.now();
-        StringBuilder sb = new StringBuilder("# Bitácora 26 · memorias de la emisora " + emisora + " (Kenwood TS-870)\r\n# Copia del " + ya.format(FECHA) + "\r\n");
+        StringBuilder sb = new StringBuilder("# Bitácora 26 · memorias de la emisora " + emisora + " (Kenwood TS-870)\r\n# Copia del " + ya.format(FECHA) + (sola ? " (la primera, hecha sola)" : "") + "\r\n");
         int n = 0;
         for (int i = 0; i < Memorias870.CUANTAS; i++) {
             Memorias870.Memoria m = memorias.de(i);
@@ -384,7 +389,7 @@ final class VentanaMemorias870 extends JDialog {
             File d = VentanaMenus.carpetaCopias();
             d.mkdirs();
             java.nio.file.Files.write(new File(d, prefijo() + ya.format(EN_NOMBRE) + ".txt").toPath(), sb.toString().getBytes(StandardCharsets.UTF_8));
-            decir("Copia guardada: " + n + " memorias, " + ya.format(FECHA), VERDE_CLARO);
+            decir((sola ? "Primera copia guardada sola: " : "Copia guardada: ") + n + (n == 1 ? " memoria" : " memorias"), VERDE_CLARO);
         } catch (Exception ex) { decir("No se ha podido guardar la copia: " + ex.getMessage(), NARANJA); }
     }
 
