@@ -3464,6 +3464,9 @@ public class ControlEmisora {
         return dosReceptores && d.length() >= 7 ? Math.max(v, Integer.parseInt(d.substring(4, 7))) : v;
     }
 
+    /** 2.65: los tres medidores de la TS-870 (ROE, COMP y ALC), por turnos mientras transmite. */
+    private final MedidoresPorTurno porTurno = new MedidoresPorTurno();
+
     /** 2.49: la última señal del VFO en uso, en unidades S (9 = S9, 10 = S9+10…); NaN = no se sabe. */
     volatile double ultimaSenal = Double.NaN;
     /** Respuesta de un medidor. Devuelve true si ya está atendida. */
@@ -3488,14 +3491,14 @@ public class ControlEmisora {
         }
         if (!prefijo.equals("RM") || d.length() < 4) return false;
         int cual = d.charAt(0) - '0';
-        if (tipo == 2) {   // la TS-870 solo da el medidor que tenga elegido con METER
-            if (emisoraTransmitiendo && d.length() >= 5) {
-                int v = Math.min(30, Integer.parseInt(d.substring(1, 5)));
+        if (tipo == 2) {   // la TS-870 solo da el medidor que tenga elegido con METER. 2.65: transmitiendo se le van eligiendo todos
+            int v = d.length() < 5 ? -1 : porTurno.llega(cual, Math.min(30, Integer.parseInt(d.substring(1, 5))), System.currentTimeMillis());
+            if (emisoraTransmitiendo && v >= 0) {
                 if (cual == 1) m.roe(valorRoe(v));
                 else if (cual == 2) m.compPorCiento(v / 30.0);
                 else if (cual == 3) m.alc(v / 30.0);
             }
-            return false;
+            return porTurno.girando();   // el botón METER sigue diciendo el que ha elegido el usuario
         }
         int v = valorRm(d);
         if (cual == 8) {   // 2.47: el voltaje se lee también al recibir
@@ -3556,6 +3559,7 @@ public class ControlEmisora {
             if (!emisoraConOrdenesDsp()) return;
             int sig = meterActual % (panelEs891 ? 5 : 3) + 1;
             mostrarMeter(sig);
+            if (!panelEs891) porTurno.elige(sig);   // 2.65
             btnMeter.putClientProperty("usadoMs", System.currentTimeMillis());
             ordenDirecta("medidor " + (panelEs891 ? TEXTOS_METER_891 : TEXTOS_METER)[sig - 1],
                     panelEs891 ? ORDENES_METER_891[sig - 1] : "RM" + sig + ";");
@@ -3770,6 +3774,7 @@ public class ControlEmisora {
                         registroCatTrafico("Directa -> " + r);
                         consultasPendientes = 0;
                         if (es870) mirarGiro(r);
+                        if (es870 && (r.equals("TX;") || r.equals("RX;"))) porTurno.transmite(r.charAt(0) == 'T', System.currentTimeMillis());   // 2.65: al instante: en CW entra y sale entre letra y letra
                         procesarRespuestaEmisora(r);
                     });
                     rig = directo;
@@ -3802,6 +3807,7 @@ public class ControlEmisora {
                 int turnoMed = 0, sinVoltaje = 0, turnoTono = 0;
                 boolean voltaje = directo != null && daVoltaje(emisoraActiva()), pedidoVoltaje = false;   // 2.47
                 boolean tx = false;
+                porTurno.empezar(tipoMed == 2 && !"NO".equals(LibroGuardiaUI.ConfigApp.get("CAT_MEDIDORES", "SI")));   // 2.65
                 boolean primeraRonda = directo != null;   // conexión directa: al conectar se preguntan todos los mandos de golpe
                 while (app.catConectado && miSesion == sesionCat) {
                     long ahora = System.currentTimeMillis();
@@ -3840,6 +3846,7 @@ public class ControlEmisora {
                         emisoraTransmitiendo = tx;
                         if (ahora - ultimaPantalla > 400) { ultimaPantalla = ahora; CharlaEmisora.pantalla(loQueMarcan()); }
                         if (tipoMed > 0) medidores.transmite(tx);
+                        if (tipoMed == 2) porTurno.transmite(tx, ahora);   // 2.65
                         if (dosReceptores && pantallaVfo != null) pantallaVfo.lcdOtro.medidores.transmite(tx);   // 2.48: mientras se transmite, el otro tampoco escucha
                     }
                     // Conexión directa, al conectar: todos los mandos de una vez (en tandas de 4), así la pestaña
@@ -3870,9 +3877,25 @@ public class ControlEmisora {
                         sinVoltaje = consultasPendientes > 0 ? sinVoltaje + 1 : 0;
                         if (sinVoltaje >= 3) { voltaje = false; registroCat("Voltaje: la emisora no contesta a RM8; no se pregunta más"); }
                     }
+                    String suMedidor = tipoMed == 2 ? porTurno.alSoltar(ahora) : null;   // 2.65: TS-870: al soltar, el medidor que tenía
+                    if (tipoMed == 2) directo.alCerrar = porTurno.pendiente();
+                    if (suMedidor != null) {
+                        ultimoEnvio = ahora;
+                        esperaMax = 400;
+                        consultasPendientes = 1;
+                        directo.preguntaMedidor(suMedidor);
+                        continue;
+                    }
                     if (tipoMed > 0 && consultaExtra == null && medidores.isShowing()
-                            && ahora - ultimoMedidor >= (panelCascada != null && panelCascada.isShowing() ? cadaMed * 2 : cadaMed)) {
+                            && ahora - ultimoMedidor >= (panelCascada != null && panelCascada.isShowing() && !(tipoMed == 2 && tx) ? cadaMed * 2 : cadaMed)) {
                         String pregunta = preguntaMedidor(tipoMed, tx, turnoMed, voltaje, !dosReceptores ? 0 : dobleEscucha ? 2 : enVfoB() ? 1 : 0);
+                        boolean juntos = tipoMed == 2 && tx && cadaMed < 100 && porTurno.girando();   // 2.65: potencia y medidor en el mismo turno: la voz va a golpes y así cada uno se mira casi 5 veces por segundo
+                        if (juntos || pregunta.equals("RM;")) {   // 2.65: TS-870, transmitiendo
+                            boolean podia = porTurno.puede();
+                            pregunta = (juntos ? "SM;" : "") + porTurno.pregunta(ahora);
+                            if (podia && !porTurno.puede()) registroCat("Medidores: la emisora no deja cambiar de medidor transmitiendo; se enseña solo el que tenga elegido");
+                            directo.alCerrar = porTurno.pendiente();
+                        }
                         if (pregunta.startsWith("SM") && directo.faltaLaSenal()) { Thread.sleep(5); continue; }   // 2.52: FTX-1: de una en una, para saber de qué VFO es
                         turnoMed++;
                         ultimoMedidor = ultimoEnvio = ahora;

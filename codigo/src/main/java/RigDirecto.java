@@ -803,11 +803,14 @@ final class RigDirecto implements RigCat {
         t.start();
     }
 
+    /** 2.65: TS-870: si se desconecta mientras transmite, la orden que le deja el medidor que tenía. */
+    volatile String alCerrar = "";
     /** Cierra el puerto (al desconectar el CAT). */
     void cerrar() {
         if (barriendo) { pararBarrido(); try { for (int i = 0; i < 40 && barriendo; i++) Thread.sleep(20); } catch (InterruptedException ignored) { } }   // 2.49: que vuelva a su frecuencia
         parar = true;
         if (actual == this) actual = null;
+        if (!alCerrar.isEmpty()) try { alPuerto(alCerrar); Thread.sleep(40); } catch (Exception ignored) { }   // 2.65
         if (avisando) try { avisando = false; alPuerto("AI0;"); Thread.sleep(80); } catch (Exception ignored) { }   // 2.47: la emisora se queda como estaba
         if (pf.ft847) try { escribirBytes(new byte[]{0, 0, 0, 0, (byte) 0x80}); Thread.sleep(80); } catch (Exception ignored) { }   // CAT OFF
         puerto.close();
