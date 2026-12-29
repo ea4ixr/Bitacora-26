@@ -1,10 +1,18 @@
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -12,6 +20,7 @@ import java.util.Map;
  * Al escribir un indicativo en el contacto, o al seleccionar un contacto del log, marca en verde
  * las bandas y modos (PH = fonía, CW, DIG = digitales) en los que ya se ha hecho contacto con ese indicativo.
  * Solo lee la base de datos: no cambia nada.
+ * 2.63: con el ratón encima de una casilla marcada sale un banner con las veces, los modos y las fechas (BannerTrabajado).
  */
 class PanelTrabajado extends JComponent {
 
@@ -34,6 +43,18 @@ class PanelTrabajado extends JComponent {
     private final LibroGuardiaUI app;
     private String indicativo = "";
     private Map<String, Integer> trabajados = new HashMap<>();   // "40m|PH" -> nº de contactos
+    private List<Hecho> hechos = new ArrayList<>();   // 2.63: esos contactos, del más nuevo al más antiguo
+    private BannerTrabajado banner;
+    private String enBanner = "";   // casilla que se está enseñando ("" = ninguna)
+
+    /** Un contacto con el indicativo que se mira (fecha y hora, en UTC, como están guardadas). En las actividades de PUNTOS puede valer por varios. */
+    record Hecho(String banda, String grupo, String modo, String fecha, String hora, int veces) {
+        long orden() {
+            try { return LocalDateTime.of(LocalDate.parse(fecha.trim(), DIA), LocalTime.parse(hora.trim().length() > 5 ? hora.trim().substring(0, 5) : hora.trim())).toEpochSecond(ZoneOffset.UTC); }
+            catch (Exception e) { return Long.MIN_VALUE; }
+        }
+    }
+    private static final DateTimeFormatter DIA = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private final Timer espera;
     private String pendiente = "";
     private int peticion = 0;
@@ -48,6 +69,51 @@ class PanelTrabajado extends JComponent {
         // Pequeña espera para no consultar la base de datos a cada letra que se escribe
         espera = new Timer(250, e -> buscarAhora(pendiente));
         espera.setRepeats(false);
+        MouseAdapter raton = new MouseAdapter() {      // 2.63: el banner
+            @Override public void mouseMoved(MouseEvent e) { verBanner(e.getPoint()); }
+            @Override public void mouseDragged(MouseEvent e) { verBanner(e.getPoint()); }
+            @Override public void mouseEntered(MouseEvent e) { verBanner(e.getPoint()); }
+            @Override public void mouseExited(MouseEvent e) { verBanner(null); }
+        };
+        addMouseListener(raton);
+        addMouseMotionListener(raton);
+        addHierarchyListener(e -> { if (!isShowing()) verBanner(null); });
+    }
+
+    /** Casilla marcada que hay en ese punto: "40m|DIG" ("" = ninguna). */
+    private String marcadaEn(Point p) {
+        if (p == null || indicativo.isEmpty()) return "";
+        for (int f = 0; f < MODOS.length; f++)
+            for (int c = 0; c < BANDAS.length; c++)
+                if (celda(c, f).contains(p)) { String k = BANDAS[c] + "|" + MODOS[f]; return trabajados.containsKey(k) ? k : ""; }
+        return "";
+    }
+
+    /** 2.63: el banner de la casilla marcada que está debajo del ratón; se queda mientras el ratón siga en ella. */
+    private void verBanner(Point p) {
+        String k = isShowing() ? marcadaEn(p) : "";
+        if (k.equals(enBanner)) return;
+        enBanner = k;
+        if (k.isEmpty()) { if (banner != null) banner.setVisible(false); return; }
+        if (banner == null || banner.getOwner() != SwingUtilities.getWindowAncestor(this)) {
+            if (banner != null) banner.dispose();
+            banner = new BannerTrabajado(SwingUtilities.getWindowAncestor(this));
+        }
+        String[] w = k.split("\\|");
+        Rectangle r = null;
+        for (int c = 0; c < BANDAS.length; c++) if (BANDAS[c].equals(w[0])) r = celda(c, MODOS.length - 1);
+        banner.poner(app, indicativo, w[0], w[1], hechos);
+        Point a = getLocationOnScreen();
+        // debajo de toda la cuadrícula (si no cabe, encima): así no tapa las otras casillas
+        banner.colocar(new Rectangle(a.x + r.x, a.y + MARGEN, r.width, r.y + r.height - MARGEN), getGraphicsConfiguration());
+        banner.setVisible(true);
+    }
+
+    /** Han cambiado los datos: si el ratón sigue encima, el banner se pone al día. */
+    private void repasarBanner() {
+        enBanner = "";
+        if (banner != null) banner.setVisible(false);
+        verBanner(getMousePosition());
     }
 
     /** Muestra lo trabajado con este indicativo (vacío = cuadrícula limpia). */
@@ -61,17 +127,19 @@ class PanelTrabajado extends JComponent {
         if (ind.isEmpty()) {
             indicativo = "";
             trabajados = new HashMap<>();
+            hechos = new ArrayList<>();
             repaint();
+            repasarBanner();
             return;
         }
         final boolean vistaRC = app.radioclub != null && app.radioclub.esVistaRadioclubSeleccionada();
         final String operador = LibroGuardiaUI.operadorActual == null ? "" : LibroGuardiaUI.operadorActual;
+        List<Hecho> lista = new ArrayList<>();
         new SwingWorker<Map<String, Integer>, Void>() {
             @Override protected Map<String, Integer> doInBackground() throws Exception {
                 Map<String, Integer> r = new HashMap<>();
-                String sql = vistaRC
-                        ? "SELECT COALESCE(banda,''), COALESCE(modo,'') FROM qsos WHERE UPPER(indicativo) = ? AND radioclub = 1"
-                        : "SELECT COALESCE(banda,''), COALESCE(modo,'') FROM qsos WHERE UPPER(indicativo) = ? AND operador = ?";
+                String sql = "SELECT COALESCE(banda,''), COALESCE(modo,''), COALESCE(fecha,''), COALESCE(hora,''), COALESCE(num_contactos,1) FROM qsos WHERE UPPER(indicativo) = ? AND "
+                        + (vistaRC ? "radioclub = 1" : "operador = ?");
                 try (Connection c = LibroGuardiaUI.DatabaseManager.conectar();
                      PreparedStatement ps = c.prepareStatement(sql)) {
                     ps.setString(1, ind);
@@ -82,17 +150,20 @@ class PanelTrabajado extends JComponent {
                             String m = grupoModo(rs.getString(2));
                             if (b == null || m == null) continue;
                             r.merge(b + "|" + m, 1, Integer::sum);
+                            lista.add(new Hecho(b, m, rs.getString(2).trim().toUpperCase(), rs.getString(3), rs.getString(4), Math.max(1, rs.getInt(5))));
                             if (m.equals("PH")) r.merge(b + "|PH|" + tipoFonia(rs.getString(2)), 1, Integer::sum);
                         }
                     }
                 }
+                lista.sort((x, y) -> Long.compare(y.orden(), x.orden()));
                 return r;
             }
             @Override protected void done() {
                 if (miPeticion != peticion) return;   // ya se pidió otro indicativo después
-                try { trabajados = get(); } catch (Exception ex) { trabajados = new HashMap<>(); }
+                try { trabajados = get(); hechos = lista; } catch (Exception ex) { trabajados = new HashMap<>(); hechos = new ArrayList<>(); }
                 indicativo = ind;
                 repaint();
+                repasarBanner();
             }
         }.execute();
     }
@@ -107,6 +178,8 @@ class PanelTrabajado extends JComponent {
         for (String x : BANDAS) if (x.equalsIgnoreCase(b)) return x;
         return null;
     }
+
+    static String nombreGrupo(String g) { return g.equals("PH") ? "Fonía" : g.equals("DIG") ? "Digitales" : "CW"; }
 
     /** Fonía (PH), CW o digitales (DIG). */
     static String grupoModo(String modo) {
@@ -190,19 +263,8 @@ class PanelTrabajado extends JComponent {
         for (int f = 0; f < MODOS.length; f++)
             for (int c = 0; c < BANDAS.length; c++)
                 if (celda(c, f).contains(e.getPoint())) {
-                    Integer n = trabajados.get(BANDAS[c] + "|" + MODOS[f]);
-                    String modo = MODOS[f].equals("PH") ? "Fonía" : MODOS[f].equals("DIG") ? "Digitales" : "CW";
-                    String detalle = "";
-                    if (n != null && MODOS[f].equals("PH")) {
-                        StringBuilder sb = new StringBuilder();
-                        for (int t = 0; t < TIPOS_FONIA.length; t++) {
-                            Integer k = trabajados.get(BANDAS[c] + "|PH|" + TIPOS_FONIA[t]);
-                            if (k != null) sb.append(sb.length() == 0 ? "  (" : ", ").append(NOMBRES_FONIA[t]).append(": ").append(k);
-                        }
-                        if (sb.length() > 0) detalle = sb.append(")").toString();
-                    }
-                    return indicativo + "  ·  " + BANDAS[c] + "  ·  " + modo + ":  "
-                            + (n == null ? "sin contacto" : n + (n == 1 ? " contacto" : " contactos")) + detalle;
+                    if (trabajados.containsKey(BANDAS[c] + "|" + MODOS[f])) return null;      // 2.63: lo cuenta el banner
+                    return indicativo + "  ·  " + BANDAS[c] + "  ·  " + nombreGrupo(MODOS[f]) + ":  sin contacto";
                 }
         return trabajados.isEmpty() ? indicativo + ": sin contactos en este log"
                 : "<html>" + indicativo + ": casillas de color = bandas y modos ya trabajados.<br>"

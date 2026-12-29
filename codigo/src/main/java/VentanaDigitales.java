@@ -2311,6 +2311,36 @@ class VentanaDigitales extends JFrame {
         rstRecibido = "";
         qsoGuardado = false;
         cqSeguidos = 0;
+        falta73 = envie73 = false;
+        finRepes = 0;
+        finHasta = 0;
+    }
+
+    /*
+     * 2.63 (Javier, 29-dic-2026): «siempre tenemos que acabar con el 73 y lo tiene que mandar automático». Como en el móvil: después de mi RR73
+     * se manda mi 73. Y si el contacto ya ha terminado y la otra estación repite, es que no me ha oído: se le repite sola, sin pulsar ACTIVAR TX,
+     * tres veces como mucho y solo si nadie ha tocado nada y la emisora sigue en la misma frecuencia. En los concursos (acaban en RR73) y en
+     * FOX/HOUND, como siempre.
+     */
+    private static final int FIN_REPETIR = 3;
+    private boolean falta73, envie73;
+    private int finRepes;
+    private long finHasta, finAccion, finDial;
+
+    private boolean siempre73() {
+        String a = actividad();
+        return chkAuto.isSelected() && !concurso(a) && !FOX.equals(a) && !HOUND.equals(a);
+    }
+
+    /** El contacto terminó solo hace un momento y la otra estación repite: no me ha oído. true = se vuelve a transmitir para contestarle. */
+    private boolean repetirElFinal() {
+        if (System.currentTimeMillis() > finHasta || finRepes >= FIN_REPETIR || ultimaAccion != finAccion || frecuenciaEmisora() != finDial
+                || motivoNoTransmitir() != null) return false;
+        finRepes++;
+        txActivo = true;
+        btnTx.setSelected(true);
+        prepararTransmision();
+        return true;
     }
 
     /**
@@ -2384,9 +2414,19 @@ class VentanaDigitales extends JFrame {
             if (!chkAuto.isSelected()) continue;
             int paso = pasoSiguiente(msg);
             cbTurno.setSelectedIndex(esPrimerTurno(inicio) ? 1 : 0);
+            boolean con73 = siempre73();      // 2.63
+            if (con73 && qsoGuardado && paso == 3 && txActivo && ++finRepes > FIN_REPETIR) paso = 4;      // sigue sin oírme: el 73 y se termina
+            if (con73 && qsoGuardado && paso >= 3 && !txActivo && repetirElFinal()) avisoSecuencia = de + " no te ha oído: se le repite el " + (paso == 3 ? "RR73" : "73");
             if (paso >= 0) {
                 txSel[paso].setSelected(true);
+                if (paso == 4 && con73) falta73 = true;
                 if (!txActivo) avisoSecuencia = de + " te ha contestado: pulsa ACTIVAR TX para enviarle Tx" + (paso + 1);
+            } else if (con73 && txActivo && !envie73) {      // me manda su 73 antes de salir el mío
+                if (!qsoGuardado) guardarContacto();
+                txSel[4].setSelected(true);
+                falta73 = true;
+                pintar73();
+                avisoSecuencia = "falta mandar tu 73 a " + de;
             } else {
                 if (!qsoGuardado) guardarContacto();
                 if (txActivo) desactivarTx("Contacto con " + de + " terminado.");
@@ -2781,6 +2821,7 @@ class VentanaDigitales extends JFrame {
     private void desactivarTx(String motivo) {
         txActivo = false;
         seguirTx = false;
+        finHasta = 0;      // 2.63: parado a propósito: ya no se le repite nada a nadie
         emisor.parar();
         btnTx.setSelected(false);
         if (motivo != null) lblEstado.setText("  " + motivo);
@@ -2871,11 +2912,23 @@ class VentanaDigitales extends JFrame {
             }
         } else cqSeguidos = 0;
         String mio = miIndicativo();
-        if (!dxIndicativo.isEmpty() && limpio(t).startsWith(dxIndicativo + " " + mio + " ")) {
+        boolean era73 = falta73 && t.equals(txMsg[4].getText().trim().toUpperCase(Locale.ROOT).replaceAll(" +", " "));      // 2.63: aunque en Tx5 haya un texto libre
+        if (!dxIndicativo.isEmpty() && (era73 || limpio(t).startsWith(dxIndicativo + " " + mio + " "))) {
             if (qsoInicio == 0) qsoInicio = inicio;
-            if (t.endsWith(" RR73") || t.endsWith(" RRR") || t.endsWith(" 73")) {
+            if (era73 || t.endsWith(" RR73") || t.endsWith(" RRR") || t.endsWith(" 73")) {
                 if (!qsoGuardado) guardarContacto();
+                if (!era73 && !t.endsWith(" 73") && txActivo && siempre73()) {      // 2.63: he mandado el RR73 (o RRR): ahora, el 73
+                    txSel[4].setSelected(true);
+                    falta73 = true;
+                    pintar73();
+                    lblEstado.setText("  Contacto con " + dxIndicativo + (chkGuardar.isSelected() ? " guardado en el LOG" : " hecho") + ": falta mandar tu 73.");
+                    actualizarPlan();
+                    return;
+                }
+                if (era73 && txActivo && txSel[3].isSelected() && siempre73()) return;      // mientras salía el 73 se ha visto que repite: no ha oído el RR73 y hay que mandárselo otra vez
+                if (era73 || t.endsWith(" 73")) { falta73 = false; envie73 = true; pintarTodoVerde(); }
                 if (!t.endsWith(" RRR") && txActivo) {
+                    if (siempre73()) { finHasta = System.currentTimeMillis() + 5 * motor.periodoMs(); finAccion = ultimaAccion; finDial = frecuenciaEmisora(); }
                     txActivo = false;
                     emisor.ponerPlan(null);
                     btnTx.setSelected(false);
@@ -2885,12 +2938,17 @@ class VentanaDigitales extends JFrame {
         }
     }
 
+    private void pintarTodoVerde() { for (JLabel pl : pasos) { pl.setBackground(new Color(20, 90, 40)); pl.setForeground(new Color(190, 255, 190)); } }
+
+    /** 2.63: el contacto ya está guardado, pero falta mandar mi 73: ese paso, en ámbar. */
+    private void pintar73() { pasos[5].setBackground(AMBAR); pasos[5].setForeground(new Color(30, 30, 30)); }
+
     /** Guarda el contacto en curso en el LOG (o lo pasa al contacto de la ventana principal). */
     private void guardarContacto() {
         if (dxIndicativo.isEmpty()) return;
         qsoGuardado = true;
         // Contacto guardado: toda la cadena en verde (ya no hay ningún paso pendiente en ámbar)
-        for (JLabel pl : pasos) { pl.setBackground(new Color(20, 90, 40)); pl.setForeground(new Color(190, 255, 190)); }
+        pintarTodoVerde();
         if (!chkGuardar.isSelected()) {
             rellenarContactoPrincipal();
             if (!rstRecibido.isEmpty()) {
