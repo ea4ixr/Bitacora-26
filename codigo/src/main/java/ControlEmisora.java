@@ -339,6 +339,7 @@ public class ControlEmisora {
         controlesSoloCat.removeAll(controlesPanelEmisora);
         controlesPanelEmisora.clear();
         lectoresEmisora.clear();
+        barrasPorNombre.clear();
         prefijosMandos.clear();
         botonFuncionPorTexto.clear();
         java.util.Set<JComponent> antes = new HashSet<>(controlesSoloCat);
@@ -4053,8 +4054,12 @@ public class ControlEmisora {
         fila.add(nombre, BorderLayout.WEST);
         fila.add(sl, BorderLayout.CENTER);
         fila.add(valor, BorderLayout.EAST);
+        barrasPorNombre.put(nombre.getText(), sl);
         return fila;
     }
+    private final Map<String, JSlider> barrasPorNombre = new HashMap<>();
+    /** 2.64: una barra de la pestaña que se está viendo, por su nombre («MIC», «P.IN», «MON»…), o null. */
+    JSlider barra(String nombre) { return barrasPorNombre.get(nombre); }
 
     /** Mando continuo (volumen, potencia...): al moverlo se envía la orden (un cuarto de segundo después). */
     private JPanel mandoEmisora(String nombre, String ayuda, int min, int max,
@@ -4328,10 +4333,18 @@ public class ControlEmisora {
         return dos;
     }
 
-    /** Los menús, las memorias y ACOPLAR. */
+    /** Los menús, las memorias, el ecualizador del micro (2.64) y ACOPLAR. */
     private JPanel filaMenus870() {
-        JButton acoplar = botonAcoplar(panelModelo, "ACOPLAR  (a " + POTENCIA_ACOPLAR + " W)");
-        JPanel f = filaDe(java.util.List.of(botonMenus(), botonMemorias870(), acoplar), java.util.List.of(1.0, 1.15, 2.0));
+        JButton acoplar = botonAcoplar(panelModelo, "ACOPLAR  (a " + POTENCIA_ACOPLAR + " W)"), eq = botonCtrl("ECUALIZADOR");
+        eq.setToolTipText("El sonido de tu micro, con su dibujo: TX EQ, procesador, ancho de la voz, ganancia…");
+        eq.addActionListener(e -> MicroTs870.abrir(app));
+        JPanel f;
+        if (LibroGuardiaUI.PANTALLA_PEQUENA) {      // en pantallas pequeñas no caben los cuatro enteros
+            f = new JPanel(new GridLayout(2, 1, 0, 4));
+            f.setOpaque(false);
+            f.add(filaDe(java.util.List.of(botonMenus(), botonMemorias870(), eq), java.util.List.of(1.0, 1.15, 1.3)));
+            f.add(filaDe(java.util.List.of(acoplar), java.util.List.of(1.0)));
+        } else f = filaDe(java.util.List.of(botonMenus(), botonMemorias870(), eq, acoplar), java.util.List.of(0.9, 1.1, 1.3, 1.75));
         acoplar.setFont(new Font("Arial", Font.BOLD, 11));
         return f;
     }

@@ -6414,11 +6414,30 @@ public class LibroGuardiaUI extends JFrame {
             if (!yaEsta) coincidencias.add(0, new String[]{d[0], d[1], ""});
         }
 
+        // 2.64: un portable trabajado en varios sitios (de parque en parque) es la misma persona: no se pregunta cuál es, y el sitio de otro día no vale
+        if (coincidencias.size() > 1 && !esCB && !Portable.casa(call).isEmpty()) {
+            String nombre = coincidencias.getFirst()[0];
+            if (coincidencias.stream().allMatch(c -> igualParaLaLista(c[0], nombre))) {
+                buscarDatosIndicativoConCoincidencias(call, false, List.<String[]>of(new String[]{nombre, "", ""}));
+                if (!enUnLugar(call)) buscarFueraSinDatosPropios(call, false);
+                return;
+            }
+        }
+
+        // 2.64: un portable (HB9BQU/P): si no lo tengo tal cual, lo que tenga de su indicativo de casa
+        if (coincidencias.isEmpty() && !esCB && !Portable.casa(call).isEmpty()) {
+            try (Connection conn = DatabaseManager.conectar()) {
+                String[] d = buscarDatosPropios(conn, call, false, -1, "", "");
+                if (d != null && !d[0].isEmpty()) coincidencias.add(d);
+            } catch (Exception ignored) { }
+        }
+
         if (coincidencias.isEmpty()) {
             txtNombre.setText("");
             txtQth.setText("");
             txtGrid.setText("");
             alternarModoNombre(false);
+            ponerLugar(call);
             // Después de los datos propios (y en CB, la lista BANDA CIUDADANA): la base de datos de Bitácora 26
             // (solo con cuenta); si tampoco está ahí, QRZ.com / HamQTH (nunca en CB)
             if (cuentaB26 != null && !CuentaBitacora.cuentasB26().isEmpty()) {
@@ -6429,10 +6448,7 @@ public class LibroGuardiaUI extends JFrame {
                         if (txtIndicativo == null || !txtIndicativo.getText().trim().equalsIgnoreCase(call)
                                 || esCB != "CB".equalsIgnoreCase(String.valueOf(cbBanda.getSelectedItem()))) return;
                         if (fichas != null && fichas.size() == 1) {
-                            String[] d = fichas.getFirst();
-                            if (txtNombre.getText().isEmpty() && !d[0].isEmpty()) txtNombre.setText(d[0]);
-                            if (txtQth.getText().isEmpty() && !d[1].isEmpty()) txtQth.setText(d[1]);
-                            if (txtGrid.getText().isEmpty() && !d[2].isEmpty()) txtGrid.setText(d[2]);
+                            rellenarVacias(call, Portable.recorta(call, fichas.getFirst()));      // (si es un portable, la ficha es la de casa)
                             lblEstado.setText("Datos de " + call + " cargados desde Bitácora 26.");
                         } else if (fichas != null && fichas.size() > 1) {
                             mostrarDesplegableNombres(fichas);
@@ -6473,6 +6489,7 @@ public class LibroGuardiaUI extends JFrame {
             txtNombre.setText(unico[0]);
             txtQth.setText(unico[1]);
             txtGrid.setText(unico[2]);
+            ponerLugar(call);
             alternarModoNombre(false);
             lblEstado.setText("Datos de " + call + " cargados desde " + (esCB ? "la lista de Banda Ciudadana." : "la Base de Datos Local."));
 
@@ -6487,6 +6504,7 @@ public class LibroGuardiaUI extends JFrame {
         txtNombre.setText("");
         txtQth.setText("");
         txtGrid.setText("");
+        ponerLugar(call);
         mostrarDesplegableNombres(coincidencias);
         lblEstado.setText("Hay " + coincidencias.size() + " operadores con el indicativo " + call + ". Selecciona uno en el desplegable Nombre.");
 
@@ -6593,7 +6611,33 @@ public class LibroGuardiaUI extends JFrame {
             txtNombre.setText(datos[0]);
             txtQth.setText(datos[1]);
             txtGrid.setText(datos[2]);
+            ponerLugar(txtIndicativo.getText().trim());
         }
+    }
+
+    // ---- 2.64: viene de un aviso de POTA o SOTA: está en ese parque o en esa cima, no en su casa
+    private String[] lugarAviso;      // {indicativo, parque o cima, locator}; vale mientras no se cambie de indicativo
+
+    /** El QTH y el locator de ese contacto son los del parque o la cima (locator «» = no se sabe). Después de poner el indicativo. */
+    void lugarDelAviso(String call, String lugar, String grid) {
+        lugarAviso = lugar.isBlank() ? null : new String[]{call.trim().toUpperCase(), lugar.trim().toUpperCase(), grid.trim().toUpperCase()};
+        ponerLugar(call);
+    }
+
+    private boolean enUnLugar(String call) { return lugarAviso != null && lugarAviso[0].equalsIgnoreCase(call); }
+
+    private void ponerLugar(String call) {
+        if (!enUnLugar(call)) return;
+        txtQth.setText(lugarAviso[1]);
+        txtGrid.setText(lugarAviso[2]);
+    }
+
+    /** Lo encontrado {nombre, qth, grid}, solo en las casillas vacías. */
+    private void rellenarVacias(String call, String[] d) {
+        if (txtNombre.getText().isEmpty() && !d[0].isEmpty()) txtNombre.setText(d[0].toUpperCase());
+        if (enUnLugar(call)) return;
+        if (txtQth.getText().isEmpty() && !d[1].isEmpty()) txtQth.setText(d[1].toUpperCase());
+        if (txtGrid.getText().isEmpty() && !d[2].isEmpty()) txtGrid.setText(d[2].toUpperCase());
     }
 
     /** ¿Tiene el operador actual puesta su cuenta de HamQTH (Servicios Online)? */
@@ -6606,9 +6650,7 @@ public class LibroGuardiaUI extends JFrame {
     private void rellenarFormularioDesdeServicio(String call, String[] datos, String servicioNombre) {
         SwingUtilities.invokeLater(() -> {
             if (!indicativoActualEs(call)) return;
-            if (txtNombre.getText().isEmpty() && !datos[0].isEmpty()) txtNombre.setText(datos[0].toUpperCase());
-            if (txtQth.getText().isEmpty() && !datos[1].isEmpty()) txtQth.setText(datos[1].toUpperCase());
-            if (txtGrid.getText().isEmpty() && !datos[2].isEmpty()) txtGrid.setText(datos[2].toUpperCase());
+            rellenarVacias(call, datos);
             if (lblQrzIcon != null) lblQrzIcon.setVisible(false);
             lblEstado.setText("Datos de " + call + " cargados desde " + servicioNombre + ".");
         });
@@ -6641,14 +6683,17 @@ public class LibroGuardiaUI extends JFrame {
                 String error = extraerXmlTag(xml, "error");
                 if (error.toLowerCase().contains("session")) { hamqthSesion = null; continue; }   // sesión caducada: se entra otra vez
                 if (xml.contains("<search") || error.toLowerCase().contains("not found")) SERVICIO_CONTESTA.set(true);
-                if (!error.isEmpty() || !xml.contains("<search")) return null;
+                if (!error.isEmpty() || !xml.contains("<search")) {
+                    String casa = Portable.casa(call);      // 2.64
+                    return casa.isEmpty() ? null : Portable.recorta(call, buscarEnHamQth(casa));
+                }
                 String nombre = extraerXmlTag(xml, "adr_name");
                 if (nombre.isEmpty()) nombre = extraerXmlTag(xml, "nick");
                 String qth = extraerXmlTag(xml, "qth");
                 if (qth.isEmpty()) qth = extraerXmlTag(xml, "adr_city");
                 String grid = extraerXmlTag(xml, "grid");
                 if (nombre.isEmpty() && qth.isEmpty() && grid.isEmpty()) return null;
-                return new String[]{nombre, qth, grid};
+                return Portable.recorta(call, new String[]{nombre, qth, grid});
             }
         } catch (Exception ignored) { }
         return null;
@@ -6656,6 +6701,13 @@ public class LibroGuardiaUI extends JFrame {
 
     /** QRZ.com (con -Db26.qrz se cambia en las pruebas, para no consultar el de verdad). */
     private static String servidorQrz() { return System.getProperty("b26.qrz", "https://xmldata.qrz.com"); }
+
+    /** {nombre, qth, grid} de la respuesta de QRZ.com, o null si no dice nada de eso. */
+    private String[] fichaDeQrz(String xml) {
+        String nombre = (extraerXmlTag(xml, "fname") + " " + extraerXmlTag(xml, "name")).trim(), qth = extraerXmlTag(xml, "qth"), grid = extraerXmlTag(xml, "grid");
+        if (qth.isEmpty()) qth = extraerXmlTag(xml, "addr2");
+        return nombre.isEmpty() && qth.isEmpty() && grid.isEmpty() ? null : new String[]{nombre, qth, grid};
+    }
 
     /** Busca un indicativo en QRZ.com (XML) con la cuenta guardada. Devuelve {nombre, qth, grid} o null. Fuera del hilo de la ventana. */
     private String[] buscarEnQrzSincrono(String call) {
@@ -6677,15 +6729,11 @@ public class LibroGuardiaUI extends JFrame {
                         .timeout(java.time.Duration.ofSeconds(15)).header("User-Agent", "EA4IXR-LogBook/1.0").build(), HttpResponse.BodyHandlers.ofString());
                 String xml = r.body();
                 if (xml.contains("Session Timeout") || xml.contains("Invalid session key")) { qrzSessionKey = null; continue; }
-                boolean existe = (xml.contains("<Callsign>") || xml.contains("<Callsign ")) && extraerXmlTag(xml, "call").equalsIgnoreCase(call.trim());
+                String casa = Portable.casa(call), devuelto = extraerXmlTag(xml, "call");      // 2.64
+                boolean hay = xml.contains("<Callsign>") || xml.contains("<Callsign "), existe = hay && (devuelto.equalsIgnoreCase(call.trim()) || !casa.isEmpty() && devuelto.equalsIgnoreCase(casa));
                 if (existe || extraerXmlTag(xml, "Error").toLowerCase().contains("not found")) SERVICIO_CONTESTA.set(true);
-                if (!existe) return null;
-                String nombre = (extraerXmlTag(xml, "fname") + " " + extraerXmlTag(xml, "name")).trim();
-                String qth = extraerXmlTag(xml, "qth");
-                if (qth.isEmpty()) qth = extraerXmlTag(xml, "addr2");
-                String grid = extraerXmlTag(xml, "grid");
-                if (nombre.isEmpty() && qth.isEmpty() && grid.isEmpty()) return null;
-                return new String[]{nombre, qth, grid};
+                if (!existe) return casa.isEmpty() ? null : Portable.recorta(call, buscarEnQrzSincrono(casa));      // 2.64: HB9BQU/P no está; HB9BQU, sí
+                return Portable.recorta(call, fichaDeQrz(xml));
             }
         } catch (Exception ignored) { }
         return null;
@@ -6897,7 +6945,7 @@ public class LibroGuardiaUI extends JFrame {
                             preguntados++;
                             List<String[]> fichas = cuentaB26.buscarFichasB26(call, esCB);
                             if (fichas != null) contestan++;
-                            if (fichas != null && fichas.size() == 1) ext = mezclarDatos(ext, fichas.getFirst());
+                            if (fichas != null && fichas.size() == 1) ext = mezclarDatos(ext, Portable.recorta(call, fichas.getFirst()));
                         }
                         if (!esCB && faltaAlgo(ext)) {
                             String[] e = null;
@@ -6983,6 +7031,8 @@ public class LibroGuardiaUI extends JFrame {
                 while (rs.next()) opciones.add(new String[]{rs.getString(1).trim(), rs.getString(2).trim(), rs.getString(3).trim()});
             }
         }
+        if (opciones.isEmpty() && !esCB && !Portable.casa(call).isEmpty())      // 2.64
+            return Portable.recorta(call, buscarDatosPropios(conn, Portable.casa(call), false, idPropio, nomActual, qthActual));
         if (opciones.isEmpty()) return null;
         // Si el contacto ya tiene nombre o QTH, solo valen los datos de esa misma persona
         List<String[]> validas = new ArrayList<>();
@@ -7021,7 +7071,7 @@ public class LibroGuardiaUI extends JFrame {
                 try (HttpClient client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build()) {
 
                     if (qrzSessionKey == null || qrzSessionKey.isEmpty()) {
-                        String loginUrl = "https://xmldata.qrz.com/xml/current/?username=" + URLEncoder.encode(usuarioQrz, StandardCharsets.UTF_8) +
+                        String loginUrl = servidorQrz() + "/xml/current/?username=" + URLEncoder.encode(usuarioQrz, StandardCharsets.UTF_8) +
                                 ";password=" + URLEncoder.encode(pwdQrz, StandardCharsets.UTF_8) + ";agent=EA4IXR_LogBook";
 
                         HttpRequest loginReq = HttpRequest.newBuilder().uri(URI.create(loginUrl)).header("User-Agent", "EA4IXR-LogBook/1.0").build();
@@ -7037,20 +7087,20 @@ public class LibroGuardiaUI extends JFrame {
                         }
                     }
 
-                    String queryUrl = "https://xmldata.qrz.com/xml/current/?s=" + qrzSessionKey + ";callsign=" + URLEncoder.encode(call, StandardCharsets.UTF_8);
+                    String queryUrl = servidorQrz() + "/xml/current/?s=" + qrzSessionKey + ";callsign=" + URLEncoder.encode(call, StandardCharsets.UTF_8);
                     HttpRequest queryReq = HttpRequest.newBuilder().uri(URI.create(queryUrl)).header("User-Agent", "EA4IXR-LogBook/1.0").build();
                     HttpResponse<String> queryResp = client.send(queryReq, HttpResponse.BodyHandlers.ofString());
                     String xml = queryResp.body();
 
                     if (xml.contains("Session Timeout") || xml.contains("Invalid session key")) {
                         qrzSessionKey = null;
-                        String loginUrl = "https://xmldata.qrz.com/xml/current/?username=" + URLEncoder.encode(usuarioQrz, StandardCharsets.UTF_8) +
+                        String loginUrl = servidorQrz() + "/xml/current/?username=" + URLEncoder.encode(usuarioQrz, StandardCharsets.UTF_8) +
                                 ";password=" + URLEncoder.encode(pwdQrz, StandardCharsets.UTF_8) + ";agent=EA4IXR_LogBook";
                         HttpRequest loginReq = HttpRequest.newBuilder().uri(URI.create(loginUrl)).header("User-Agent", "EA4IXR-LogBook/1.0").build();
                         HttpResponse<String> loginResp = client.send(loginReq, HttpResponse.BodyHandlers.ofString());
                         qrzSessionKey = extraerXmlTag(loginResp.body(), "Key");
 
-                        queryUrl = "https://xmldata.qrz.com/xml/current/?s=" + qrzSessionKey + ";callsign=" + URLEncoder.encode(call, StandardCharsets.UTF_8);
+                        queryUrl = servidorQrz() + "/xml/current/?s=" + qrzSessionKey + ";callsign=" + URLEncoder.encode(call, StandardCharsets.UTF_8);
                         queryReq = HttpRequest.newBuilder().uri(URI.create(queryUrl)).header("User-Agent", "EA4IXR-LogBook/1.0").build();
                         queryResp = client.send(queryReq, HttpResponse.BodyHandlers.ofString());
                         xml = queryResp.body();
@@ -7061,6 +7111,20 @@ public class LibroGuardiaUI extends JFrame {
                     final boolean coincidenciaExacta = existeNodoCallsign && callDevuelto.equalsIgnoreCase(call);
 
                     if (!coincidenciaExacta) {
+                        // 2.64: un portable: la ficha está con su indicativo de casa
+                        final String casa = Portable.casa(call);
+                        if (!casa.isEmpty()) {
+                            final String[] suya = existeNodoCallsign && callDevuelto.equalsIgnoreCase(casa) ? Portable.recorta(call, fichaDeQrz(xml)) : Portable.recorta(call, buscarEnQrzSincrono(casa));
+                            if (suya != null) {
+                                SwingUtilities.invokeLater(() -> {
+                                    if (!indicativoActualEs(call)) return;
+                                    rellenarVacias(call, suya);
+                                    if (lblQrzIcon != null) lblQrzIcon.setVisible(true);
+                                    lblEstado.setText(call + ": datos de " + casa + " cargados desde QRZ.com.");
+                                });
+                                return;
+                            }
+                        }
                         // No está en QRZ.com: se prueba en HamQTH (si el operador tiene cuenta puesta)
                         String[] hq = buscarEnHamQth(call);
                         if (hq != null) {
@@ -7087,15 +7151,7 @@ public class LibroGuardiaUI extends JFrame {
                     SwingUtilities.invokeLater(() -> {
                         // Respuesta antigua: el usuario ya ha cambiado el indicativo
                         if (!indicativoActualEs(call)) return;
-                        if (txtNombre.getText().isEmpty() && !nombreApi.isEmpty()) {
-                            txtNombre.setText(nombreApi.toUpperCase());
-                        }
-                        if (txtQth.getText().isEmpty() && !ciudadFinal.isEmpty()) {
-                            txtQth.setText(ciudadFinal.toUpperCase());
-                        }
-                        if (txtGrid.getText().isEmpty() && !gridApi.isEmpty()) {
-                            txtGrid.setText(gridApi.toUpperCase());
-                        }
+                        rellenarVacias(call, new String[]{nombreApi, ciudadFinal, gridApi});
                         if (lblQrzIcon != null) lblQrzIcon.setVisible(true);
                         lblEstado.setText("Datos de " + call + " cargados desde QRZ.com.");
                     });
@@ -7118,7 +7174,7 @@ public class LibroGuardiaUI extends JFrame {
         new Thread(() -> {
             try (HttpClient client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build()) {
                 if (qrzSessionKey == null || qrzSessionKey.isEmpty()) {
-                    String loginUrl = "https://xmldata.qrz.com/xml/current/?username=" + URLEncoder.encode(usuarioQrz, StandardCharsets.UTF_8) +
+                    String loginUrl = servidorQrz() + "/xml/current/?username=" + URLEncoder.encode(usuarioQrz, StandardCharsets.UTF_8) +
                             ";password=" + URLEncoder.encode(pwdQrz, StandardCharsets.UTF_8) + ";agent=EA4IXR_LogBook";
                     HttpRequest loginReq = HttpRequest.newBuilder().uri(URI.create(loginUrl)).header("User-Agent", "EA4IXR-LogBook/1.0").build();
                     HttpResponse<String> loginResp = client.send(loginReq, HttpResponse.BodyHandlers.ofString());
@@ -7126,14 +7182,16 @@ public class LibroGuardiaUI extends JFrame {
                     if (qrzSessionKey.isEmpty()) return;
                 }
 
-                String queryUrl = "https://xmldata.qrz.com/xml/current/?s=" + qrzSessionKey + ";callsign=" + URLEncoder.encode(callFinal, StandardCharsets.UTF_8);
+                String queryUrl = servidorQrz() + "/xml/current/?s=" + qrzSessionKey + ";callsign=" + URLEncoder.encode(callFinal, StandardCharsets.UTF_8);
                 HttpRequest queryReq = HttpRequest.newBuilder().uri(URI.create(queryUrl)).header("User-Agent", "EA4IXR-LogBook/1.0").build();
                 HttpResponse<String> queryResp = client.send(queryReq, HttpResponse.BodyHandlers.ofString());
                 String xml = queryResp.body();
 
                 final String callDevuelto = extraerXmlTag(xml, "call");
                 final boolean existeNodoCallsign = xml.contains("<Callsign>") || xml.contains("<Callsign ");
-                final boolean coincidenciaExacta = existeNodoCallsign && callDevuelto.equalsIgnoreCase(callFinal);
+                final String casa = Portable.casa(callFinal);      // 2.64: su página, con el de casa
+                final boolean coincidenciaExacta = existeNodoCallsign && (callDevuelto.equalsIgnoreCase(callFinal) || !casa.isEmpty() && callDevuelto.equalsIgnoreCase(casa))
+                        || !casa.isEmpty() && buscarEnQrzSincrono(casa) != null;
 
                 SwingUtilities.invokeLater(() -> {
                     if (!txtIndicativo.getText().trim().equalsIgnoreCase(callFinal)) return;
@@ -9909,6 +9967,7 @@ public class LibroGuardiaUI extends JFrame {
 
             private void dispararBusqueda() {
                 String call = txtIndicativo.getText().trim();
+                if (!enUnLugar(call)) lugarAviso = null;      // 2.64
                 if (lblQrzIcon != null) lblQrzIcon.setVisible(false);
 
                 if (timerDebounce[0] != null && timerDebounce[0].isRunning()) {
@@ -10627,7 +10686,7 @@ public class LibroGuardiaUI extends JFrame {
         try {
             if (faltaAlgo(completo) && cuentaB26 != null && !CuentaBitacora.cuentasB26().isEmpty()) {
                 List<String[]> fichas = cuentaB26.buscarFichasB26(call, esCB);
-                if (fichas != null && fichas.size() == 1) completo = mezclarDatos(completo, fichas.getFirst());
+                if (fichas != null && fichas.size() == 1) completo = mezclarDatos(completo, Portable.recorta(call, fichas.getFirst()));
             }
             if (!esCB && (faltaAlgo(completo) || completo[2].length() <= 4)) {
                 String[] ext = !ConfigApp.get("QRZ_USER", "").isEmpty() && !ConfigApp.get("QRZ_PWD", "").isEmpty() ? buscarEnQrzSincrono(call) : null;
@@ -10660,7 +10719,7 @@ public class LibroGuardiaUI extends JFrame {
                 String[] completo = mezclarDatos(new String[]{nom, qth, grid.length() > 4 ? grid : ""}, buscarDatosPropios(conn, call, esCB, id, nom, qth));
                 if (faltaAlgo(completo) && cuentaB26 != null && !CuentaBitacora.cuentasB26().isEmpty()) {
                     List<String[]> fichas = cuentaB26.buscarFichasB26(call, esCB);
-                    if (fichas != null && fichas.size() == 1) completo = mezclarDatos(completo, fichas.getFirst());
+                    if (fichas != null && fichas.size() == 1) completo = mezclarDatos(completo, Portable.recorta(call, fichas.getFirst()));
                 }
                 if (!esCB && faltaAlgo(completo)) {
                     String[] ext = !ConfigApp.get("QRZ_USER", "").isEmpty() && !ConfigApp.get("QRZ_PWD", "").isEmpty() ? buscarEnQrzSincrono(call) : null;

@@ -22,6 +22,7 @@ final class SpotsParques {
     private static String url(String que) {
         return switch (que) {
             case "POTA" -> PRUEBAS.isEmpty() ? "https://api.pota.app/spot/activator" : PRUEBAS + "/pota";
+            case "CIMA" -> PRUEBAS.isEmpty() ? "https://api-db2.sota.org.uk/api/summits/" : PRUEBAS + "/cima/";
             case "SOTA" -> PRUEBAS.isEmpty() ? "https://api-db2.sota.org.uk/api/spots/-1/all/all" : PRUEBAS + "/sota";
             default -> PRUEBAS.isEmpty() ? "https://api-db2.sota.org.uk/api/spots/epoch" : PRUEBAS + "/sota_epoch";      // cambia cuando hay avisos nuevos
         };
@@ -69,9 +70,26 @@ final class SpotsParques {
         if (t != null) t.interrupt();
     }
 
-    private String leer(String que) throws Exception {
+    /** 2.64: el locator de una cima («HB/BE-123»): el aviso no lo trae. «» si no se sabe. Fuera del hilo de la ventana. */
+    static String locatorDeCima(String ref) {
+        if (!ref.matches("[A-Z0-9]{1,4}/[A-Z0-9]{2}-[0-9]{3}")) return "";
+        String g = CIMAS.get(ref);
+        if (g != null) return g;
+        try {
+            String o = new SpotsParques(null, null).leerDe(url("CIMA") + ref);
+            double la = numero(o, "latitude"), lo = numero(o, "longitude");
+            g = campo(o, "locator");
+            if (!g.matches("(?i)[A-R]{2}[0-9]{2}[A-X]{2}")) g = Double.isNaN(la) || Double.isNaN(lo) || Math.abs(la) >= 90 || Math.abs(lo) >= 180 ? "" : LibroGuardiaUI.latLonAGrid(la, lo);
+            CIMAS.put(ref, g.toUpperCase(Locale.ROOT));
+            return CIMAS.get(ref);
+        } catch (Exception e) { return ""; }
+    }
+    private static final Map<String, String> CIMAS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private String leer(String que) throws Exception { return leerDe(url(que)); }
+    private String leerDe(String donde) throws Exception {
         if (web == null) web = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).connectTimeout(Duration.ofSeconds(12)).build();
-        HttpResponse<String> r = web.send(HttpRequest.newBuilder(URI.create(url(que))).timeout(Duration.ofSeconds(25)).header("Accept", "application/json")
+        HttpResponse<String> r = web.send(HttpRequest.newBuilder(URI.create(donde)).timeout(Duration.ofSeconds(25)).header("Accept", "application/json")
                 .header("User-Agent", "Bitacora26/" + LibroGuardiaUI.VERSION_APP + " (+https://bitacora26.es)").build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         if (r.statusCode() != 200) throw new java.io.IOException("contesta " + r.statusCode());
         return r.body();
@@ -119,7 +137,8 @@ final class SpotsParques {
         for (Matcher m = OBJETO.matcher(json); m.find(); ) {
             String o = m.group();
             String nombre = campo(o, "name").isEmpty() ? campo(o, "parkName") : campo(o, "name");
-            nuevo(l, campo(o, "activator"), numero(o, "frequency") * 1000, campo(o, "mode"), campo(o, "comments"), campo(o, "spotter"), "POTA", hora(campo(o, "spotTime")), campo(o, "reference"), nombre);
+            nuevo(l, campo(o, "activator"), numero(o, "frequency") * 1000, campo(o, "mode"), campo(o, "comments"), campo(o, "spotter"), "POTA", hora(campo(o, "spotTime")), campo(o, "reference"), nombre,
+                    campo(o, "grid6").isEmpty() ? campo(o, "grid4") : campo(o, "grid6"));
         }
         return limpiar(l);
     }
@@ -129,12 +148,12 @@ final class SpotsParques {
             String o = m.group(), ref = campo(o, "summitCode"), as = campo(o, "associationCode");
             if (!ref.contains("/") && !as.isEmpty()) ref = as + "/" + ref;      // hay listas que lo dan en dos trozos
             nuevo(l, campo(o, "activatorCallsign"), numero(o, "frequency") * 1_000_000, campo(o, "mode"), campo(o, "comments"), campo(o, "callsign"), "SOTA", hora(campo(o, "timeStamp")), ref,
-                    campo(o, "summitName").isEmpty() ? campo(o, "summitDetails") : campo(o, "summitName"));
+                    campo(o, "summitName").isEmpty() ? campo(o, "summitDetails") : campo(o, "summitName"), "");
         }
         return limpiar(l);
     }
 
-    private static void nuevo(List<ClustersDX.Aviso> l, String dx, double hz, String modo, String comentario, String avisa, String fuente, long ms, String ref, String lugar) {
+    private static void nuevo(List<ClustersDX.Aviso> l, String dx, double hz, String modo, String comentario, String avisa, String fuente, long ms, String ref, String lugar, String grid) {
         dx = dx.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9/]", "");
         if (dx.length() < 3 || ref.isEmpty() || ms <= 0) return;
         long f = Double.isNaN(hz) || hz < 100_000 ? 0 : Math.round(hz / 10) * 10;
@@ -142,7 +161,7 @@ final class SpotsParques {
         String[] pais = LibroGuardiaUI.paisDeIndicativo(dx, banda);
         String entidad = pais == null ? "" : pais[1];
         l.add(new ClustersDX.Aviso(ms, f, dx, modo(modo, f, comentario), comentario, avisa.toUpperCase(Locale.ROOT), fuente, pais == null ? "" : pais[0], entidad, ClustersDX.continente(entidad), banda,
-                ref.toUpperCase(Locale.ROOT), lugar));
+                ref.toUpperCase(Locale.ROOT), lugar, grid.matches("(?i)[A-R]{2}[0-9]{2}([A-X]{2})?") ? grid.toUpperCase(Locale.ROOT) : ""));
     }
 
     private static String modo(String m, long hz, String comentario) {

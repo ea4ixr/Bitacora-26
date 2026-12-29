@@ -742,6 +742,17 @@ class Cluster {
         // 2.49: en POTA y SOTA, el parque o la cima va al comentario del contacto (sin pisar lo que haya escrito el usuario)
         String ya = app.txtComentario.getText().trim();
         if (ya.isEmpty() || ya.matches("(POTA|SOTA) \\S+")) app.txtComentario.setText(a.ref().isEmpty() ? "" : a.fuente() + " " + a.ref());
+        if (!a.ref().isEmpty()) {      // 2.64 (Javier): y el QTH y el locator son los del parque o la cima
+            app.lugarDelAviso(a.dx(), a.lugar(), a.grid());
+            if (a.grid().isEmpty() && a.fuente().equals("SOTA")) {
+                Thread t = new Thread(() -> {
+                    String g = SpotsParques.locatorDeCima(a.ref());
+                    if (!g.isEmpty()) SwingUtilities.invokeLater(() -> { if (app.txtIndicativo.getText().trim().equalsIgnoreCase(a.dx()) && app.txtGrid.getText().isBlank()) app.lugarDelAviso(a.dx(), a.lugar(), g); });
+                }, "LocatorDeCima");
+                t.setDaemon(true);
+                t.start();
+            }
+        }
         if (!a.ref().isEmpty()) app.lblEstado.setText(app.lblEstado.getText().replace(" preparado", " preparado (" + a.fuente() + " " + a.ref() + ")"));
     }
 
