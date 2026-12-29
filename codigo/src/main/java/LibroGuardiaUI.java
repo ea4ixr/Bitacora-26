@@ -205,7 +205,7 @@ public class LibroGuardiaUI extends JFrame {
 
     private static final String[] COLUMNAS_ESTANDAR = {
             "Nº", "Indicativo", "Fecha", "Hora", "Banda", "Modo", "Freq TX", "Freq RX",
-            "RST Sent", "RST Rcvd", "Nombre", "QTH", "Grid", "Actividad", "ID", "Operador (Indicativo)", "Modificado", "Comentario", "Confirmación"
+            "RST Sent", "RST Rcvd", "Nombre", "QTH", "Grid", "Actividad", "ID", "Operador (Indicativo)", "Modificado", "Comentario", "Confirmación", "Vía"
     };
 
     private static final String[] COLUMNAS_PUNTOS = {
@@ -300,6 +300,8 @@ public class LibroGuardiaUI extends JFrame {
     private static final int COL_ESTANDAR_COMENTARIO = 17;
     // Columna "Confirmación": ★ si la otra estación (usuario de Bitácora 26) tiene el mismo contacto, y si hay QSL
     private static final int COL_ESTANDAR_CONFIRMACION = 18;
+    // 2.66: columna "Vía" (repetidor, WiRES-X o satélite): solo se ve si algún contacto de la vista la tiene
+    private static final int COL_ESTANDAR_VIA = 19;
 
     // RADIOCLUB: el contacto se guarda una sola vez (con su operador) y, si está marcado
     // como del radioclub, aparece también en el "LOG Radioclub".
@@ -721,7 +723,7 @@ public class LibroGuardiaUI extends JFrame {
             @Override
             public boolean isCellEditable(int row, int column) {
                 return column != 0 && column != COL_ESTANDAR_ID && column != COL_ESTANDAR_OPERADOR && column != COL_ESTANDAR_MODIFICADO
-                        && column != COL_ESTANDAR_CONFIRMACION;
+                        && column != COL_ESTANDAR_CONFIRMACION && column != COL_ESTANDAR_VIA;
             }
         };
 
@@ -882,6 +884,7 @@ public class LibroGuardiaUI extends JFrame {
         tablaQSOs.getColumnModel().getColumn(COL_ESTANDAR_ID).setWidth(0);
         mostrarColumnaOperador(false);
         mostrarColumnaModificado(false);
+        mostrarColumnaVia(false);
 
         // Al seleccionar un contacto de la tabla, el mapa y la bandera muestran ese contacto
         tablaQSOs.getSelectionModel().addListSelectionListener(ev -> {
@@ -1060,6 +1063,7 @@ public class LibroGuardiaUI extends JFrame {
                         }
                     }
                     menu.add(menuQslPapel(confObj == null ? "" : confObj.toString()));      // 2.58
+                    menu.add(menuVia(String.valueOf(modeloTabla.getValueAt(modelRow, COL_ESTANDAR_VIA))));      // 2.66
                     // Descargar mi QSL de este contacto (por ejemplo para mandarla por correo)
                     {
                         String otro = String.valueOf(modeloTabla.getValueAt(modelRow, 1));
@@ -7539,6 +7543,149 @@ public class LibroGuardiaUI extends JFrame {
                 + nuevos.size() + (nuevos.size() == 1 ? " contacto" : " contactos") + (ajenos ? " (los de otro operador, no)" : ""));
     }
 
+    // ------------------------------------------------------------------ VÍA: repetidor, WiRES-X o satélite (2.66)
+    /** La del contacto que se está escribiendo. Se recuerda por banda y modo (hasta cerrar el programa): en otra banda u otro modo vuelve a
+     *  DIRECTO, y al volver sale la de antes. Así no se queda puesta donde no toca. */
+    private JComboBox<String> cbVia;
+    private final Map<String, String> viaElegida = new HashMap<>();
+    private boolean poniendoVia;
+
+    private String claveVia() { return cbBanda == null || cbModo == null ? "" : cbBanda.getSelectedItem() + "|" + cbModo.getSelectedItem(); }
+
+    private JComboBox<String> crearCampoVia() {
+        cbVia = new JComboBox<>();
+        cbVia.setFocusable(false);
+        cbVia.setFont(new Font("Arial", Font.BOLD, 12));
+        cbVia.setMaximumRowCount(12);
+        EstiloB26.desplegable(cbVia);
+        cbVia.addActionListener(e -> {
+            if (poniendoVia || cbVia.getSelectedItem() == null) return;
+            String s = cbVia.getSelectedItem().toString();
+            if (!s.endsWith("…")) { ponerVia(s); return; }
+            SwingUtilities.invokeLater(() -> {
+                String v = pedirVia(s.substring(0, s.length() - 1));
+                if (v == null) refrescarVia(); else ponerVia(v);
+            });
+        });
+        java.awt.event.ItemListener otra = e -> { if (e.getStateChange() == java.awt.event.ItemEvent.SELECTED) refrescarVia(); };
+        cbBanda.addItemListener(otra);
+        cbModo.addItemListener(otra);
+        refrescarVia();
+        return cbVia;
+    }
+
+    private void ponerVia(String v) {
+        String t = Via.paraVer(v);
+        if (t.isEmpty()) viaElegida.remove(claveVia()); else { viaElegida.put(claveVia(), t); recordarVia(t); }
+        refrescarVia();
+    }
+
+    /** Deja en la lista DIRECTO, las últimas usadas y las tres que preguntan el nombre, con la que toca elegida. */
+    private void refrescarVia() {
+        if (cbVia == null) return;
+        String v = viaElegida.getOrDefault(claveVia(), "");
+        List<String> l = new ArrayList<>(List.of(Via.DIRECTO));
+        l.addAll(viasRecientes());
+        if (!v.isEmpty() && !l.contains(v)) l.add(1, v);
+        for (String x : Via.MENU) l.add(x + "…");
+        poniendoVia = true;
+        cbVia.setModel(new DefaultComboBoxModel<>(l.toArray(new String[0])));
+        cbVia.setSelectedItem(v.isEmpty() ? Via.DIRECTO : v);
+        poniendoVia = false;
+        cbVia.setToolTipText("<html>" + (v.isEmpty() ? "" : "<b>" + v + "</b><br>") + "Por dónde es el contacto: directo, por un repetidor, por WiRES-X o por un satélite.<br>"
+                + "Se queda puesta mientras no cambies de banda ni de modo.</html>");
+    }
+
+    private static List<String> viasRecientes() {
+        List<String> l = new ArrayList<>();
+        for (String x : ConfigApp.get("VIAS_RECIENTES", "").split("\\|")) { String t = Via.paraVer(x); if (!Via.tipo(t).isEmpty() && !l.contains(t)) l.add(t); }
+        return l;
+    }
+
+    private static void recordarVia(String v) {
+        List<String> l = viasRecientes();
+        l.remove(v);
+        l.add(0, v);
+        String s = String.join("|", l.subList(0, Math.min(6, l.size())));
+        if (!s.equals(ConfigApp.get("VIAS_RECIENTES", ""))) ConfigApp.put("VIAS_RECIENTES", s);
+    }
+
+    /** Pregunta por cuál (se puede dejar en blanco). null = cancelar. */
+    private String pedirVia(String tipo) {
+        JTextField t = new JTextField(18);
+        aplicarFiltroMayusculas(t);
+        JPanel p = new JPanel(new BorderLayout(0, 6));
+        p.add(new JLabel(tipo.equals(Via.REPETIDOR) ? "Indicativo o nombre del repetidor:" : tipo.equals(Via.WIRES) ? "Número o nombre del nodo o de la sala:" : "Nombre del satélite (ISS, SO-50, RS-44…):"), BorderLayout.NORTH);
+        p.add(t, BorderLayout.CENTER);
+        p.add(new JLabel("Si no lo sabes, déjalo en blanco."), BorderLayout.SOUTH);
+        JOptionPane op = new JOptionPane(p, JOptionPane.PLAIN_MESSAGE, JOptionPane.OK_CANCEL_OPTION) {
+            @Override public void selectInitialValue() {   // para escribir sin pinchar: después de que el foco haya ido a «Aceptar»
+                super.selectInitialValue();
+                javax.swing.Timer x = new javax.swing.Timer(120, e -> t.requestFocusInWindow());
+                x.setRepeats(false);
+                x.start();
+            }
+        };
+        JDialog d = op.createDialog(this, "Vía: " + tipo);
+        d.setVisible(true);
+        d.dispose();
+        if (!Integer.valueOf(JOptionPane.OK_OPTION).equals(op.getValue())) return null;
+        return Via.limpia(tipo + " " + t.getText());
+    }
+
+    /** Botón derecho en la tabla: cambiar la vía de los contactos elegidos. */
+    private JMenu menuVia(String ahora) {
+        int n = tablaQSOs.getSelectedRowCount();
+        JMenu m = new JMenu(n > 1 ? "Vía de los " + n + " contactos" : "Vía");
+        String v = Via.paraVer("null".equals(ahora) ? "" : ahora);
+        List<String> l = new ArrayList<>(List.of(Via.DIRECTO));
+        l.addAll(viasRecientes());
+        if (!v.isEmpty() && !l.contains(v)) l.add(1, v);
+        for (String x : l) {
+            JCheckBoxMenuItem i = new JCheckBoxMenuItem(x, n == 1 && x.equals(v.isEmpty() ? Via.DIRECTO : v));
+            i.addActionListener(a -> marcarVia(x));
+            m.add(i);
+        }
+        m.addSeparator();
+        for (String x : Via.MENU) {
+            JMenuItem i = new JMenuItem(x + "…");
+            i.addActionListener(a -> { String r = pedirVia(x); if (r != null) { recordarVia(r); refrescarVia(); marcarVia(r); } });
+            m.add(i);
+        }
+        return m;
+    }
+
+    private void marcarVia(String via) {
+        String t = Via.paraVer(via);
+        boolean ajenos = false;      // si uno no es suyo ya se le ha dicho: no se pregunta por cada uno
+        Set<Integer> hechos = new HashSet<>();
+        List<Integer> ids = new ArrayList<>();
+        for (int id : idsSeleccionados()) { if (radioclub.puedeTocarQso(id, false)) ids.add(id); else { ajenos = true; break; } }
+        try (Connection conn = DatabaseManager.conectar();
+             PreparedStatement up = conn.prepareStatement("UPDATE qsos SET via = CASE WHEN ? <> '' THEN ? WHEN COALESCE(via,'') = '' THEN '' ELSE '" + Via.DIRECTO + "' END, modificado_por = ? "
+                     + "WHERE id = ? AND CASE WHEN COALESCE(via,'') = '" + Via.DIRECTO + "' THEN '' ELSE COALESCE(via,'') END <> ?")) {
+            for (int id : ids) {
+                up.setString(1, t); up.setString(2, t); up.setString(3, operadorActual == null ? "" : operadorActual); up.setInt(4, id); up.setString(5, t);
+                if (up.executeUpdate() > 0) hechos.add(id);
+            }
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "No se ha podido guardar: " + ex.getMessage(), "Vía", JOptionPane.ERROR_MESSAGE);
+        }
+        boolean alguna = false;
+        for (int f = 0; f < modeloTabla.getRowCount(); f++) {
+            if (modeloTabla.getValueAt(f, COL_ESTANDAR_ID) instanceof Integer id && hechos.contains(id)) {
+                modeloTabla.setValueAt(t, f, COL_ESTANDAR_VIA);
+                modeloTabla.setValueAt(operadorActual, f, COL_ESTANDAR_MODIFICADO);
+            }
+            Object x = modeloTabla.getValueAt(f, COL_ESTANDAR_VIA);
+            alguna |= x != null && !x.toString().isEmpty();
+        }
+        mostrarColumnaVia(alguna);
+        tablaQSOs.repaint();
+        if (lblEstado != null && !hechos.isEmpty()) lblEstado.setText("Vía " + (t.isEmpty() ? Via.DIRECTO : t) + ": puesta en " + hechos.size() + (hechos.size() == 1 ? " contacto" : " contactos")
+                + (ajenos ? " (los de otro operador, no)" : ""));
+    }
+
     private void exportarFicheroAdi() { exportarAdi(null); }
 
     /** 2.49: abre «Exportar contactos» con lo que se está viendo. soloEstos: los elegidos en la tabla con el botón derecho (null = todos). */
@@ -7568,7 +7715,7 @@ public class LibroGuardiaUI extends JFrame {
 
     /** Escribe en un fichero ADI los contactos elegidos en la ventana (los de esos id). Devuelve cuántos van. */
     int exportarQsosAdi(File destino, String donde, List<Object> parametros, Set<Integer> cuales) throws Exception {
-        String sql = "SELECT fecha, hora, indicativo, banda, modo, freq_tx, freq_rx, rst_sent, rst_rcvd, nombre, qth, grid, actividad, operador, estacion, COALESCE(comentario, '') AS comentario, COALESCE(b26_qsl, 0) AS b26_qsl, id FROM qsos WHERE " + donde
+        String sql = "SELECT fecha, hora, indicativo, banda, modo, freq_tx, freq_rx, rst_sent, rst_rcvd, nombre, qth, grid, actividad, operador, estacion, COALESCE(comentario, '') AS comentario, COALESCE(via, '') AS via, COALESCE(b26_qsl, 0) AS b26_qsl, id FROM qsos WHERE " + donde
                 + " ORDER BY substr(fecha, 7, 4), substr(fecha, 4, 2), substr(fecha, 1, 2), hora, id";      // del más antiguo al último
         int contador = 0;
         try (Connection conn = DatabaseManager.conectar(); PreparedStatement pstmt = conn.prepareStatement(sql)) {
@@ -7651,6 +7798,7 @@ public class LibroGuardiaUI extends JFrame {
         String comentarioRow = rs.getString("comentario").replace('\r', ' ').replace('\n', ' ').trim();
         if (!comentarioRow.isEmpty())
             writer.write("<COMMENT:" + comentarioRow.length() + ">" + comentarioRow + " ");
+        writer.write(Via.adi(rs.getString("via")));      // 2.66
         int qslRow = rs.getInt("b26_qsl");      // 2.58: en ADIF, QSL_SENT y QSL_RCVD son las de papel
         if ((qslRow & CuentaBitacora.PAPEL_ENV) != 0) writer.write("<QSL_SENT:1>Y ");
         if ((qslRow & CuentaBitacora.PAPEL_REC) != 0) writer.write("<QSL_RCVD:1>Y ");
@@ -7661,7 +7809,7 @@ public class LibroGuardiaUI extends JFrame {
     /** Un contacto leído de un fichero ADI, ya normalizado. */
     private record QsoImportado(String fecha, String hora, String indicativo, String banda, String modo,
                                 String freq, String rstSent, String rstRcvd, String nombre, String qth,
-                                String grid, String operador, String estacion, String comentario, int qslPapel) {}
+                                String grid, String operador, String estacion, String comentario, int qslPapel, String via) {}
 
     /** Lo que el usuario elige al importar: actividad nueva o log principal de un operador. */
     private record OpcionesImportAdi(boolean comoActividad, String nombreActividad, String operador) {}
@@ -7859,7 +8007,8 @@ public class LibroGuardiaUI extends JFrame {
                         operadorFichero.trim().toUpperCase(), estacionFichero.trim().toUpperCase(),
                         comentarioFichero == null ? "" : comentarioFichero.trim().toUpperCase(),
                         ("Y".equalsIgnoreCase(extraerCampoAdi(reg, "QSL_SENT")) ? CuentaBitacora.PAPEL_ENV : 0)      // 2.58
-                                | ("Y".equalsIgnoreCase(extraerCampoAdi(reg, "QSL_RCVD")) ? CuentaBitacora.PAPEL_REC : 0)));
+                                | ("Y".equalsIgnoreCase(extraerCampoAdi(reg, "QSL_RCVD")) ? CuentaBitacora.PAPEL_REC : 0),
+                        Via.deAdi(extraerCampoAdi(reg, "APP_BITACORA26_VIA"), extraerCampoAdi(reg, "PROP_MODE"), extraerCampoAdi(reg, "SAT_NAME"))));      // 2.66
             }
         } catch (IOException ex) {
             JOptionPane.showMessageDialog(this, "Error al leer el fichero ADIF: " + ex.getMessage(),
@@ -7919,8 +8068,8 @@ public class LibroGuardiaUI extends JFrame {
                         + "AND indicativo = ? AND UPPER(banda) = ? AND UPPER(modo) = ? LIMIT 1";
                 String sqlIns = "INSERT INTO qsos (uuid, operador, fecha, hora, indicativo, banda, modo, "
                         + "freq_tx, freq_rx, rst_sent, rst_rcvd, nombre, qth, grid, actividad, subido, "
-                        + "actividad_numeral, puntos, num_contactos, comentario, b26_qsl) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                        + "actividad_numeral, puntos, num_contactos, comentario, b26_qsl, via) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
                 try (PreparedStatement psDup = conn.prepareStatement(sqlDup);
                      PreparedStatement psIns = conn.prepareStatement(sqlIns)) {
@@ -7989,6 +8138,7 @@ public class LibroGuardiaUI extends JFrame {
                         psIns.setInt(19, 1);
                         psIns.setString(20, q.comentario());
                         psIns.setInt(21, q.qslPapel());
+                        psIns.setString(22, q.via());
                         psIns.executeUpdate();
                         importados++;
                     }
@@ -10261,6 +10411,7 @@ public class LibroGuardiaUI extends JFrame {
         contacto.campo(1, "RST S", txtRstSent, 52);
         contacto.campo(1, "RST R", txtRstRcvd, 52);
         contacto.campo(2, "Comentario", txtComentario, 0);
+        contacto.campo(2, "Vía", crearCampoVia(), PANTALLA_PEQUENA ? 112 : 120);      // 2.66
 
         // 12-dic-2026 (Javier): revisar los contactos de CB del LOG Radioclub con la lista BANDA CIUDADANA
         btnRevisarCB = new JButton("Revisar con la lista CB");
@@ -10829,6 +10980,7 @@ public class LibroGuardiaUI extends JFrame {
         String qth = txtQth.getText().trim();
         String grid = txtGrid.getText().trim();
         comentarioParaGuardar = txtComentario == null ? "" : txtComentario.getText().trim();
+        viaParaGuardar = viaElegida.getOrDefault(claveVia(), "");
 
         int actividadNumeralSel = obtenerNumeralDeActividadDesdeSeleccion();
         String actividadInterna = "";
@@ -10970,6 +11122,8 @@ public class LibroGuardiaUI extends JFrame {
 
     /** Comentario escrito en el formulario: lo usa el siguiente guardarFilaQSO (y se vacía). */
     private String comentarioParaGuardar = "";
+    /** Lo mismo con la vía (2.66): los contactos de DIGITALES y de WSJT-X no la llevan. */
+    private String viaParaGuardar = "";
 
     private void guardarFilaQSO(String fecha, String hora, String indicativo, String banda, String modo,
                                 String freqTx, String freqRx, String rstSent, String rstRcvd,
@@ -10978,6 +11132,8 @@ public class LibroGuardiaUI extends JFrame {
         String uuid = java.util.UUID.randomUUID().toString();
         String comentario = comentarioParaGuardar == null ? "" : comentarioParaGuardar;
         comentarioParaGuardar = "";
+        String via = Via.limpia(viaParaGuardar);
+        viaParaGuardar = "";
 
         int actividadNumeral = 0;
         String actividadNombreInterno = "";
@@ -11087,8 +11243,8 @@ public class LibroGuardiaUI extends JFrame {
             }
             String sql = "INSERT INTO qsos (uuid, operador, fecha, hora, indicativo, banda, modo, " +
                     "freq_tx, freq_rx, rst_sent, rst_rcvd, nombre, qth, grid, actividad, subido, " +
-                    "actividad_numeral, puntos, num_contactos, radioclub, estacion, comentario) " +
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                    "actividad_numeral, puntos, num_contactos, radioclub, estacion, comentario, via) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
             try (PreparedStatement pstmt = conn.prepareStatement(sql)) {
                 pstmt.setString(1, uuid);
                 pstmt.setString(2, operadorActual);
@@ -11112,6 +11268,7 @@ public class LibroGuardiaUI extends JFrame {
                 pstmt.setInt(20, delRadioclub ? 1 : 0);
                 pstmt.setString(21, estacion);
                 pstmt.setString(22, comentarioFinal);
+                pstmt.setString(23, via);
                 pstmt.executeUpdate();
             }
             // 2.34: contacto de CB del radioclub con un indicativo que no está en la lista → se propone a los admins
@@ -12183,18 +12340,18 @@ public class LibroGuardiaUI extends JFrame {
         String sql;
         if (filtrarPorActividad && numeralActividad > 0) {
             sql = "SELECT id, indicativo, fecha, hora, banda, modo, " +
-                    "freq_tx, freq_rx, rst_sent, rst_rcvd, nombre, qth, grid, actividad, operador, estacion, COALESCE(modificado_por, '') AS modificado_por, COALESCE(comentario, '') AS comentario, COALESCE(b26_conf, '') AS b26_conf, COALESCE(b26_qsl, 0) AS b26_qsl " +
+                    "freq_tx, freq_rx, rst_sent, rst_rcvd, nombre, qth, grid, actividad, operador, estacion, COALESCE(modificado_por, '') AS modificado_por, COALESCE(comentario, '') AS comentario, COALESCE(via, '') AS via, COALESCE(b26_conf, '') AS b26_conf, COALESCE(b26_qsl, 0) AS b26_qsl " +
                     "FROM qsos WHERE actividad_numeral = ? " +
                     "ORDER BY substr(fecha, 7, 4) ASC, substr(fecha, 4, 2) ASC, substr(fecha, 1, 2) ASC, hora ASC";
         } else if (vistaRC) {
             // LOG Radioclub: todos los contactos marcados como del radioclub, de cualquier operador
             sql = "SELECT id, indicativo, fecha, hora, banda, modo, " +
-                    "freq_tx, freq_rx, rst_sent, rst_rcvd, nombre, qth, grid, actividad, operador, estacion, COALESCE(modificado_por, '') AS modificado_por, COALESCE(comentario, '') AS comentario, COALESCE(b26_conf, '') AS b26_conf, COALESCE(b26_qsl, 0) AS b26_qsl " +
+                    "freq_tx, freq_rx, rst_sent, rst_rcvd, nombre, qth, grid, actividad, operador, estacion, COALESCE(modificado_por, '') AS modificado_por, COALESCE(comentario, '') AS comentario, COALESCE(via, '') AS via, COALESCE(b26_conf, '') AS b26_conf, COALESCE(b26_qsl, 0) AS b26_qsl " +
                     "FROM qsos WHERE radioclub = 1 " +
                     "ORDER BY substr(fecha, 7, 4) ASC, substr(fecha, 4, 2) ASC, substr(fecha, 1, 2) ASC, hora ASC";
         } else {
             sql = "SELECT id, indicativo, fecha, hora, banda, modo, " +
-                    "freq_tx, freq_rx, rst_sent, rst_rcvd, nombre, qth, grid, actividad, operador, estacion, COALESCE(modificado_por, '') AS modificado_por, COALESCE(comentario, '') AS comentario, COALESCE(b26_conf, '') AS b26_conf, COALESCE(b26_qsl, 0) AS b26_qsl " +
+                    "freq_tx, freq_rx, rst_sent, rst_rcvd, nombre, qth, grid, actividad, operador, estacion, COALESCE(modificado_por, '') AS modificado_por, COALESCE(comentario, '') AS comentario, COALESCE(via, '') AS via, COALESCE(b26_conf, '') AS b26_conf, COALESCE(b26_qsl, 0) AS b26_qsl " +
                     "FROM qsos WHERE operador = ? " +
                     "ORDER BY substr(fecha, 7, 4) ASC, substr(fecha, 4, 2) ASC, substr(fecha, 1, 2) ASC, hora ASC";
         }
@@ -12258,11 +12415,13 @@ public class LibroGuardiaUI extends JFrame {
                             operadorVisible,
                             rs.getString("modificado_por"),
                             rs.getString("comentario"),
-                            cuentaB26.textoConfirmacion(rs.getString("b26_conf"), rs.getInt("b26_qsl"))
+                            cuentaB26.textoConfirmacion(rs.getString("b26_conf"), rs.getInt("b26_qsl")),
+                            Via.paraVer(rs.getString("via"))
                     });
                 }
             }
             anadirFilasDeGolpe(modeloTabla, filasLeidas);
+            mostrarColumnaVia(filasLeidas.stream().anyMatch(f -> !"".equals(f[COL_ESTANDAR_VIA])));
             mostrarColumnaOperador(vistaRC);
             mostrarColumnaModificado(vistaRC || (filtrarPorActividad && numeralActividad > 0));
             boolean enActividad = filtrarPorActividad && numeralActividad > 0;
@@ -12301,6 +12460,7 @@ public class LibroGuardiaUI extends JFrame {
             int mi = c.getModelIndex();
             if (mi < anchos.length && c.getMaxWidth() > 0) c.setPreferredWidth(anchos[mi]);
             if (anchos == ANCHOS_ESTANDAR && mi == COL_ESTANDAR_COMENTARIO) c.setPreferredWidth(300);
+            if (anchos == ANCHOS_ESTANDAR && mi == COL_ESTANDAR_VIA && c.getMaxWidth() > 0) c.setPreferredWidth(130);
             if (anchos == ANCHOS_ESTANDAR && mi == 1) c.setCellRenderer(rendererIndicativoConEstrella());
             if (anchos == ANCHOS_ESTANDAR && mi == COL_ESTANDAR_CONFIRMACION) {
                 c.setPreferredWidth(150);
@@ -12388,7 +12548,7 @@ public class LibroGuardiaUI extends JFrame {
 
     /**
      * En todas las vistas (LOG principal, LOG Radioclub y actividades de cualquier banda) la tabla va: Numeral, Indicativo, Nombre/QRA, QTH, Fecha, Hora, Banda, Modo,
-     * Freq TX, Freq RX, RST Sent, RST Rcvd, Grid, Actividad, Comentario, Confirmación y Modificado al final.
+     * Freq TX, Freq RX, RST Sent, RST Rcvd, Grid, Actividad, Vía, Comentario, Confirmación y Modificado al final.
      * (ID y Operador, que están ocultas, siguen en los huecos 14 y 15 porque otras partes las buscan ahí.)
      * En las demás vistas, el orden de siempre. El nombre "QRA" solo se pone en las actividades de CB.
      */
@@ -12396,8 +12556,8 @@ public class LibroGuardiaUI extends JFrame {
         if (tablaQSOs == null || tablaQSOs.getModel() != modeloTabla) return;
         javax.swing.table.TableColumnModel tcm = tablaQSOs.getColumnModel();
         if (tcm.getColumnCount() != COLUMNAS_ESTANDAR.length) return;
-        int[] orden = actividad ? new int[]{0, 1, 10, 11, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 17, 18, 16}
-                : new int[]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18};
+        int[] orden = actividad ? new int[]{0, 1, 10, 11, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 19, 17, 18, 16}
+                : new int[]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19};
         for (int destino = 0; destino < orden.length; destino++) {
             int actual = -1;
             for (int v = 0; v < tcm.getColumnCount(); v++) {
@@ -12422,6 +12582,32 @@ public class LibroGuardiaUI extends JFrame {
                 col.setMinWidth(15);
                 col.setMaxWidth(Integer.MAX_VALUE);
                 if (col.getWidth() < 15) { col.setPreferredWidth(110); col.setWidth(110); }
+            } else {
+                col.setMinWidth(0);
+                col.setMaxWidth(0);
+                col.setWidth(0);
+            }
+        }
+    }
+
+    /** 2.66: la columna «Vía» solo se ve cuando algún contacto de los que se ven la tiene. */
+    private void mostrarColumnaVia(boolean visible) {
+        if (tablaQSOs == null || tablaQSOs.getModel() != modeloTabla) return;
+        javax.swing.table.TableColumnModel tcm = tablaQSOs.getColumnModel();
+        for (int v = 0; v < tcm.getColumnCount(); v++) {
+            javax.swing.table.TableColumn col = tcm.getColumn(v);
+            if (col.getModelIndex() != COL_ESTANDAR_VIA) continue;
+            if (visible) {
+                col.setMinWidth(15);
+                col.setMaxWidth(Integer.MAX_VALUE);
+                if (col.getWidth() < 15) { col.setPreferredWidth(130); col.setWidth(130); }
+                if (col.getCellRenderer() == null) col.setCellRenderer(new javax.swing.table.DefaultTableCellRenderer() {
+                    @Override public Component getTableCellRendererComponent(JTable t, Object x, boolean sel, boolean foco, int r, int c) {
+                        super.getTableCellRendererComponent(t, x, sel, foco, r, c);
+                        setToolTipText(getText().isEmpty() ? null : getText());      // en pantallas pequeñas no cabe entera
+                        return this;
+                    }
+                });
             } else {
                 col.setMinWidth(0);
                 col.setMaxWidth(0);
@@ -14904,6 +15090,8 @@ public class LibroGuardiaUI extends JFrame {
                 // Quién cambió el contacto por última vez (columna "Modificado")
                 try { stmt.execute("ALTER TABLE qsos ADD COLUMN modificado_por TEXT DEFAULT ''"); } catch (Exception ignored) {}
                 try { stmt.execute("ALTER TABLE qsos ADD COLUMN comentario TEXT DEFAULT ''"); } catch (Exception ignored) {}
+                // 2.66: por dónde fue el contacto si no fue directo (repetidor, WiRES-X o satélite): ver Via
+                try { stmt.execute("ALTER TABLE qsos ADD COLUMN via TEXT DEFAULT ''"); } catch (Exception ignored) {}
                 // Cuenta Bitácora 26: 0 = falta subirlo, 1 = subido, 2 = no es de ninguna cuenta de este ordenador
                 try { stmt.execute("ALTER TABLE qsos ADD COLUMN b26_sub INTEGER DEFAULT 0"); } catch (Exception ignored) {}
                 try { stmt.execute("ALTER TABLE qsos ADD COLUMN b26_cuenta TEXT DEFAULT ''"); } catch (Exception ignored) {}

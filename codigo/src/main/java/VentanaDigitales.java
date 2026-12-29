@@ -1912,7 +1912,7 @@ class VentanaDigitales extends JFrame {
         trabajados.clear(); trabajadosBanda.clear(); datosLog.clear();
         hecho.clear();
         try (Connection c = LibroGuardiaUI.DatabaseManager.conectar(); Statement s = c.createStatement();
-             ResultSet r = s.executeQuery("SELECT indicativo, banda, grid, nombre, qth, modo FROM qsos ORDER BY id")) {
+             ResultSet r = s.executeQuery("SELECT indicativo, banda, grid, nombre, qth, modo, via FROM qsos ORDER BY id")) {
             while (r.next()) {
                 String ind = r.getString(1) == null ? "" : r.getString(1).trim().toUpperCase();
                 String banda = r.getString(2) == null ? "" : r.getString(2).trim(), bien = PanelTrabajado.normalizarBanda(banda);
@@ -1923,10 +1923,11 @@ class VentanaDigitales extends JFrame {
                 trabajadosBanda.add(ind + "|" + banda);
                 String cp = clavePais(ind, banda, LibroGuardiaUI.paisDeIndicativo(ind, banda));
                 String modo = r.getString(6) == null ? "" : r.getString(6).trim().toUpperCase();
+                boolean cuenta = Via.cuentaElPais(r.getString(7));      // 2.66: por un repetidor o por WiRES-X no cuenta como país (ni locator, ni zona) trabajado
                 apuntar("CALL:" + ind, banda, modo);
-                if (grid.length() >= 4) { apuntar("GRID:" + grid.substring(0, 4), banda, modo); apuntar("CAMPO:" + grid.substring(0, 2), banda, modo); }
-                if (cp != null) apuntar(cp, banda, modo);
-                if (!"CB".equalsIgnoreCase(banda)) {
+                if (cuenta && grid.length() >= 4) { apuntar("GRID:" + grid.substring(0, 4), banda, modo); apuntar("CAMPO:" + grid.substring(0, 2), banda, modo); }
+                if (cuenta && cp != null) apuntar(cp, banda, modo);
+                if (cuenta && !"CB".equalsIgnoreCase(banda)) {
                     DatosDigitales.Entidad e = DatosDigitales.buscar(ind, ColoresDigitales.wae);
                     if (e != null) {
                         apuntar("CONT:" + e.continente(), banda, modo);

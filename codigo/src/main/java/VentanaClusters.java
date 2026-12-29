@@ -784,7 +784,7 @@ final class VentanaClusters extends JFrame {
     private Set<String> calcularPaisesTrabajados() {
         Set<String> s = new HashSet<>();
         try (java.sql.Connection c = LibroGuardiaUI.DatabaseManager.conectar();
-             java.sql.ResultSet r = c.createStatement().executeQuery("SELECT DISTINCT indicativo, banda FROM qsos")) {
+             java.sql.ResultSet r = c.createStatement().executeQuery("SELECT DISTINCT indicativo, banda FROM qsos WHERE " + Via.SQL_CUENTA_EL_PAIS)) {
             while (r.next()) {
                 String[] p = LibroGuardiaUI.paisDeIndicativo(r.getString(1), r.getString(2));
                 if (p != null && !"CB".equalsIgnoreCase(r.getString(2))) s.add(p[1]);

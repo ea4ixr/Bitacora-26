@@ -509,7 +509,7 @@ class Radioclub {
             }
             try (ResultSet rs = st.executeQuery("SELECT q.uuid, q.operador, q.fecha, q.hora, q.indicativo, q.banda, q.modo, q.freq_tx, q.freq_rx, q.rst_sent, q.rst_rcvd, "
                     + "q.nombre, q.qth, q.grid, q.puntos, q.num_contactos, q.estacion, "
-                    + "CASE WHEN a.uuid IS NOT NULL AND a.uuid <> '' THEN a.uuid ELSE COALESCE(q.act_uuid, '') END, COALESCE(q.modificado_por, ''), COALESCE(q.comentario, '') "
+                    + "CASE WHEN a.uuid IS NOT NULL AND a.uuid <> '' THEN a.uuid ELSE COALESCE(q.act_uuid, '') END, COALESCE(q.modificado_por, ''), COALESCE(q.comentario, ''), COALESCE(q.via, '') "
                     + "FROM qsos q LEFT JOIN actividades a ON q.actividad_numeral > 0 AND a.numeral = q.actividad_numeral "
                     + "WHERE q.radioclub = 1 AND COALESCE(q.uuid,'') <> ''")) {
                 String[] n = {"op", "fecha", "hora", "ind", "banda", "modo", "ftx", "frx", "rsts", "rstr", "nom", "qth", "grid", "puntos", "num", "est", "act"};
@@ -518,8 +518,9 @@ class Radioclub {
                     for (int i = 0; i < n.length; i++) m.put(n[i], rs.getString(i + 2) == null ? "" : rs.getString(i + 2));
                     String mod = rs.getString(n.length + 2);
                     if (mod != null && !mod.isEmpty()) m.put("mod", mod);   // solo si se ha cambiado (así los demás no cambian)
-                    String com = rs.getString(n.length + 3);
+                    String com = rs.getString(n.length + 3), via = rs.getString(n.length + 4);
                     if (com != null && !com.isEmpty()) m.put("com", com);   // comentario, solo si lo hay
+                    if (via != null && !via.isEmpty()) m.put("via", via);   // 2.66: la vía, solo si la hay
                     r.get("QSO").put(rs.getString(1), codificar(m));
                 }
             }
@@ -2026,7 +2027,7 @@ class Radioclub {
         }
         try (PreparedStatement ps = conn.prepareStatement("SELECT q.uuid, q.fecha, q.hora, q.indicativo, q.banda, q.modo, q.freq_tx, q.freq_rx, q.rst_sent, q.rst_rcvd, "
                 + "q.nombre, q.qth, q.grid, q.puntos, q.num_contactos, q.estacion, COALESCE(a.uuid, ''), COALESCE(q.subido, 0), COALESCE(q.comentario, ''), "
-                + "COALESCE(q.b26_qsl, 0), COALESCE(q.b26_conf, ''), COALESCE(q.modificado_por, '') "
+                + "COALESCE(q.b26_qsl, 0), COALESCE(q.b26_conf, ''), COALESCE(q.modificado_por, ''), COALESCE(q.via, '') "
                 + "FROM qsos q LEFT JOIN actividades a ON q.actividad_numeral > 0 AND a.numeral = q.actividad_numeral "
                 + "WHERE q.operador = ? AND COALESCE(q.radioclub,0) = 0 AND COALESCE(q.uuid,'') <> ''")) {
             ps.setString(1, op);
@@ -2039,9 +2040,10 @@ class Radioclub {
                     if (com != null && !com.isEmpty()) m.put("com", com);   // comentario, solo si lo hay
                     int qsl = rs.getInt(n.length + 3);   // confirmaciones (QSL de Bitácora 26, eQSL, LoTW, QRZ.com), solo si las hay
                     if (qsl != 0) m.put("qsl", String.valueOf(qsl));
-                    String conf = rs.getString(n.length + 4), mod = rs.getString(n.length + 5);
+                    String conf = rs.getString(n.length + 4), mod = rs.getString(n.length + 5), via = rs.getString(n.length + 6);
                     if (conf != null && !conf.isEmpty()) m.put("conf", conf);   // con quién está confirmado en Bitácora 26
                     if (mod != null && !mod.isEmpty()) m.put("mod", mod);       // columna «Modificado»
+                    if (via != null && !via.isEmpty()) m.put("via", via);       // 2.66: la vía, solo si la hay
                     r.get("QSO").put(rs.getString(1), codificar(m));
                 }
             }
@@ -2154,6 +2156,14 @@ class Radioclub {
         return remoto;
     }
 
+    /** 2.66: la vía que llega. Si no viene (la web, el móvil o un ordenador sin actualizar no la mandan), se queda la que hay. */
+    private static void aplicarVia(Connection conn, String uuid, java.util.SortedMap<String, String> x) throws Exception {
+        if (!x.containsKey("via")) return;
+        try (PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET via = ? WHERE uuid = ?")) {
+            ps.setString(1, Via.limpia(x.get("via"))); ps.setString(2, uuid); ps.executeUpdate();
+        }
+    }
+
     /** Deja aquí un contacto recibido de otro ordenador del operador. */
     private static void aplicarQsoOp(Connection conn, String op, String uuid, boolean borrar, java.util.SortedMap<String, String> x) throws Exception {
         if (borrar) {
@@ -2216,6 +2226,7 @@ class Radioclub {
         try (PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET comentario = ? WHERE uuid = ?")) {
             ps.setString(1, x.getOrDefault("com", "")); ps.setString(2, uuid); ps.executeUpdate();
         }
+        aplicarVia(conn, uuid, x);
         if (!x.getOrDefault("mod", "").isEmpty()) {   // columna «Modificado» (el móvil no la manda: entonces no se toca)
             try (PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET modificado_por = ? WHERE uuid = ?")) {
                 ps.setString(1, x.get("mod")); ps.setString(2, uuid); ps.executeUpdate();
@@ -4352,6 +4363,7 @@ class Radioclub {
         try (Connection conn = LibroGuardiaUI.DatabaseManager.conectar(); Statement st = conn.createStatement()) {
             try { st.execute("SELECT 1 FROM qsos_papelera LIMIT 1"); } catch (Exception e) { guardarEnPapelera(conn, "", ""); }
             try (Statement st2 = conn.createStatement()) { st2.execute("ALTER TABLE qsos_papelera ADD COLUMN radioclub INTEGER"); } catch (Exception ignored) { }
+            try (Statement st2 = conn.createStatement()) { st2.execute("ALTER TABLE qsos_papelera ADD COLUMN via TEXT"); } catch (Exception ignored) { }      // 2.66
             try (ResultSet rs = st.executeQuery("SELECT id, borrado_en, COALESCE(borrado_por,''), COALESCE(radioclub,1), COALESCE(actividad,''), COALESCE(actividad_numeral,0), "
                     + "fecha, hora, indicativo, banda, modo, operador FROM qsos_papelera ORDER BY id DESC")) {
                 while (rs.next()) {
@@ -4631,9 +4643,9 @@ class Radioclub {
         }
         if (!existe) {
             try (PreparedStatement ps = conn.prepareStatement("INSERT INTO qsos (uuid, operador, fecha, hora, indicativo, banda, modo, freq_tx, freq_rx, "
-                    + "rst_sent, rst_rcvd, nombre, qth, grid, act_uuid, puntos, num_contactos, estacion, comentario, actividad_numeral, actividad, radioclub, subido) "
+                    + "rst_sent, rst_rcvd, nombre, qth, grid, act_uuid, puntos, num_contactos, estacion, comentario, via, actividad_numeral, actividad, radioclub, subido) "
                     + "SELECT p.uuid, p.operador, p.fecha, p.hora, p.indicativo, p.banda, p.modo, p.freq_tx, p.freq_rx, p.rst_sent, p.rst_rcvd, p.nombre, p.qth, "
-                    + "p.grid, p.act_uuid, p.puntos, p.num_contactos, p.estacion, p.comentario, "
+                    + "p.grid, p.act_uuid, p.puntos, p.num_contactos, p.estacion, p.comentario, COALESCE(p.via, ''), "
                     + "COALESCE((SELECT a.numeral FROM actividades a WHERE a.uuid = p.act_uuid AND COALESCE(p.act_uuid,'') <> ''), "
                     + "(SELECT a.numeral FROM actividades a WHERE a.numeral = p.actividad_numeral AND p.actividad_numeral > 0), 0), "
                     + "COALESCE((SELECT a.nombre FROM actividades a WHERE a.uuid = p.act_uuid AND COALESCE(p.act_uuid,'') <> ''), "
@@ -4670,10 +4682,11 @@ class Radioclub {
                     + "puntos INTEGER, num_contactos INTEGER, estacion TEXT, comentario TEXT)");
         } catch (Exception ignored) { }
         try (Statement st = conn.createStatement()) { st.execute("ALTER TABLE qsos_papelera ADD COLUMN radioclub INTEGER"); } catch (Exception ignored) { }
+        try (Statement st = conn.createStatement()) { st.execute("ALTER TABLE qsos_papelera ADD COLUMN via TEXT"); } catch (Exception ignored) { }      // 2.66
         try (PreparedStatement ps = conn.prepareStatement("INSERT INTO qsos_papelera (borrado_en, borrado_por, uuid, operador, fecha, hora, indicativo, "
                 + "banda, modo, freq_tx, freq_rx, rst_sent, rst_rcvd, nombre, qth, grid, actividad, actividad_numeral, act_uuid, puntos, num_contactos, "
-                + "estacion, comentario, radioclub) SELECT datetime('now'), ?, uuid, operador, fecha, hora, indicativo, banda, modo, freq_tx, freq_rx, rst_sent, "
-                + "rst_rcvd, nombre, qth, grid, actividad, actividad_numeral, act_uuid, puntos, num_contactos, estacion, comentario, COALESCE(radioclub,0) FROM qsos WHERE " + donde)) {
+                + "estacion, comentario, via, radioclub) SELECT datetime('now'), ?, uuid, operador, fecha, hora, indicativo, banda, modo, freq_tx, freq_rx, rst_sent, "
+                + "rst_rcvd, nombre, qth, grid, actividad, actividad_numeral, act_uuid, puntos, num_contactos, estacion, comentario, via, COALESCE(radioclub,0) FROM qsos WHERE " + donde)) {
             ps.setString(1, quien == null ? "" : quien);
             if (donde.startsWith("id")) ps.setInt(2, Integer.parseInt(valor)); else ps.setString(2, valor);
             ps.executeUpdate();
@@ -4736,6 +4749,7 @@ class Radioclub {
         try (PreparedStatement ps = conn.prepareStatement("UPDATE qsos SET comentario = ? WHERE uuid = ?")) {
             ps.setString(1, x.getOrDefault("com", "")); ps.setString(2, uuid); ps.executeUpdate();
         }
+        aplicarVia(conn, uuid, x);
         if (indicativoCBCambiado != null) app.quitarDeListaCBSiNoQuedaEnRadioclub(conn, indicativoCBCambiado);
     }
 
