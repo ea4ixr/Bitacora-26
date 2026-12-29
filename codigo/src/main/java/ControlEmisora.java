@@ -3462,7 +3462,7 @@ public class ControlEmisora {
                     + "3. Toca <b>MEM</b>: parpadea REC.<br>"
                     + "4. Toca el número, del <b>1</b> al <b>5</b>.<br>"
                     + "5. Pulsa un momento el PTT del micro y habla (90 segundos como mucho).<br>"
-                    + "6. Para acabar, pulsa otra vez el PTT.</div></html>"));
+                    + "6. Para acabar, pulsa otra vez el PTT (o suéltalo, si lo tenías pulsado).</div></html>"));
             pon.accept(new JLabel(ancho + "Para transmitirlos hace falta <b>BK-IN</b>: si está apagado, Bitácora 26 lo enciende y luego lo deja como estaba.</div></html>"));
         } else pon.accept(new JLabel(ancho + "<b>Cómo se graban</b><br>En la propia emisora, con su micrófono: míralo en su manual, en <b>Voice Memory</b>. "
                 + "Para transmitirlos hace falta <b>BK-IN</b>: si está apagado, Bitácora 26 lo enciende y luego lo deja como estaba.</div></html>"));
