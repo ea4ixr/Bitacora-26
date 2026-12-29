@@ -981,15 +981,18 @@ final class RigDirecto implements RigCat {
     private void soltar817() {
         pideSoltarMs = soltarMs = System.currentTimeMillis();
         soltando = true;
-        cinco(0, 0, 0, 0, 0x88);
-        soltarMs = System.currentTimeMillis();
+        conCeros = false;
+        mandarSoltar();      // 2.64: con los cinco iguales desde la primera: si antes se había perdido algo, con cuatro ceros la emisora entendía «bloquea el dial»
         for (int i = 0; i < 3 && soltando; i++) {
             if (haSoltado()) { tx = false; soltando = false; medidasTx = -1; pideTxMs = 0; }
             else mandarSoltar();
         }      // si aún no ha soltado (o no contesta), lo sigue mirando y repitiendo la lectura de siempre
     }
+    private boolean conCeros = false;      // 2.64: a la FT-817 y la 818, que no se han podido probar con una de verdad, una vez así y otra con los cuatro ceros de siempre
     private void mandarSoltar() {
-        cinco(0x88, 0x88, 0x88, 0x88, 0x88);      // cinco iguales: aunque se pierda alguno por el cable, el quinto que le llega es «deja de transmitir»
+        if (conCeros) cinco(0, 0, 0, 0, 0x88);
+        else cinco(0x88, 0x88, 0x88, 0x88, 0x88);      // cinco iguales: aunque se pierda alguno por el cable, el quinto que le llega es «deja de transmitir»
+        conCeros = pf.txLectura == 1 && !conCeros;
         soltarMs = System.currentTimeMillis();
     }
     /** Dos veces seguidas, para no confundir un «hecho» atrasado (00 o F0) con la respuesta. */
@@ -1829,6 +1832,7 @@ final class RigDirecto implements RigCat {
         CharlaEmisora.mandado(b);
         try {
             if (fam == Familia.ICOM && velocidad > 0 && velocidad < 9600) esperarCable(b.length);
+            if (fam == Familia.YAESU_817 && !pf.ft847) enPunto(b);      // 2.64
             ultimaEscrituraMs = System.currentTimeMillis();
             if (pf.retardoByte > 0 && b.length > 1) {
                 for (byte x : b) { puerto.escribir(new byte[]{x}); Thread.sleep(pf.retardoByte); }
@@ -1840,6 +1844,20 @@ final class RigDirecto implements RigCat {
         } catch (Exception e) {
             throw new IllegalStateException("no se puede escribir en el puerto de la emisora: " + e.getMessage());
         }
+    }
+
+    /**
+     * 2.64: FT-817, 818, 857 y 897. Al transmitir, las preguntas van con los cinco bytes iguales y, si se pierde alguno por el cable, la emisora contesta lo
+     * mismo, pero se queda con una orden a medias, y la siguiente con los bytes distintos le llegaría corrida: con «00 00 00 00 03» entendía «bloquea el
+     * dial», y con una lectura de su memoria podría entender la dirección como una orden. Si pasan más de 200 ms sin recibir nada, tira lo que tenga a
+     * medias: antes de la primera orden con los bytes distintos se espera ese rato. Siempre dentro de cerrojoViejo.
+     */
+    private boolean iguales = false;
+    private void enPunto(byte[] b) throws InterruptedException {
+        boolean i = b.length == 5 && b[4] != 0 && b[0] == b[4] && b[1] == b[4] && b[2] == b[4] && b[3] == b[4];
+        long falta = i || !iguales ? 0 : ultimaEscrituraMs + 270 - System.currentTimeMillis();
+        if (falta > 0) Thread.sleep(falta);
+        iguales = i;
     }
 
     /** 2.62: TS-870: la emisora está en una de sus memorias (tecla M/V): si no se vuelve antes al VFO A, la frecuencia que se le manda no se ve. */
