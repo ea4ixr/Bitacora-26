@@ -259,6 +259,7 @@ final class Compartir {
             int x = app.cat.modoCrudo;
             if (!modoPedido.isEmpty() && x == (modoPedido.equals("PKTLSB") ? ControlEmisora.MODO_LSB : ControlEmisora.MODO_USB)) return modoPedido;
             for (Map.Entry<String, Integer> e : MODOS.entrySet()) if (e.getValue() == x) return e.getKey();
+            if (x == RigDirecto.PM_C4FM) return "C4FM";   // 2.65
             return "";
         }
         private static int ancho(String m) { return switch (m) { case "CW", "CWR" -> 500; case "AM" -> 6000; case "FM" -> 15000; case "PKTUSB", "PKTLSB" -> 3000; default -> 2400; }; }

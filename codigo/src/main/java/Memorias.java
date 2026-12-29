@@ -280,7 +280,7 @@ final class Memorias extends JDialog {
 
     private void ir(Memoria m) {
         if (cat.transmiteEnPantalla() || VentanaDigitales.transmite()) { decir("Está transmitiendo: espera a que acabe", NARANJA); return; }
-        if (!m.rep.isEmpty() && cat.todoModo.enUso()) {
+        if (!m.rep.isEmpty() && (cat.todoModo.enUso() || cat.esFtx1())) {   // 2.65: y en la FTX-1
             Ajustes.poner(cat, Ajustes.deMemoria(m.nombre, m.hz, m.modo, m.digital(), m.rep), t -> decir("En la emisora: " + m.nombre + " · " + YaesuTodoModo.decir(m.rep), VERDE_CLARO), t -> decir(t, NARANJA));
             return;
         }

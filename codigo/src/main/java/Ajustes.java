@@ -429,8 +429,13 @@ final class Ajustes {
             for (Map.Entry<String, Cosa> c : a.cosas.entrySet()) {
                 if (!c.getValue().si || c.getKey().equals("FREC") || c.getKey().equals("MODO")) continue;
                 for (Map.Entry<String, String> x : c.getValue().mandos.entrySet()) {
-                    if (x.getKey().equals("rep")) { cat.todoModo.poner(x.getValue()); cuantos++; continue; }
+                    if (x.getKey().equals("rep")) { if (cat.esFtx1()) cat.ponerRepetidorFtx1(x.getValue()); else cat.todoModo.poner(x.getValue()); cuantos++; continue; }
                     JComponent donde = x.getKey().equals("pot") ? potencia(m, cat.modoDeAhora()) : m.get(x.getKey());
+                    if (donde == null && x.getKey().equals("b.PRE") && m.containsKey("c.IPO")) {      // 2.65: guardado en una FTX-1 cuando solo se podía encender y apagar
+                        ponerUno(m.get("c.IPO"), x.getValue().equals("1") ? "AMP 1" : "IPO");
+                        cuantos++;
+                        continue;
+                    }
                     if (donde != null && donde.isEnabled()) { ponerUno(donde, x.getValue()); cuantos++; }
                 }
             }

@@ -218,6 +218,7 @@ public class ControlEmisora {
     /** Con qué se pregunta (y se reconoce la respuesta) de una orden: "AG" o, en la FT-891, "AG0". */
     private String claveLectura(String orden) {
         if (panelKenwoodNuevo && (orden.startsWith("AG0") || orden.startsWith("SQ0"))) return orden.substring(0, 3);
+        if (panelFtx1 && (orden.startsWith("OS0") || orden.startsWith("CT0") || orden.startsWith("LM1"))) return orden.substring(0, 3);   // 2.65
         if ((panelEs891 || panelYaesuGen) && orden.length() >= 4 && (orden.startsWith("CO0") || orden.startsWith("BP0"))) return orden.substring(0, 4);
         if ((panelEs891 || panelYaesuGen) && orden.length() >= 3 && Character.isDigit(orden.charAt(2))
                 && FT891_CON_P1.contains(orden.substring(0, 2))) return orden.substring(0, 3);
@@ -2632,7 +2633,7 @@ public class ControlEmisora {
             ultimaPotenciaMs = System.currentTimeMillis();
             if (sl == null || recienUsado(sl)) return;
             ponerDesdeEmisora(sl, () -> {
-                int min = cab == 2 ? 5 : 1, max = cab == 2 ? 100 : 10;
+                int min = cab == 2 ? 5 : 1, max = cab == 2 ? ultimaFreqCatHz > 60_000_000 ? 50 : 100 : 10;   // 2.65: con el SPA-1, 50 W por encima de 50 MHz
                 if (sl.getMinimum() != min || sl.getMaximum() != max) { sl.setMinimum(min); sl.setMaximum(max); }
                 sl.setValue(Math.max(min, Math.min(max, (int) Math.round(w))));
                 sl.putClientProperty("tocado", Boolean.TRUE);
@@ -2644,28 +2645,40 @@ public class ControlEmisora {
 
     /**
      * 2.25: FTX-1: ANT 1 / ANT 2 (menú EX030704, solo con el SPA-1), ACOPLAR (AC103: empieza a acoplar; la emisora
-     * transmite unos segundos) y la ROE al transmitir (RM6, 0-255, con la tabla de Hamlib).
+     * transmite unos segundos) y la ROE al transmitir (RM6, 0-255, con la tabla de Hamlib). 2.65: se ve cuál está puesta.
      */
     private JPanel filaAntenaFtx1() {
-        JPanel f = new JPanel(new GridLayout(2, 3, 3, 4));
-        f.setOpaque(false);
-        JButton ant1 = botonCtrl("ANT 1"), ant2 = botonCtrl("ANT 2"), acoplar = botonCtrl("ACOPLAR");
-        ant1.setToolTipText("Antena 1 (FTX-1 con el SPA-1: menú HF ANT SELECT)");
-        ant2.setToolTipText("Antena 2 (FTX-1 con el SPA-1: menú HF ANT SELECT)");
+        JToggleButton ant1 = botonSeleccion("ANT 1"), ant2 = botonSeleccion("ANT 2");
+        JButton acoplar = botonCtrl("ACOPLAR");
+        ant1.setToolTipText("Antena 1 de HF (con el SPA-1: menú HF ANT SELECT)");
+        ant2.setToolTipText("Antena 2 de HF (con el SPA-1: menú HF ANT SELECT)");
         acoplar.setToolTipText("Acoplar: la emisora transmite unos segundos con el acoplador elegido en su menú (interno o externo)");
-        ant1.addActionListener(e -> { if (emisoraConOrdenesDsp()) ordenDirecta("ANT 1", "EX0307040;"); });
-        ant2.addActionListener(e -> { if (emisoraConOrdenesDsp()) ordenDirecta("ANT 2", "EX0307041;"); });
+        java.util.function.IntConsumer elegir = n -> {
+            JToggleButton este = n == 0 ? ant1 : ant2, otro = n == 0 ? ant2 : ant1;
+            if (!emisoraConOrdenesDsp() || !app.catConectado) { este.setSelected(false); if (!app.catConectado) ordenDirecta("ANT " + (n + 1), ""); return; }
+            este.setSelected(true);
+            otro.setSelected(false);
+            ant1.putClientProperty("usadoMs", System.currentTimeMillis());
+            ordenDirecta("ANT " + (n + 1), "EX030704" + n + ";");
+        };
+        ant1.addActionListener(e -> elegir.accept(0));
+        ant2.addActionListener(e -> elegir.accept(1));
+        lectoresEmisora.put("EX030704", carga -> {   // no avisa de esto: se le pregunta
+            if (!carga.equals("0") && !carga.equals("1") || recienUsado(ant1)) return;
+            ponerDesdeEmisora(ant1, () -> { ant1.setSelected(carga.equals("0")); ant2.setSelected(carga.equals("1")); });
+        });
         acoplar.addActionListener(e -> {
             if (!emisoraConOrdenesDsp()) return;
             int r = JOptionPane.showConfirmDialog(app, "<html><div style='width:320px'>La FTX-1 va a <b>transmitir unos segundos</b> para acoplar.<br><br>"
                     + "Mira que la frecuencia esté libre y baja la potencia si hace falta.</div></html>", "Acoplar", JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE);
-            if (r == JOptionPane.OK_OPTION) ordenDirecta("Acoplar", "AC103;");
+            if (r == JOptionPane.OK_OPTION) ordenDirecta("Acoplar", "AC" + cualAcFtx1 + "3;");
         });
-        for (JButton b : new JButton[]{ant1, ant2, acoplar}) { b.setFont(new Font("Arial", Font.BOLD, 10)); b.setMargin(new Insets(5, 0, 5, 0)); controlesSoloCat.add(b); f.add(b); }
+        for (AbstractButton b : new AbstractButton[]{ant1, ant2, acoplar}) controlesSoloCat.add(b);
         medidorRoe = new MedidorS(10);
-        lblRoe = new JLabel("—");
-        lblRoe.setFont(new Font("Arial", Font.BOLD, 10));
+        lblRoe = new JLabel("—", SwingConstants.RIGHT);
+        lblRoe.setFont(new Font("Arial", Font.BOLD, 11));
         lblRoe.setForeground(new Color(200, 220, 255));
+        lblRoe.setPreferredSize(new Dimension(26, 12));
         JLabel nRoe = new JLabel("ROE");
         nRoe.setFont(new Font("Arial", Font.BOLD, 10));
         nRoe.setForeground(new Color(143, 166, 200));
@@ -2674,9 +2687,10 @@ public class ControlEmisora {
         filaRoe.add(nRoe, BorderLayout.WEST);
         filaRoe.add(medidorRoe, BorderLayout.CENTER);
         filaRoe.add(lblRoe, BorderLayout.EAST);
+        filaRoe.setBorder(BorderFactory.createEmptyBorder(0, 6, 0, 0));
         filaRoe.setToolTipText("ROE al transmitir (la lee de la emisora mientras transmites)");
-        f.add(filaRoe);
-        return f;
+        for (AbstractButton b : new AbstractButton[]{ant1, ant2, acoplar}) { b.setFont(new Font("Arial", Font.BOLD, 10)); b.setMargin(margenFuncion()); }
+        return filaFtx1(new double[]{0.8, 0.8, 1.2, 2.2}, ant1, ant2, acoplar, filaRoe);
     }
 
     /** 2.25: ROE de la FTX-1 a partir de RM6 (0-255), con la tabla de Hamlib (ftx1.h, FTX1_SWR_CAL). */
@@ -2690,8 +2704,9 @@ public class ControlEmisora {
 
     // ============= 2.48: LA FTX-1, CON SUS DOS RECEPTORES =============
     /** Órdenes de la FTX-1 que dicen a qué receptor van (0 = MAIN, 1 = SUB) y cuyos botones son los del VFO en uso. */
-    private static final java.util.Set<String> FTX1_DEL_LADO = java.util.Set.of("GT", "NL", "RL", "BC");
-    private JLabel lblFuncionesFtx1;
+    private static final java.util.Set<String> FTX1_DEL_LADO = java.util.Set.of("GT", "NL", "RL", "BC", "SH", "IS", "BP", "CO", "NA", "OS", "CT", "CN", "ZI");   // 2.65: el filtro y lo de FM
+    private JLabel lblFuncionesFtx1, lblFiltroFtx1;
+    private volatile String cualAcFtx1 = "10";   // 2.65: qué acoplador dice la emisora que tiene («10» con el SPA-1): va en sus órdenes AC
     private final int[][] nivelFtx1 = {{5, 5}, {8, 8}};   // NB y N.R.: el último nivel de cada receptor (de fábrica, uno medio, como Hamlib)
 
     /** El preamplificador de la FTX-1 no va por receptor, sino por banda: 0 = HF y 6 m, 1 = 2 m, 2 = 70 cm. */
@@ -2702,8 +2717,10 @@ public class ControlEmisora {
         if (!panelFtx1) return ordenes;
         StringBuilder sb = new StringBuilder();
         for (String o : ordenes.split("(?<=;)")) {
+            if (o.startsWith("AC10") && o.length() == 6) o = "AC" + cualAcFtx1 + o.substring(4);   // 2.65
             if (o.length() >= 4 && o.charAt(2) == '0') {
                 String c = o.substring(0, 2);
+                if (c.equals("RA") && o.length() == 4 && bandaPreFtx1() != '0' && ordenes.length() > 4) continue;   // 2.65
                 if (c.equals("PA")) o = c + bandaPreFtx1() + o.substring(3);
                 else if (enVfoB() && FTX1_DEL_LADO.contains(c)) o = c + '1' + o.substring(3);
             }
@@ -2716,18 +2733,30 @@ public class ControlEmisora {
     private String respuestaFtx1(String r) {
         if (!panelFtx1 || r.length() < 4) return r;
         String c = r.substring(0, 2);
+        if (c.equals("AC") && r.length() == 5) { cualAcFtx1 = r.substring(2, 4); return "AC10" + r.charAt(4); }   // 2.65: el botón TUNER solo mira si está puesto
         char mio = c.equals("PA") ? bandaPreFtx1() : FTX1_DEL_LADO.contains(c) ? (enVfoB() ? '1' : '0') : 0;
         return mio == 0 ? r : r.charAt(2) == mio ? c + '0' + r.substring(3) : null;
     }
 
     /** Se ha pasado del VFO A al B (o al revés): los botones de FUNCIONES pasan a ser los del otro receptor. */
     private void cambioDeVfoFtx1() {
-        if (lblFuncionesFtx1 != null) lblFuncionesFtx1.setText("FUNCIONES DEL VFO " + (enVfoB() ? "B" : "A"));
-        for (String t : new String[]{"NB", "N.R.", "DNF", "PRE"}) {
-            JToggleButton b = botonFuncionPorTexto.get(t);
-            if (b != null) b.putClientProperty("usadoMs", null);   // lo que se tocó hace un momento era del otro
-        }
-        if (app.catConectado) consultaExtra = "GT0;NL0;RL0;BC0;PA0;";
+        String v = "VFO " + (enVfoB() ? "B" : "A");
+        if (lblFuncionesFtx1 != null) lblFuncionesFtx1.setText("FUNCIONES DEL " + v);
+        if (lblFiltroFtx1 != null) lblFiltroFtx1.setText("FILTRO DEL " + v);
+        for (JComponent c : delVfoFtx1) c.putClientProperty("usadoMs", null);   // lo que se tocó hace un momento era del otro
+        if (app.catConectado) consultaExtra = LO_DEL_VFO;
+    }
+    /** 2.65: lo que es de cada VFO. La FTX-1 avisa sola de casi todo, pero no siempre del ancho, del CONTOUR ni del atenuador. */
+    private static final String LO_DEL_VFO = "GT0;NL0;RL0;BC0;PA0;RA0;NA0;SH0;IS0;BP00;BP01;CO00;CO01;CO02;CO03;OS0;CT0;CN00;";
+    private final java.util.List<JComponent> delVfoFtx1 = new ArrayList<>();
+    private volatile String modoLadoFtx1 = "";
+    /** Al cambiar de modo o de banda en el VFO que se usa, la FTX-1 pone otros valores y no avisa de todos: se le preguntan. */
+    private void mirarModoFtx1(String r) {
+        if (!panelFtx1 || r.length() < 4 || !r.startsWith("MD") || (r.charAt(2) == '1') != enVfoB()) return;
+        String ya = r.substring(2) + bandaPreFtx1() + app.bandaPorFrecuencia(ultimaFreqCatHz);
+        if (ya.equals(modoLadoFtx1)) return;
+        modoLadoFtx1 = ya;
+        consultaExtra = "RA0;NA0;SH0;CO00;CO01;CO02;CO03;AC;EX030704;";
     }
 
     /** NB y N.R. de la FTX-1: no tienen orden de encender y apagar, solo el nivel (0 = apagado, 1 a 10). Al encender vuelve el último que tenía. */
@@ -2750,18 +2779,119 @@ public class ControlEmisora {
         return t;
     }
 
+    /** 2.65: IPO, AMP 1 y AMP 2 en HF y 50 MHz; por encima, la FTX-1 solo tiene un amplificador (encendido o apagado). */
+    private JButton botonIpoFtx1() {
+        String[] textos = {"IPO", "AMP 1", "AMP 2"};
+        JButton b = botonCtrl(textos[0]);
+        b.setToolTipText("Preamplificador: IPO (sin él) → AMP 1 → AMP 2. En 2 m y 70 cm, solo sin él o con él");
+        int[] estado = {0};
+        java.util.function.IntConsumer mostrar = i -> {
+            estado[0] = i;
+            b.setText(textos[i]);
+            b.setForeground(i > 0 ? VERDE_ENCENDIDO : UIManager.getColor("Button.foreground"));
+        };
+        b.addActionListener(e -> {
+            if (!emisoraConOrdenesDsp()) return;
+            int sig = (estado[0] + 1) % (bandaPreFtx1() == '0' ? 3 : 2);
+            mostrar.accept(sig);
+            b.putClientProperty("usadoMs", System.currentTimeMillis());
+            ordenDirecta(textos[sig], "PA0" + sig + ";");
+        });
+        b.putClientProperty(Ajustes.TEXTOS, textos);
+        b.putClientProperty(Ajustes.MOSTRAR, mostrar);
+        lectoresEmisora.put("PA0", carga -> {
+            if (carga.isEmpty() || carga.charAt(0) < '0' || carga.charAt(0) > '2' || recienUsado(b)) return;
+            ponerDesdeEmisora(b, () -> mostrar.accept(carga.charAt(0) - '0'));
+        });
+        controlesSoloCat.add(b);
+        return b;
+    }
+
+    /** NB y N.R.: la barra (0 = apagado) y el botón hablan de lo mismo, así que los dos miran la misma respuesta. */
+    private JPanel nivelConBoton(String texto, String orden, int cual, int cifras, String ayuda, JPanel botones) {
+        JPanel fila = mandoEmisora(texto, ayuda + ": nivel (0 = apagado)", 0, 10, v -> v == 0 ? "NO" : "" + v, v -> String.format(orden + "0%0" + cifras + "d;", v), cifras);
+        java.util.function.Consumer<String> barra = lectoresEmisora.get(orden + "0");
+        JToggleButton b = botonNivelFtx1(texto, orden, cual, cifras, ayuda);
+        java.util.function.Consumer<String> boton = lectoresEmisora.get(orden + "0");
+        lectoresEmisora.put(orden + "0", carga -> { boton.accept(carga); barra.accept(carga); });
+        JSlider sl = sliderDe(fila);
+        sl.addChangeListener(e -> { if (!actualizandoDesdeEmisora) { b.putClientProperty("usadoMs", null); b.setSelected(sl.getValue() > 0); if (sl.getValue() > 0) nivelFtx1[cual][enVfoB() ? 1 : 0] = sl.getValue(); } });
+        b.addActionListener(e -> sl.putClientProperty("usadoMs", null));
+        delVfoFtx1.add(sl);
+        botones.add(b);
+        return fila;
+    }
+
+    /** 2.65: para repetidores, en FM: la separación, el tipo de subtono y cuál es. Fuera de FM la emisora no los acepta y salen en gris. */
+    private final java.util.List<JComponent> soloFmFtx1 = new ArrayList<>();
+    private JPanel filaFmFtx1() {
+        soloFmFtx1.clear();
+        JButton rpt = botonCiclo(new String[]{"SIMPLEX", "RPT +", "RPT −", "RPT ARS"}, new String[]{"OS00;", "OS01;", "OS02;", "OS03;"},
+                "Repetidores: sin separación → sumada → restada → ARS (la pone ella según la frecuencia)");
+        JButton tono = botonCiclo(new String[]{"SIN TONO", "TONO", "TONO+SQL", "DCS", "PR FREQ", "REV TONE"}, new String[]{"CT00;", "CT01;", "CT02;", "CT03;", "CT04;", "CT05;"},
+                "Subtono: ninguno → al transmitir → al transmitir y al recibir → DCS → PR FREQ → REV TONE");
+        JButton cual = botonCtrl("—");
+        cual.setToolTipText("Qué subtono CTCSS (o qué código DCS)");
+        int[] elegido = {-1, -1};   // CTCSS y DCS, por su número
+        java.util.function.BooleanSupplier dcs = () -> "DCS".equals(tono.getText());
+        Runnable enseña = () -> { int k = elegido[dcs.getAsBoolean() ? 1 : 0]; cual.setText(k < 0 ? "—" : dcs.getAsBoolean() ? String.format("%03d", YaesuTodoModo.DCS[k]) : YaesuTodoModo.hz(YaesuTodoModo.CTCSS[k]) + " Hz"); };
+        tono.addPropertyChangeListener("text", e -> enseña.run());
+        for (int t = 0; t < 2; t++) {
+            int tipo = t;
+            lectoresEmisora.put("CN0" + t, carga -> {
+                String d = carga.replaceAll("[^0-9]", "");
+                if (d.length() != 3 || recienUsado(cual)) return;
+                int k = Integer.parseInt(d);
+                if (k >= (tipo == 0 ? YaesuTodoModo.CTCSS : YaesuTodoModo.DCS).length) return;
+                ponerDesdeEmisora(cual, () -> { elegido[tipo] = k; enseña.run(); });
+            });
+        }
+        cual.addActionListener(e -> {
+            if (!emisoraConOrdenesDsp()) return;
+            boolean esDcs = dcs.getAsBoolean();
+            int[] l = esDcs ? YaesuTodoModo.DCS : YaesuTodoModo.CTCSS;
+            JPopupMenu m = new JPopupMenu();
+            m.setLayout(new GridLayout(0, esDcs ? 8 : 5));
+            for (int i = 0; i < l.length; i++) {
+                int k = i;
+                JMenuItem x = new JMenuItem(esDcs ? String.format("%03d", l[i]) : YaesuTodoModo.hz(l[i]));
+                x.setFont(new Font("Arial", i == elegido[esDcs ? 1 : 0] ? Font.BOLD : Font.PLAIN, 12));
+                x.addActionListener(y -> {
+                    elegido[esDcs ? 1 : 0] = k;
+                    enseña.run();
+                    cual.putClientProperty("usadoMs", System.currentTimeMillis());
+                    ordenDirecta(esDcs ? "DCS " + x.getText() : "Subtono " + x.getText() + " Hz", String.format("CN0%d%03d;", esDcs ? 1 : 0, k));
+                });
+                m.add(x);
+            }
+            m.show(cual, 0, cual.getHeight());
+        });
+        controlesSoloCat.add(cual);
+        JPanel f = new JPanel(new GridLayout(1, 3, 3, 0));
+        f.setOpaque(false);
+        for (JButton b : new JButton[]{rpt, tono, cual}) { b.setFont(new Font("Arial", Font.BOLD, 10)); b.setMargin(margenFuncion()); f.add(b); soloFmFtx1.add(b); delVfoFtx1.add(b); }
+        return f;
+    }
+    private void refrescarFmFtx1() { boolean si = app.catConectado && "FM".equals(modoActualCtrl); for (JComponent c : soloFmFtx1) c.setEnabled(si); }
+
     /**
      * Pestaña de la FTX-1. Lleva dos receptores: A (MAIN) y B (SUB), que pueden escuchar a la vez (FR00 = los dos, FR01 = uno).
      * El volumen, la RF y el squelch son de cada uno (AG0/AG1, RG0/RG1, SQ0/SQ1); la potencia, el micro y el manipulador, comunes.
+     * 2.65: con la lectura de una de verdad (29-dic-2026), todo lo que se puede manejar por el cable, en dos páginas para que quepa: RECIBIR y TRANSMITIR.
      */
-    private JPanel crearPanelFtx1() {   // (los botones de FUNCIONES van al VFO en uso: ordenFtx1)
+    private JPanel crearPanelFtx1() {   // (los botones del filtro y de FUNCIONES van al VFO en uso: ordenFtx1)
         java.util.function.IntFunction<String> pct = v -> Math.round(v * 100f / 255) + "", tal = v -> v + "";
+        final boolean peq = LibroGuardiaUI.PANTALLA_PEQUENA;
+        prUnoDos = prSeguro = false;
+        delVfoFtx1.clear();
+        modoLadoFtx1 = "";
         JPanel p = new JPanel();
         p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
         p.setBackground(new Color(15, 24, 38));
-        p.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(app.TEMA_LINEA), BorderFactory.createEmptyBorder(5, 8, 3, 8)));
+        p.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(app.TEMA_LINEA), BorderFactory.createEmptyBorder(4, 8, 3, 8)));
 
-        JPanel titulos = new JPanel(new GridLayout(1, 2, HUECO_COL, 0)), receptores = new JPanel(new GridLayout(0, 2, HUECO_COL, 1));
+        // ---- RECIBIR
+        JPanel titulos = new JPanel(new GridLayout(1, 2, HUECO_COL, 0)), receptores = new JPanel(new GridLayout(0, 2, HUECO_COL, 0));
         for (JPanel x : new JPanel[]{titulos, receptores}) x.setOpaque(false);
         titulos.add(rotuloSeccion("RECEPTOR A (MAIN)"));
         titulos.add(rotuloSeccion("RECEPTOR B (SUB)"));
@@ -2771,53 +2901,155 @@ public class ControlEmisora {
             receptores.add(mandoEmisora(m[0], m[2] + (lado == 0 ? " del receptor A (MAIN)" : " del receptor B (SUB)"), 0, 255, pct, v -> String.format(orden, v)));
         }
         JToggleButton doble = botonFuncion("DOBLE ESCUCHA", "FR00;", "FR01;", "Escuchar a la vez el VFO A y el VFO B.\nLa FTX-1 no puede con dos bandas de HF: una de las dos tiene que ser 2 m o 70 cm");
-        doble.setFont(new Font("Arial", Font.BOLD, 11));
         doble.addActionListener(e -> {
             if (!doble.isSelected() || !(RigDirecto.actual instanceof RigDirecto rd) || !rd.dosEnHf()) return;
             SwingUtilities.invokeLater(() -> avisoCtrl("La FTX-1 no escucha dos bandas de HF a la vez"));   // después del «✓ DOBLE ESCUCHA ON»
         });
-
-        JPanel comunes = new JPanel(new GridLayout(0, 2, HUECO_COL, 1));
-        comunes.setOpaque(false);
-        comunes.add(mandoPotenciaFtx1());
-        comunes.add(mandoEmisora("MIC", "Ganancia del micrófono", 0, 100, tal, v -> String.format("MG%03d;", v)));
-        comunes.add(mandoEmisora("KEY", "Velocidad del manipulador (CW)", 4, 60, v -> v + " wpm", v -> String.format("KS%03d;", v)));
-
-        JPanel funciones = new JPanel(new GridLayout(2, 5, 3, 4));
-        funciones.setOpaque(false);
+        JPanel filtro = new JPanel(new GridLayout(0, COL_FILTRO, HUECO_COL, 0)), niveles = new JPanel(new GridLayout(0, 2, HUECO_COL, 0)), funciones = new JPanel(new GridLayout(0, columnasFunciones(), 3, 4));
+        for (JPanel x : new JPanel[]{filtro, niveles, funciones}) x.setOpaque(false);
+        JPanel pAncho = mandoLeido("WIDTH", "Ancho del filtro (depende del modo: SSB o CW/datos)", 0, 23, this::textoAnchoYaesu, v -> String.format("SH00%02d;", v),
+                carga -> { String d = carga.replaceAll("[^0-9]", ""); return d.length() < 2 ? null : Integer.valueOf(d.substring(d.length() - 2)); });
+        slAnchoYaesu = sliderDe(pAncho);
+        JPanel pShift = mandoLeido("SHIFT", "Desplazamiento del filtro (IF SHIFT), de −1200 a +1200 Hz", -60, 60, v -> textoShift(v * 20), v -> String.format("IS00%+05d;", v * 20), carga -> {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("([+-])(\\d{1,4})").matcher(carga);
+            return m.find() ? Integer.valueOf(Math.round(Integer.parseInt(m.group(2)) / 20f) * (m.group(1).equals("-") ? -1 : 1)) : null;
+        });
+        centrar(sliderDe(pShift), 0);
+        JPanel pApf = mandoEmisora("APF", "Filtro de pico de audio (CW): desplazamiento", 0, 50, v -> textoShift((v - 25) * 10), v -> String.format("CO03%04d;", v), 4);
+        centrar(sliderDe(pApf), 25);
+        for (JPanel x : new JPanel[]{pAncho, pShift, mandoEmisora("CONT.", "Frecuencia del CONTOUR", 10, 3200, v -> hzTexto(v), v -> String.format("CO01%04d;", v), 4),
+                mandoEmisora("NOTCH", "Frecuencia del filtro NOTCH manual", 1, 320, v -> hzTexto(v * 10), v -> String.format("BP01%03d;", v)), pApf}) { filtro.add(x); delVfoFtx1.add(sliderDe(x)); }
         funciones.add(botonCiclo(new String[]{"AGC OFF", "AGC F", "AGC M", "AGC S", "AGC AUTO"}, new String[]{"GT00;", "GT01;", "GT02;", "GT03;", "GT04;"},
                 "AGC: OFF → rápido (F) → medio (M) → lento (S) → automático"));
-        funciones.add(botonFuncion("ATT", "RA01;", "RA00;", "Atenuador ON/OFF"));
-        JToggleButton pre = botonFuncion("PRE", "PA01;", "PA00;", "Preamplificador ON/OFF (IPO = apagado)");
-        lectoresEmisora.put("PA0", carga -> {   // en HF puede estar en AMP 1 o AMP 2: los dos son «encendido»
-            if (carga.isEmpty() || recienUsado(pre)) return;
-            ponerDesdeEmisora(pre, () -> pre.setSelected(carga.charAt(0) != '0'));
+        JToggleButton att = botonFuncion("ATT", "RA01;", "RA00;", "Atenuador ON/OFF. Solo en HF y 50 MHz");
+        for (java.awt.event.ActionListener l : att.getActionListeners()) att.removeActionListener(l);
+        att.addActionListener(e -> {
+            if (!emisoraConOrdenesDsp()) { att.setSelected(!att.isSelected()); return; }
+            if (app.catConectado && bandaPreFtx1() != '0') { att.setSelected(false); avisoCtrl("El atenuador de la FTX-1 es solo para HF y 50 MHz"); return; }
+            att.putClientProperty("usadoMs", System.currentTimeMillis());
+            ordenDirecta("ATT" + (att.isSelected() ? " ON" : " OFF"), att.isSelected() ? "RA01;" : "RA00;");
         });
-        funciones.add(pre);
-        funciones.add(botonNivelFtx1("NB", "NL", 0, 3, "Supresor de ruido (Noise Blanker)"));
-        funciones.add(botonNivelFtx1("N.R.", "RL", 1, 2, "Reducción de ruido DSP"));
+        funciones.add(att);
+        funciones.add(botonIpoFtx1());
+        niveles.add(nivelConBoton("NB", "NL", 0, 3, "Supresor de ruido (Noise Blanker)", funciones));
+        niveles.add(nivelConBoton("N.R.", "RL", 1, 2, "Reducción de ruido DSP", funciones));
         funciones.add(botonFuncion("DNF", "BC01;", "BC00;", "DNF: filtro de muesca automático, quita pitidos y portadoras"));
-        funciones.add(botonFuncion("VOX", "VX1;", "VX0;", "VOX"));
-        funciones.add(botonFuncion("BK-IN", "BI1;", "BI0;", "Break-in de CW"));
+        funciones.add(botonFuncion("NAR", "NA01;", "NA00;", "NARROW: filtro estrecho"));
+        funciones.add(botonFuncion("NOTCH", "BP00001;", "BP00000;", "Filtro NOTCH manual (la frecuencia se ajusta arriba)"));
+        funciones.add(botonFuncion("CONT.", "CO000001;", "CO000000;", "CONTOUR: realza o atenúa una parte del audio (frecuencia arriba)"));
+        funciones.add(botonFuncion("APF", "CO020001;", "CO020000;", "APF: filtro de pico de audio para CW"));
+        for (Component c : funciones.getComponents()) if (c instanceof JComponent x) delVfoFtx1.add(x);   // hasta aquí, lo que es de cada VFO
+        funciones.add(botonCiclo(new String[]{"FINE", "FINE ON", "FAST"}, new String[]{"FN0;", "FN1;", "FN2;"}, "Paso del dial: normal → FINE (fino) → FAST (rápido)"));
         funciones.add(botonFuncion("LOCK", "LK1;", "LK0;", "Bloqueo del dial"));
-        for (Component c : funciones.getComponents()) if (c instanceof AbstractButton ab) { ab.setFont(new Font("Arial", Font.BOLD, 10)); ab.setMargin(new Insets(5, 0, 5, 0)); }
-        JLabel nota = new JLabel(LibroGuardiaUI.PANTALLA_PEQUENA ? "PRUEBAS" : "EN PRUEBAS", SwingConstants.CENTER);
-        nota.setToolTipText("Los mandos de la FTX-1 están hechos sin tenerla delante: si alguno no responde, avísanos. Los filtros se manejan en la emisora");
+        funciones.add(botonFuncion("REC SD", "LM11;", "LM10;", "Grabar en la tarjeta microSD de la emisora lo que se oye.\nSe escucha en ella: FUNC → PLAY"));
+        lblFiltroFtx1 = rotuloSeccion("FILTRO DEL VFO " + (enVfoB() ? "B" : "A"));
+        lblFuncionesFtx1 = rotuloSeccion("FUNCIONES DEL VFO " + (enVfoB() ? "B" : "A"));
+        JPanel recibir = columnaFtx1(titulos, hueco(1), receptores, hueco(3), lblFiltroFtx1, hueco(1), filtro, niveles, hueco(3), lblFuncionesFtx1, hueco(2), funciones, hueco(4), filaFmFtx1());
+
+        // ---- TRANSMITIR
+        JPanel comunes = new JPanel(new GridLayout(0, 2, HUECO_COL, 0)), teclas = new JPanel(new GridLayout(0, columnasFunciones(), 3, 4));
+        comunes.setOpaque(false);
+        teclas.setOpaque(false);
+        comunes.add(mandoPotenciaFtx1());
+        comunes.add(mandoEmisora("MIC", "Ganancia del micrófono", 0, 100, tal, v -> String.format("MG%03d;", v)));
+        comunes.add(mandoEmisora("PROC", "Nivel del procesador de voz", 0, 100, tal, v -> String.format("PL%03d;", v)));
+        comunes.add(mandoEmisora("AMC", "AMC: control automático del nivel del micrófono", 1, 100, tal, v -> String.format("AO%03d;", v)));
+        comunes.add(mandoEmisora("MON", "Volumen del monitor", 0, 100, tal, v -> String.format("ML1%03d;", v)));
+        comunes.add(mandoEmisora("VOX", "Sensibilidad del VOX", 0, 100, tal, v -> String.format("VG%03d;", v)));
+        comunes.add(mandoRetardo("V.DLY", "Retardo del VOX", "VD", false));
+        comunes.add(mandoRetardo("BK.D", "Retardo de la semi break-in (CW)", "SD", false));
+        comunes.add(mandoEmisora("KEY", "Velocidad del manipulador (CW)", 4, 60, v -> v + " wpm", v -> String.format("KS%03d;", v)));
+        comunes.add(mandoEmisora("PITCH", "Tono de CW", 0, 75, v -> (300 + v * 10) + " Hz", v -> String.format("KP%02d;", v), 2));
+        teclas.add(botonProcesador("PROC", '0', "Procesador de voz"));
+        teclas.add(botonProcesador("MIC EQ", '1', "Ecualizador paramétrico del micrófono ON/OFF"));
+        teclas.add(botonFuncion("VOX", "VX1;", "VX0;", "VOX"));
+        teclas.add(botonFuncion("MON", "ML0001;", "ML0000;", "Monitor: escuchar por el altavoz lo que transmites"));
+        teclas.add(botonFuncion("BK-IN", "BI1;", "BI0;", "Break-in de CW (y para que transmita los mensajes de voz)"));
+        teclas.add(botonFuncion("KEYER", "KR1;", "KR0;", "Manipulador electrónico interno"));
+        teclas.add(botonFuncion("TUNER", "AC101;", "AC100;", "Acoplador de antena ON/OFF.\nPara sintonizar (que transmite) usa el botón ACOPLAR."));
+        teclas.add(botonFuncion("TXW", "TS1;", "TS0;", "Con SPLIT: escuchar en la frecuencia en la que vas a transmitir"));
+        teclas.add(botonFuncion("SPOT", "CS1;", "CS0;", "SPOT (CW): suena el tono del manipulador, para igualarlo con el de la otra estación"));
+        JButton zin = botonCtrl("ZIN");
+        zin.setToolTipText("ZIN (CW): la emisora se mueve sola hasta centrar la señal que se oye");
+        zin.addActionListener(e -> {
+            if (!emisoraConOrdenesDsp()) return;
+            if (app.catConectado && !"CW".equals(modoActualCtrl)) { avisoCtrl("ZIN es para CW"); return; }
+            ordenDirecta("ZIN", "ZI0;");
+        });
+        controlesSoloCat.add(zin);
+        teclas.add(zin);
+        JPanel transmitir = columnaFtx1(rotuloSeccion("TRANSMISIÓN"), hueco(1), comunes, hueco(4), teclas, hueco(6), rotuloSeccion("MENSAJES DE VOZ"), hueco(2), filaMensajes(), hueco(4),
+                filaExtras(true, null, new JButton[0]), hueco(6), rotuloSeccion("ANTENA Y ACOPLADOR"), hueco(2), filaAntenaFtx1());
+
+        // ---- arriba, la página y la doble escucha; abajo, lo de las dos páginas
+        CardLayout paginas = new CardLayout();
+        JPanel centro = new JPanel(paginas) {   // tan alto como la página que se ve
+            @Override public Dimension getPreferredSize() { for (Component c : getComponents()) if (c.isVisible()) return new Dimension(super.getPreferredSize().width, c.getPreferredSize().height); return super.getPreferredSize(); }
+            @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE, getPreferredSize().height); }
+        };
+        centro.setOpaque(false);
+        centro.add(recibir, "RX");
+        centro.add(transmitir, "TX");
+        JToggleButton bRx = botonSeleccion("RECIBIR"), bTx = botonSeleccion("TRANSMITIR");
+        ButtonGroup g = new ButtonGroup();
+        g.add(bRx);
+        g.add(bTx);
+        java.util.function.Consumer<String> ver = x -> { paginas.show(centro, x); (x.equals("TX") ? bTx : bRx).setSelected(true); LibroGuardiaUI.ConfigApp.put("FTX1_PAGINA", x); p.revalidate(); };
+        bRx.addActionListener(e -> ver.accept("RX"));
+        bTx.addActionListener(e -> ver.accept("TX"));
+        bRx.setToolTipText("Los dos receptores, el filtro y las funciones de recibir");
+        bTx.setToolTipText("Potencia, micro, procesador, VOX, CW, mensajes de voz y antena");
+        for (JToggleButton b : new JToggleButton[]{bRx, bTx, doble}) { b.setFont(new Font("Arial", Font.BOLD, peq ? 10 : 11)); b.setMargin(margenFuncion()); }
+        JPanel arriba = filaFtx1(new double[]{0.9, 1.05, 1.25}, bRx, bTx, doble);
+        JButton mem = botonCtrl("MEMORIAS…");
+        mem.setToolTipText("Las memorias de la emisora: verlas, ir a una, grabarlas y guardar una copia");
+        mem.addActionListener(e -> VentanaMemoriasFtx1.abrir(app));
+        JPanel abajo = new JPanel(new GridLayout(1, 3, 3, 0));
+        abajo.setOpaque(false);
+        JLabel nota = new JLabel("EN PRUEBAS", SwingConstants.CENTER);
+        nota.setToolTipText("Hecho con lo que contesta una FTX-1 de verdad, pero sin probar aún todos los mandos: si alguno no responde, avísanos");
         nota.setFont(new Font("Arial", Font.PLAIN, 10));
         nota.setForeground(new Color(143, 166, 200));
-        funciones.add(nota);
-        lblFuncionesFtx1 = rotuloSeccion("FUNCIONES DEL VFO " + (enVfoB() ? "B" : "A"));
-        for (JComponent c : new JComponent[]{doble, (JComponent) Box.createVerticalStrut(6), titulos, (JComponent) Box.createVerticalStrut(2), receptores,
-                (JComponent) Box.createVerticalStrut(5), rotuloSeccion("TRANSMISIÓN"), (JComponent) Box.createVerticalStrut(2), comunes,
-                (JComponent) Box.createVerticalStrut(5), lblFuncionesFtx1, (JComponent) Box.createVerticalStrut(2), funciones,
-                (JComponent) Box.createVerticalStrut(5), rotuloSeccion("ANTENA Y ACOPLADOR"), (JComponent) Box.createVerticalStrut(2), filaAntenaFtx1()}) {
-            c.setAlignmentX(Component.LEFT_ALIGNMENT);
-            c.setMaximumSize(new Dimension(Integer.MAX_VALUE, c.getPreferredSize().height));
+        JButton men = botonMenus();
+        for (JButton b : new JButton[]{mem, men}) { b.setFont(new Font("Arial", Font.BOLD, 10)); b.setMargin(margenFuncion()); }
+        abajo.add(mem);
+        abajo.add(men);
+        abajo.add(nota);
+        for (Component c : new Component[]{arriba, hueco(4), centro, hueco(5), abajo}) {
+            ((JComponent) c).setAlignmentX(Component.LEFT_ALIGNMENT);
+            if (c != centro) ((JComponent) c).setMaximumSize(new Dimension(Integer.MAX_VALUE, c.getPreferredSize().height));
             p.add(c);
         }
+        ver.accept("TX".equals(LibroGuardiaUI.ConfigApp.get("FTX1_PAGINA", "RX")) ? "TX" : "RX");
         p.add(Box.createVerticalGlue());
+        for (JPanel x : new JPanel[]{funciones, teclas}) for (Component c : x.getComponents()) if (c instanceof AbstractButton ab) { ab.setFont(new Font("Arial", Font.BOLD, 10)); ab.setMargin(margenFuncion()); }
+        refrescarAnchoYaesu();
         for (JComponent c : controlesSoloCat) c.setEnabled(app.catConectado);
+        refrescarFmFtx1();
         return conBarra(p);
+    }
+    /** Una fila en la que cada cosa tiene el ancho que le toca: así se leen enteros los botones de nombre más largo. */
+    private static JPanel filaFtx1(double[] peso, JComponent... l) {
+        JPanel f = new JPanel(new GridBagLayout());
+        f.setOpaque(false);
+        GridBagConstraints g = new GridBagConstraints();
+        g.fill = GridBagConstraints.BOTH;
+        for (int i = 0; i < l.length; i++) {
+            l[i].setPreferredSize(new Dimension(20, l[i].getPreferredSize().height));
+            l[i].setMinimumSize(l[i].getPreferredSize());
+            g.weightx = peso[i];
+            g.insets = new Insets(0, i == 0 ? 0 : 3, 0, 0);
+            f.add(l[i], g);
+        }
+        return f;
+    }
+    private static JComponent hueco(int alto) { return (JComponent) Box.createVerticalStrut(alto); }
+    private static JPanel columnaFtx1(JComponent... l) {
+        JPanel p = new JPanel();
+        p.setOpaque(false);
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+        for (JComponent c : l) { c.setAlignmentX(Component.LEFT_ALIGNMENT); c.setMaximumSize(new Dimension(Integer.MAX_VALUE, c.getPreferredSize().height)); p.add(c); }
+        return p;
     }
 
     private JPanel crearPanelYaesu(String modelo) {
@@ -3171,7 +3403,7 @@ public class ControlEmisora {
             long lleva = System.currentTimeMillis() - desde;
             visto[0] |= emisoraTransmitiendo;
             boolean mudo = !visto[0] && lleva > 4000;
-            if (mensajeSonando == n && app.catConectado && !mudo && !(visto[0] && !emisoraTransmitiendo) && lleva < 30_000) return;
+            if (mensajeSonando == n && app.catConectado && !mudo && !(visto[0] && !emisoraTransmitiendo) && lleva < (panelFtx1 ? 100_000 : 30_000)) return;   // 2.65: los de la FTX-1 duran hasta 90 segundos
             if (mudo && mensajeSonando == n) avisoCtrl("No transmite el mensaje CH " + n + (panelEs891 ? ": ¿está grabado, y PB encendido? Mira «VOZ ?»" : ": ¿está grabado? Mira «VOZ ?»"));
             if (mensajeSonando == n) mensajeSonando = 0;
             vigila.stop();
@@ -3223,6 +3455,15 @@ public class ControlEmisora {
                     + "7. Para acabar, gira <b>MULTI</b> hasta <b>MEM</b> y púlsalo.<br>"
                     + "8. Gira <b>MULTI</b> hasta <b>PB</b> y púlsalo, para que lo transmita. Con PB apagado, el mensaje solo se oye en la emisora: sirve para probarlo.<br>"
                     + "9. Deja pulsada la tecla <b>F</b> un segundo para salir.</div></html>"));
+        } else if (panelFtx1) {   // 2.65: su manual, «Memoria de voz»
+            pon.accept(new JLabel(ancho + "<b>Cómo se graban en la FTX-1</b> (hace falta una tarjeta microSD en la emisora)<br>"
+                    + "1. Pon la emisora en LSB, USB, AM o FM.<br>"
+                    + "2. Deja pulsado el mando <b>FUNC</b> y toca <b>MESSAGE</b>.<br>"
+                    + "3. Toca <b>MEM</b>: parpadea REC.<br>"
+                    + "4. Toca el número, del <b>1</b> al <b>5</b>.<br>"
+                    + "5. Pulsa un momento el PTT del micro y habla (90 segundos como mucho).<br>"
+                    + "6. Para acabar, pulsa otra vez el PTT.</div></html>"));
+            pon.accept(new JLabel(ancho + "Para transmitirlos hace falta <b>BK-IN</b>: si está apagado, Bitácora 26 lo enciende y luego lo deja como estaba.</div></html>"));
         } else pon.accept(new JLabel(ancho + "<b>Cómo se graban</b><br>En la propia emisora, con su micrófono: míralo en su manual, en <b>Voice Memory</b>. "
                 + "Para transmitirlos hace falta <b>BK-IN</b>: si está apagado, Bitácora 26 lo enciende y luego lo deja como estaba.</div></html>"));
         if (n == 0) {
@@ -3315,6 +3556,27 @@ public class ControlEmisora {
     /** 2.49: los menús de la emisora (FT-891): lo que tiene puesto y lo que falta por preguntar. La ventana es VentanaMenus. */
     final MenusEmisora menus = new MenusEmisora();
     final Memorias870 memorias870 = new Memorias870();   // 2.62
+    final MemoriasFtx1 memoriasFtx1 = new MemoriasFtx1();   // 2.65
+    /** 2.65: la FTX-1 se pone en esa memoria, en el VFO que se usa. */
+    void irAMemoriaFtx1(int n) { ordenDirecta("Memoria " + n, MemoriasFtx1.ordenIr(n, enVfoB())); }
+    boolean esFtx1() { return panelFtx1 && app.catConectado; }
+    /** 2.65: el repetidor y el subtono de una memoria de Bitácora 26 («-;600;T;885»), en la FTX-1. La separación es un menú suyo, uno por banda. */
+    void ponerRepetidorFtx1(String cod) {
+        String[] c = cod.split(";", -1);
+        if (c.length != 4 || !esFtx1()) return;
+        try {
+            int kHz = Integer.parseInt(c[1]), v = Integer.parseInt(c[3]);
+            long hz = ultimaFreqCatHz;
+            StringBuilder sb = new StringBuilder();
+            if (kHz > 0) sb.append(hz >= 300_000_000 ? String.format("EX010319%04d;", kHz / 50) : hz >= 76_000_000 ? String.format("EX010318%04d;", kHz / 50) : hz >= 50_000_000 ? String.format("EX010317%04d;", kHz) : String.format("EX010316%04d;", kHz));
+            if (!c[0].isEmpty()) sb.append(c[0].equals("+") ? "OS01;" : c[0].equals("-") ? "OS02;" : "OS00;");
+            int[] l = c[2].equals("D") ? YaesuTodoModo.DCS : YaesuTodoModo.CTCSS;
+            int k = java.util.Arrays.binarySearch(l, v);
+            if (!c[2].equals("N") && !c[2].isEmpty() && k >= 0) sb.append(String.format("CN0%d%03d;", c[2].equals("D") ? 1 : 0, k));
+            switch (c[2]) { case "N" -> sb.append("CT00;"); case "T" -> sb.append("CT01;"); case "Q" -> sb.append("CT02;"); case "D" -> sb.append("CT03;"); default -> { } }
+            ordenDirecta(YaesuTodoModo.decir(cod), sb.toString());
+        } catch (NumberFormatException estropeado) { }
+    }
 
     /** 2.49: cambia un menú (orden EX). «despues» corre en cuanto ha salido por el cable, para volver a leerlo. */
     void ordenMenu(String descripcion, String orden, Runnable despues) {
@@ -3436,10 +3698,11 @@ public class ControlEmisora {
     }
 
     /** 2.47: Yaesu que dicen por el cable el voltaje al que trabajan (RM8). La FT-891 no: contesta «?» (visto con la de Javier, 24-dic-2026). */
-    static boolean daVoltaje(EmisoraConfig e) { return tipoMedidores(e) == 1 && yaesuCompleta(e.modelo); }
+    static boolean daVoltaje(EmisoraConfig e) { return tipoMedidores(e) == 1 && (yaesuCompleta(e.modelo) || e.modelo.contains("FTX-1")); }
 
     /** RM8 (0-255) → voltios: FT-991 y FT-710 como en flrig, FTDX10 como en Hamlib y FTDX101 como en flrig (la MP trabaja a 50 V). */
     static double voltios(String modelo, int v) {
+        if (modelo.contains("FTX-1")) return v * 13.8 / 210;   // 2.65: dos FTX-1 de verdad contestan 210 y 212 con su fuente
         if (modelo.contains("FTDX101MP")) return v * 50.0 / 196;
         if (modelo.contains("FTDX101")) return v * .066 + .78;
         return v * 13.8 / (modelo.contains("FTDX10") ? 196 : 190);
@@ -3500,7 +3763,7 @@ public class ControlEmisora {
         int v = valorRm(d);
         if (cual == 8) {   // 2.47: el voltaje se lee también al recibir
             String mod = emisoraActiva().modelo;
-            if (v > 0) m.voltaje(voltios(mod, v), !mod.contains("FTDX101MP"));
+            if (v > 0) m.voltaje(voltios(mod, v), !mod.contains("FTDX101MP") && !mod.contains("FTX-1"));   // la FTX-1 puede ir con su batería: sin aviso de voltaje bajo
             return true;
         }
         if (emisoraTransmitiendo) switch (cual) {
@@ -3665,7 +3928,9 @@ public class ControlEmisora {
             String carga = r.substring(2);
             if (prefijo.equals("AC")) { ultimoAc = carga; ultimoAcMs = System.currentTimeMillis(); }   // 2.04: ACOPLAR
             if (prefijo.equals("EX")) menus.llega(r);   // 2.49
-            if (prefijo.equals("MR")) { memorias870.llega(r); continue; }   // 2.62
+            if (panelFtx1 && prefijo.equals("MD")) mirarModoFtx1(r);   // 2.65
+            if (prefijo.equals("MR") && !panelFtx1) { memorias870.llega(r); continue; }   // 2.62
+            if (panelFtx1 && (prefijo.equals("MR") || prefijo.equals("MT") || prefijo.equals("MZ") || prefijo.equals("VM"))) { memoriasFtx1.llega(r); continue; }   // 2.65
             if (prefijo.equals("BI") && carga.matches("[01]")) { bkIn = carga.charAt(0) - '0'; bkInMs = System.currentTimeMillis(); }   // 2.52
             java.util.List<String> poner = filtrosBanda.llega(r);   // 2.49: filtros de cada banda
             if (poner != null) for (String o : poner) { registroCat("Filtros de la banda: " + o); ordenesCat.add(rig -> rig.orden(o)); }
@@ -3690,8 +3955,9 @@ public class ControlEmisora {
             if (prefijo.equals("RM")) {   // "RMnvvvv": n = medidor elegido en la emisora (1 SWR, 2 COMP, 3 ALC)
                 String d = carga.replaceAll("[^0-9]", "");
                 if (d.isEmpty()) continue;
-                if (panelFtx1 && d.charAt(0) == '6' && d.length() >= 4) {   // 2.25: FTX-1, RM6 = ROE (0-255)
-                    int v = valorRm(d);
+                if (panelFtx1) {
+                    if (d.charAt(0) != '6' || d.length() < 4) continue;   // 2.65: COMP (RM3) y las señales (RM1 y RM2) borraban la ROE: parpadeaba con «(ALC)»
+                    int v = valorRm(d);   // 2.25: FTX-1, RM6 = ROE (0-255)
                     double roe = roeFtx1(v);
                     SwingUtilities.invokeLater(() -> {
                         if (medidorRoe == null) return;
@@ -3729,7 +3995,7 @@ public class ControlEmisora {
             }
             if (prefijo.equals("LM") && panelEs891) { GrabarMensaje.contesta(carga); continue; }   // 2.55: ¿está grabando un mensaje de voz?
             java.util.function.Consumer<String> lector = null;
-            for (int largo = 6; largo >= 3 && lector == null; largo--) {   // 2.33: hasta 6 (EX1601 de la FT-891)
+            for (int largo = 8; largo >= 3 && lector == null; largo--) {   // 2.33: hasta 6 (EX1601 de la FT-891); 2.65: hasta 8 (EX030704 de la FTX-1)
                 if (r.length() < largo) continue;
                 lector = lectoresEmisora.get(r.substring(0, largo).toUpperCase());
                 if (lector != null) carga = r.substring(largo);
@@ -3781,6 +4047,7 @@ public class ControlEmisora {
                 trafico = 0;
                 menus.olvidar(emisoraActiva() == null ? "" : emisoraActiva().modelo);   // 2.49: conexión nueva: los menús se vuelven a leer
                 memorias870.olvidar();   // 2.62
+                memoriasFtx1.olvidar();   // 2.65
                 filtrosBanda.empezar(emisoraActiva());
                 String tipo = "?", estado = "?";
                 try { tipo = rig.getTexto("RigType"); } catch (Exception ignored) { }
@@ -3895,6 +4162,10 @@ public class ControlEmisora {
                     }
                     String pm = tx ? null : menus.siguiente(directo == null ? 1 : 4, ahora);   // 2.49: con su ventana abierta, los menús (en tandas de 4)
                     if (pm == null && !tx) pm = memorias870.siguiente(directo == null ? 1 : 4, ahora);   // 2.62: con su ventana abierta, las memorias de la TS-870
+                    if (panelFtx1 && directo != null) {   // 2.65: y las de la FTX-1
+                        directo.leyendoVacias = memoriasFtx1.leyendo();
+                        if (pm == null && !tx) pm = memoriasFtx1.siguiente(ahora);
+                    }
                     if (pm != null) {
                         consultasPendientes = 1;
                         ultimoEnvio = ahora;
@@ -3938,7 +4209,7 @@ public class ControlEmisora {
                         int fase = turno++ % 3 + 1;
                         java.util.List<String> mandos = new ArrayList<>(), resto = new ArrayList<>();
                         try {
-                            for (String pf : new ArrayList<>(lectoresEmisora.keySet())) (prefijosMandos.contains(pf) ? mandos : resto).add(pf);
+                            for (String pf : new ArrayList<>(lectoresEmisora.keySet())) if (!panelFtx1 || !pf.equals("RA0") || bandaPreFtx1() == '0') (prefijosMandos.contains(pf) ? mandos : resto).add(pf);   // 2.65: la FTX-1 no tiene atenuador en 2 m y 70 cm
                         } catch (RuntimeException cambiando) { Thread.sleep(100); continue; }   // se están montando los mandos
                         java.util.Collections.sort(mandos);
                         java.util.Collections.sort(resto);
@@ -4177,7 +4448,7 @@ public class ControlEmisora {
             });
         });
         controlesSoloCat.add(sl);
-        if (panelEs891 || yaesuCompleta(panelModelo)) switch (nombre) {   // 2.47
+        if (panelEs891 || panelFtx1 || yaesuCompleta(panelModelo)) switch (nombre) {   // 2.47; 2.65: y la FTX-1
             case "PITCH" -> mandoDelFiltro.put(nombre, sl);
             case "WIDTH", "SHIFT", "CONT.", "NOTCH", "APF" -> { mandoDelFiltro.put(nombre, sl); conDibujoDelFiltro(sl); }
             default -> { }
@@ -4487,7 +4758,7 @@ public class ControlEmisora {
 
     static String nombreModo(int codigo) {
         return switch (codigo) {
-            case PM_SSB_L -> "LSB"; case PM_SSB_U -> "USB"; case PM_CW_U -> "CW"; case RigDirecto.PM_CW_L -> "CW-R"; case PM_AM -> "AM"; case PM_FM -> "FM";
+            case PM_SSB_L -> "LSB"; case PM_SSB_U -> "USB"; case PM_CW_U -> "CW"; case RigDirecto.PM_CW_L -> "CW-R"; case PM_AM -> "AM"; case PM_FM -> "FM"; case RigDirecto.PM_C4FM -> "C4FM";
             case RigDirecto.PM_DIG_U -> "DATA"; case RigDirecto.PM_DIG_L -> "DATA-L"; default -> "";
         };
     }
@@ -4732,6 +5003,7 @@ public class ControlEmisora {
     /** Pone los mandos del filtro según el modo: LO/HI en SSB y AM, WIDTH/SHIFT en CW. */
     private void cargarFiltrosSegunModo() {
         refrescarAnchoYaesu();
+        if (panelFtx1) refrescarFmFtx1();   // 2.65
         if (slLo == null) return;
         boolean cw = "CW".equals(modoActualCtrl);
         boolean fonia = "USB".equals(modoActualCtrl) || "LSB".equals(modoActualCtrl) || "AM".equals(modoActualCtrl);
@@ -5033,7 +5305,11 @@ public class ControlEmisora {
     private static final int[] FT991_ANCHO_CW = {0, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500, 800, 1200, 1400, 1700, 2000, 2400, 3000};
 
     private int[] anchosYaesu() { return anchosYaesu(modoEsSsb()); }
+    /** 2.65: los de la FTX-1 en LSB y USB (manual CAT 2508-C); en CW y datos son los de la FTDX10. */
+    private static final int[] FTX1_ANCHO_SSB = {0, 300, 400, 600, 850, 1100, 1200, 1500, 1650, 1800, 1950, 2100, 2250, 2400, 2450,
+            2500, 2600, 2700, 2800, 2900, 3000, 3200, 3500, 4000};
     private int[] anchosYaesu(boolean ssb) {
+        if (ssb && panelModelo.contains("FTX-1")) return FTX1_ANCHO_SSB;
         if (panelModelo.contains("991")) return ssb ? FT991_ANCHO_SSB : FT991_ANCHO_CW;
         return ssb ? FTDX10_ANCHO_SSB : FTDX10_ANCHO_CW;
     }
@@ -6619,7 +6895,7 @@ public class ControlEmisora {
         estiloCtrl(btnVozDigital);
         btnVozDigital.setFont(new Font("Arial", Font.BOLD, 12));
         btnVozDigital.setMargin(new Insets(3, 1, 3, 1));
-        btnVozDigital.setToolTipText("Digital Voice, DMR o D-STAR: se guarda en el log como modo elegido");
+        btnVozDigital.setToolTipText("Digital Voice, DMR, D-STAR o C4FM: se guarda en el log como modo elegido");
         btnVozDigital.addActionListener(e -> {
             JPopupMenu menu = new JPopupMenu();
             JMenuItem dv = new JMenuItem("Digital Voice");
@@ -6628,9 +6904,12 @@ public class ControlEmisora {
             dmr.addActionListener(x -> elegirModo("DMR"));
             JMenuItem ds = new JMenuItem("D-STAR");
             ds.addActionListener(x -> elegirModo("DSTAR"));
+            JMenuItem c4 = new JMenuItem("C4FM");   // 2.65
+            c4.addActionListener(x -> elegirModo("C4FM"));
             menu.add(dv);
             menu.add(dmr);
             menu.add(ds);
+            menu.add(c4);
             menu.show(btnVozDigital, 0, btnVozDigital.getHeight());
         });
         gModos.add(btnVozDigital);
@@ -6754,8 +7033,8 @@ public class ControlEmisora {
         if (LibroGuardiaUI.PANTALLA_PEQUENA) {
             // Pantalla pequeña: banda y modo en dos desplegables, uno al lado del otro (y DIGITALES al lado)
             cbBandaPeq = new JComboBox<>(bandas);
-            cbModoPeq = new JComboBox<>(new String[]{"LSB", "USB", "CW", "SSB", "AM", "FM", "DIGITALVOICE", "DMR", "DSTAR"});
-            cbModoPeq.setMaximumRowCount(9);   // los 9 modos a la vez, sin tener que bajar para ver D-STAR
+            cbModoPeq = new JComboBox<>(new String[]{"LSB", "USB", "CW", "SSB", "AM", "FM", "DIGITALVOICE", "DMR", "DSTAR", "C4FM"});
+            cbModoPeq.setMaximumRowCount(10);   // los 10 modos a la vez, sin tener que bajar
             cbModoPeq.setRenderer(new DefaultListCellRenderer() {   // VOZ DIGITAL: nombres cortos para que quepan
                 @Override public Component getListCellRendererComponent(JList<?> l, Object v, int i, boolean sel, boolean foco) {
                     String t = "DIGITALVOICE".equals(v) ? "DIG. VOICE" : "DSTAR".equals(v) ? "D-STAR" : String.valueOf(v);
@@ -8969,6 +9248,7 @@ public class ControlEmisora {
             case "CW" -> PM_CW_U;
             case "AM" -> PM_AM;
             case "FM" -> PM_FM;
+            case "C4FM" -> emisoraActiva() != null && emisoraActiva().modelo.contains("FTX-1") ? RigDirecto.PM_C4FM : 0;   // 2.65: en las demás, solo para el log
             default -> 0;
         };
     }

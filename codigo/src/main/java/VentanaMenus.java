@@ -70,8 +70,8 @@ final class VentanaMenus extends JDialog {
         lb.setFont(new Font("Arial", Font.BOLD, 13));
         lb.setForeground(EstiloB26.TEXTO);
         String ejemplo = tabla.soloElDeLaPantalla ? "24" : "16-01";
-        buscar.putClientProperty("JTextField.placeholderText", tabla.soloElDeLaPantalla ? "brillo, pitido, 24…" : "potencia, micro, 16-01…");
-        buscar.setToolTipText("Busca por su nombre en castellano, por el que sale en la emisora o por su número (" + ejemplo + ")");
+        buscar.putClientProperty("JTextField.placeholderText", sinNumero() ? "potencia, micro, AGC, USB…" : tabla.soloElDeLaPantalla ? "brillo, pitido, 24…" : "potencia, micro, 16-01…");
+        buscar.setToolTipText(sinNumero() ? "Busca por su nombre en castellano o por el que sale en la emisora" : "Busca por su nombre en castellano, por el que sale en la emisora o por su número (" + ejemplo + ")");
         buscar.setFont(new Font("Arial", Font.PLAIN, 14));
         buscar.setForeground(EstiloB26.TEXTO);
         buscar.setCaretColor(EstiloB26.TEXTO);
@@ -240,6 +240,11 @@ final class VentanaMenus extends JDialog {
         return b;
     }
 
+    /** 2.65: los menús de la FTX-1 no llevan número en la emisora: se dice de qué grupo es. */
+    private boolean sinNumero() { return tabla.cifras == 6; }
+    private String cual(MenusEmisora.Menu m) { return sinNumero() ? tabla.grupos[m.grupo()] + ", " + m.nombre : m.numero(); }
+    private String cualYQue(MenusEmisora.Menu m) { return sinNumero() ? cual(m) : m.numero() + " " + m.nombre; }
+
     private static String llano(String t) { return Normalizer.normalize(t, Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT); }
 
     private boolean cambiado(MenusEmisora.Menu m) { String v = menus.valor(m.num); return v != null && !m.deFabrica(v); }
@@ -251,7 +256,7 @@ final class VentanaMenus extends JDialog {
         for (MenusEmisora.Menu m : tabla.todos) {
             boolean si;
             if (!q.isEmpty()) {
-                String donde = llano(m.nombre + " " + m.yaesu + " " + m.numero() + " " + m.num + " " + tabla.grupos[m.grupo()]);
+                String donde = llano(m.nombre + " " + m.yaesu + " " + (sinNumero() ? MenusFtx1.sitio(m.num) : m.numero() + " " + m.num) + " " + tabla.grupos[m.grupo()]);
                 si = true;
                 for (String pal : q.split("\\s+")) si &= donde.contains(pal);
             } else if (bCambiados.isSelected()) si = cambiado(m);
@@ -311,7 +316,7 @@ final class VentanaMenus extends JDialog {
         if (!menus.noAceptados.isEmpty()) {
             String n = menus.noAceptados.keySet().iterator().next();
             MenusEmisora.Menu m = tabla.de(n);
-            decir("La emisora no ha aceptado el cambio de " + m.numero() + ": sigue en " + m.texto(menus.noAceptados.remove(n)), NARANJA);
+            decir("La emisora no ha aceptado el cambio de " + cual(m) + ": sigue en " + m.texto(menus.noAceptados.remove(n)), NARANJA);
         }
         for (Fila f : pintadas.values()) f.ponerse(con);
         int cambiados = 0, fav = 0;
@@ -347,7 +352,7 @@ final class VentanaMenus extends JDialog {
         if (crudo.equals(menus.valor(m.num))) return;
         if (cat.transmitiendoAhora()) decir("Está transmitiendo: espera a que acabe para cambiar un menú", NARANJA);
         else if (!menus.cambiar(cat, m, crudo)) decir("No se ha podido mandar", NARANJA);
-        else decir(m.numero() + " " + m.nombre + ": " + m.texto(crudo), VERDE_CLARO);
+        else decir(cualYQue(m) + ": " + m.texto(crudo), VERDE_CLARO);
         refrescar();
     }
 
@@ -376,7 +381,8 @@ final class VentanaMenus extends JDialog {
             nombre.setText(m.nombre);
             nombre.setFont(new Font("Arial", Font.BOLD, 13));
             nombre.setForeground(EstiloB26.TEXTO);
-            sub.setText("menú " + m.numero() + " · " + m.yaesu + (conGrupo ? " · " + tabla.grupos[m.grupo()] : ""));
+            sub.setText(sinNumero() ? MenusFtx1.sitio(m.num).replaceFirst("^.* → ", "") + " → " + m.yaesu : "menú " + m.numero() + " · " + m.yaesu + (conGrupo ? " · " + tabla.grupos[m.grupo()] : ""));
+            if (sinNumero()) for (JLabel t : new JLabel[]{nombre, sub}) t.setToolTipText("En la emisora: " + MenusFtx1.sitio(m.num) + " → " + m.yaesu);
             sub.setFont(new Font("Arial", Font.PLAIN, 11));
             sub.setForeground(NOTA);
             textos.add(nombre);
@@ -495,7 +501,7 @@ final class VentanaMenus extends JDialog {
             if (v == null || t.equals(m.texto(v))) return;
             java.util.regex.Matcher x = java.util.regex.Pattern.compile("[+\\-−]?\\d+(?:[.,]\\d+)?").matcher(t);
             if (!x.find()) { if (antes == null) numero.setText(v); else ponerNumero(antes); return; }
-            double d = Double.parseDouble(x.group().replace('−', '-').replace(',', '.')) * Math.pow(10, m.decimales);
+            double d = Double.parseDouble(x.group().replace('−', '-').replace(',', '.')) * Math.pow(10, m.decimales) / m.factor;
             int n = (int) Math.round((Math.max(m.min, Math.min(m.max, d)) - m.min) / m.paso) * m.paso + m.min;
             ponerNumero(n);
             cambiar(m, m.crudo(n));
@@ -705,7 +711,7 @@ final class VentanaMenus extends JDialog {
                 StringBuilder sb = new StringBuilder();
                 for (Map.Entry<String, String> e : cambios.entrySet()) {
                     MenusEmisora.Menu m = tabla.de(e.getKey());
-                    sb.append(m.numero()).append("  ").append(m.nombre).append(":  ").append(m.texto(menus.valor(m.num))).append("  →  ").append(m.texto(e.getValue())).append('\n');
+                    sb.append(sinNumero() ? cual(m) : m.numero() + "  " + m.nombre).append(":  ").append(m.texto(menus.valor(m.num))).append("  →  ").append(m.texto(e.getValue())).append('\n');
                 }
                 que.setText(sb.toString().stripTrailing());
                 que.setCaretPosition(0);
@@ -755,7 +761,7 @@ final class VentanaMenus extends JDialog {
             if (puesto[0] != null) {
                 if (menus.enCamino(puesto[0])) return;   // aún no ha contestado
                 MenusEmisora.Menu m = tabla.de(puesto[0]);
-                if (!Objects.equals(m.valor(puesto[1]), m.valor(menus.valor(m.num)))) mal.add(m.numero());
+                if (!Objects.equals(m.valor(puesto[1]), m.valor(menus.valor(m.num)))) mal.add(cual(m));
                 menus.noAceptados.remove(m.num);
                 puesto[0] = null;
             }
@@ -769,7 +775,7 @@ final class VentanaMenus extends JDialog {
             }
             puesto[0] = e.getKey();
             puesto[1] = e.getValue();
-            if (!menus.cambiar(cat, tabla.de(e.getKey()), e.getValue())) { mal.add(tabla.de(e.getKey()).numero()); puesto[0] = null; }
+            if (!menus.cambiar(cat, tabla.de(e.getKey()), e.getValue())) { mal.add(cual(tabla.de(e.getKey()))); puesto[0] = null; }
             decir("Recuperando… " + (total - quedan.size()) + " de " + total, EstiloB26.AMBAR);
             refrescar();
         });

@@ -26,6 +26,8 @@ final class RigDirecto implements RigCat {
             PM_RITON = 0x20000, PM_RITOFF = 0x40000, PM_XITON = 0x80000, PM_XITOFF = 0x100000,
             PM_RX = 0x200000, PM_TX = 0x400000, PM_CW_U = 0x800000, PM_CW_L = 0x1000000, PM_SSB_U = 0x2000000,
             PM_SSB_L = 0x4000000, PM_DIG_U = 0x8000000, PM_DIG_L = 0x10000000, PM_AM = 0x20000000, PM_FM = 0x40000000;
+    /** 2.65: la voz digital de Yaesu (C4FM). No es de OmniRig: solo se usa dentro del programa. */
+    static final int PM_C4FM = 0x40000001;
     static final int PM_PARAM_RITOFFSET = 0x20;
 
     enum Familia { KENWOOD, YAESU, ICOM, YAESU_817, YAESU_ESTADO }
@@ -806,6 +808,7 @@ final class RigDirecto implements RigCat {
     /** Cierra el puerto (al desconectar el CAT). */
     void cerrar() {
         if (barriendo) { pararBarrido(); try { for (int i = 0; i < 40 && barriendo; i++) Thread.sleep(20); } catch (InterruptedException ignored) { } }   // 2.49: que vuelva a su frecuencia
+        try { for (int i = 0; i < 100 && ocupada; i++) Thread.sleep(20); } catch (InterruptedException ignored) { }   // 2.65: que acabe de grabar la memoria y deje el VFO B como estaba
         parar = true;
         if (actual == this) actual = null;
         if (avisando) try { avisando = false; alPuerto("AI0;"); Thread.sleep(80); } catch (Exception ignored) { }   // 2.47: la emisora se queda como estaba
@@ -818,7 +821,7 @@ final class RigDirecto implements RigCat {
         int vuelta = 0;
         while (!parar && puerto.vivo()) {
             try {
-                if (barriendo) { Thread.sleep(30); continue; }   // 2.49: el cable, entero para el barrido
+                if (barriendo || ocupada) { Thread.sleep(30); continue; }   // 2.49: el cable, entero para el barrido; 2.65: y para grabar una memoria de la FTX-1
                 // Si se acaba de mandar algo, se espera un poco: así no se pisan las órdenes
                 if (System.currentTimeMillis() - ultimaEscrituraMs < 60) { Thread.sleep(20); continue; }
                 int v = vuelta++;
@@ -847,7 +850,7 @@ final class RigDirecto implements RigCat {
                         if (pf.sondeoSplit && pf.tieneVs && v % 2 == 1) escribir("FA;FB;");
                         if (pf.dosReceptores && (v % 4 == 3 || repasar)) {   // 2.48: si escuchan los dos y el modo de cada uno
                             repasar = false;
-                            String q = vfoB ? "VS;FR;MD0;MD1;CF100;CF101;" : "VS;FR;MD0;MD1;";
+                            String q = vfoB ? "VS;FR;MD0;MD1;CF100;CF101;OI;" : "VS;FR;MD0;MD1;OI;";
                             if (apuntes++ < 40) ControlEmisora.registroCat("   Directa <- " + q);   // para el informe: así se ve si no entiende alguna
                             escribir(q);
                         }
@@ -1224,14 +1227,22 @@ final class RigDirecto implements RigCat {
         }
         for (String r : completas) {
             if (!r.startsWith("DD4")) CharlaEmisora.contestado(r);   // 2.52 (menos el espectro de la TS-890S)
-            if (r.startsWith("?") && pf.dosReceptores && apuntes++ < 200) ControlEmisora.registroCat("   Directa -> " + r + " (no entiende una orden)");   // 2.48
+            String espero = esperada;   // 2.65
+            if (espero != null && r.startsWith(espero)) synchronized (buzon) { respuesta = r; buzon.notifyAll(); }
+            if (ocupada) {   // el VFO B va de un lado a otro y vuelve: eso no se enseña
+                if (r.length() == 4 && r.startsWith("TX")) tx = r.charAt(2) != '0';
+                if (r.startsWith("?")) { noEntiendeMs = System.currentTimeMillis(); if (esperada != null) synchronized (buzon) { esperada = null; buzon.notifyAll(); } }   // a lo que se le ha preguntado, «no»
+                else ultimaRespuestaMs = System.currentTimeMillis();
+                continue;
+            }
+            if (r.startsWith("?") && pf.dosReceptores && !leyendoVacias && apuntes++ < 200) ControlEmisora.registroCat("   Directa -> " + r + " (no entiende una orden)");   // 2.48
             if (r.startsWith("?")) noEntiendeMs = System.currentTimeMillis();   // 2.62
             if (r.length() < 3 || r.startsWith("?")) continue;
             ultimaRespuestaMs = System.currentTimeMillis();
             if (pf.dosReceptores && r.startsWith("SM") && (r = senalDeSuLado(r)) == null) continue;   // 2.52
             if (r.startsWith("DD4")) { EspectroIcom.tramaKenwood(r); continue; }   // 2.27: bandscope de la TS-890S (no va al registro: llegan muchas)
             if (r.startsWith("IF")) { leerIf(r); continue; }
-            if (yaesu && r.startsWith("OI")) { leerOi(r); continue; }   // 2.46
+            if (yaesu && r.startsWith("OI")) { if (pf.dosReceptores) leerOiSub(r); else leerOi(r); continue; }   // 2.46; 2.65
             if (yaesu && r.startsWith("AI")) { if (avisando && r.equals("AI0;")) escribir("AI1;"); continue; }   // 2.47
             if (yaesu && r.length() == 4 && r.startsWith("TX")) tx = r.charAt(2) != '0';
             if (avisando && !yaesu) {   // 2.62: los avisos de la TS-870 (lo que no se le ha preguntado)
@@ -1249,15 +1260,15 @@ final class RigDirecto implements RigCat {
                 if (r.startsWith("ST") && pf.splitYaesu.equals("ST")) split = c != '0';
                 if (r.startsWith("FT") && !pf.splitYaesu.equals("ST")) { txEnB = c == '1'; split = txEnB != vfoB; }
             }
-            if (pf.dosReceptores) leerDosReceptores(r);   // 2.48
+            if (pf.dosReceptores) { leerDosReceptores(r); if (avisando) mirarCambioDeLado(r); }   // 2.48; 2.65
             if (yaesu && dosVfo()) leerDeLosDos(r);       // 2.58
             if (r.startsWith("FB")) {
                 java.util.regex.Matcher mt = java.util.regex.Pattern.compile("^FB(\\d{8,11});$").matcher(r);
-                if (mt.find()) try { long f = Long.parseLong(mt.group(1)); if (avisando && f != freqB) pedirEstado(); freqB = f; } catch (NumberFormatException ignored) { }
+                if (mt.find()) try { long f = Long.parseLong(mt.group(1)); if (avisando && f != freqB && !pf.dosReceptores) pedirEstado(); freqB = f; } catch (NumberFormatException ignored) { }
             }
             if (r.startsWith("FA")) {   // 2.25: para el split y el VFO B
                 java.util.regex.Matcher mt = java.util.regex.Pattern.compile("^FA(\\d{8,11});$").matcher(r);
-                if (mt.find()) try { long f = Long.parseLong(mt.group(1)); if (avisando && f != freqA) pedirEstado(); freqA = f; } catch (NumberFormatException ignored) { }
+                if (mt.find()) try { long f = Long.parseLong(mt.group(1)); if (avisando && f != freqA && !pf.dosReceptores) pedirEstado(); freqA = f; if (pf.dosReceptores) freq = f; } catch (NumberFormatException ignored) { }
             }
             if (avisando && r.length() == 5 && r.startsWith("MD0") && modoYaesu(r.charAt(3)) != modo) pedirEstado();   // 2.47
             try { oyente.accept(r); } catch (Throwable ex) { System.err.println("[CAT directo] " + ex); }
@@ -1272,7 +1283,7 @@ final class RigDirecto implements RigCat {
     private int medidaS = -1;
     private String medidaAgc;
 
-    boolean barriendo() { return barriendo; }
+    boolean barriendo() { return barriendo || ocupada; }
     void pararBarrido() { dejarBarrido = true; }
     /** ¿Dice la señal por el cable? (las Yaesu de estado, no) */
     boolean puedeBarrer() { return fam != Familia.YAESU_ESTADO && !pf.ft847; }
@@ -1397,7 +1408,8 @@ final class RigDirecto implements RigCat {
 
     /** Yaesu modernas que avisan solas de lo que cambia (orden AI1 de sus manuales): se ve la frecuencia en cuanto se mueve el dial. */
     static boolean avisaSola(String m) {
-        return m != null && (m.contains("FT-891") || m.contains("991") || m.contains("FT-710") || m.contains("FTDX10"));   // FTDX10 incluye FTDX101
+        return m != null && (m.contains("FT-891") || m.contains("991") || m.contains("FT-710") || m.contains("FTDX10")   // FTDX10 incluye FTDX101
+                || m.contains("FTX-1"));   // 2.65: comprobado con la lectura de una de verdad (29-dic-2026): avisa de casi todo
     }
 
     /** 2.62: Kenwood TS-870 (orden AI2, comprobada con la de Javier el 28-dic-2026): avisa de cada mando y de cada tecla que se toca, y también de la señal. */
@@ -1600,7 +1612,10 @@ final class RigDirecto implements RigCat {
                 enRtty = "69".indexOf(r.charAt(ini + 7 + n)) >= 0;   // 2.51
                 int m = modoYaesu(r.charAt(ini + 7 + n));
                 if (m != 0) modo = m;
-                if (pf.dosReceptores) modoA = m;   // 2.48
+                if (pf.dosReceptores) {   // IF habla siempre de MAIN
+                    modoA = m;   // 2.48
+                    if (r.length() == 30) { memA = r.charAt(24) != '0'; freqA = freq; letraA = r.charAt(23); }   // 2.65
+                }
             } else {
                 // Kenwood: IF + frecuencia(11) + paso(5) + RIT/XIT(±4) + RIT + XIT + banco + memoria(2) + TX + modo + VFO + scan + split
                 if (r.length() < 34) return;
@@ -1651,6 +1666,8 @@ final class RigDirecto implements RigCat {
 
     // 2.48: emisora con dos receptores (FTX-1)
     private volatile boolean doble = false, repasar = false;
+    private volatile char letraA = 0, letraB = 0;   // 2.65: el modo con la letra de la emisora (FM y FM-N son el mismo para lo demás)
+    char letraModo(boolean b) { return b ? letraB : letraA; }
     private volatile int modoA = -1, modoB = -1;   // -1 = todavía no lo ha dicho; 0 = uno que el programa no conoce (C4FM…)
     private volatile boolean ritB = false, xitB = false;   // el clarificador de SUB (el de MAIN viene en IF)
     private volatile int ritOffsetB = 0;
@@ -1666,8 +1683,8 @@ final class RigDirecto implements RigCat {
     /** Lo que solo dicen las emisoras con dos receptores: FR (escuchan los dos o uno), el modo de cada uno y el clarificador de SUB. */
     private void leerDosReceptores(String r) {
         if (r.length() == 5 && r.startsWith("FR0")) doble = r.charAt(3) == '0';   // FR00 = los dos, FR01 = uno solo
-        else if (r.length() == 5 && r.startsWith("MD1")) modoB = modoYaesu(r.charAt(3));
-        else if (r.length() == 5 && r.startsWith("MD0")) modoA = modoYaesu(r.charAt(3));
+        else if (r.length() == 5 && r.startsWith("MD1")) modoB = modoYaesu(letraB = r.charAt(3));
+        else if (r.length() == 5 && r.startsWith("MD0")) modoA = modoYaesu(letraA = r.charAt(3));
         else if (r.length() == 11 && r.startsWith("CF100")) { ritB = r.charAt(5) == '1'; xitB = r.charAt(6) == '1'; }
         else if (r.length() == 11 && r.startsWith("CF101")) try { ritOffsetB = Integer.parseInt(r.substring(5, 10).replace("+", "")); } catch (NumberFormatException ignored) { }
     }
@@ -1682,6 +1699,74 @@ final class RigDirecto implements RigCat {
         char lado = r.charAt(2) == '1' ? '1' : senalPedida;
         senalPedida = 0;
         return lado == 0 ? null : "SM" + lado + r.substring(3);   // null: ha llegado tarde y no se sabe de cuál es
+    }
+
+    // ---------------- 2.65: la FTX-1 avisa sola (AI1). Visto en la lectura de una de verdad (29-dic-2026):
+    //  · IF es siempre MAIN y OI siempre SUB, se use el que se use. Al pulsar SPLIT o A/B dice FA y OI, pero no FB: por eso se mira OI.
+    //  · no dice nunca que se pasa del VFO A al B (VS), pero a la vez cambia FT, ST o FR: entonces se le pregunta todo, ya.
+    //  · con una memoria puesta, ese lado no acepta otra frecuencia: antes hay que volver al VFO (VM).
+    private volatile boolean memA = false, memB = false;
+    // Para grabar una memoria hay que dejar un momento el VFO B como tiene que quedar y devolverlo a como estaba (MemoriasFtx1): mientras tanto
+    // nadie más le pregunta ni le manda nada, y lo que contesta no mueve lo que se ve.
+    private volatile boolean ocupada = false;
+    private volatile Thread quienLaOcupa = null;
+    /** Se le están preguntando las memorias: a las vacías contesta «?;» y no hace falta apuntarlo. */
+    volatile boolean leyendoVacias = false;
+    private volatile String esperada = null;
+    private String respuesta = null;
+    private final Object buzon = new Object();
+    boolean ocupar() {
+        synchronized (buzon) { if (ocupada || barriendo || tx || !contesta()) return false; quienLaOcupa = Thread.currentThread(); ocupada = true; }
+        return true;
+    }
+    void desocupar() {
+        ocupada = false;
+        quienLaOcupa = null;
+        repasar = true;
+        try { alPuerto("IF;OI;VS;ST;FR;MD0;MD1;FA;FB;"); } catch (Exception ignored) { }
+    }
+    /** Pregunta y espera a lo que contesta (null = nada). Solo con el cable ocupado para uno mismo, y nunca desde el hilo de las ventanas. */
+    String pide(String orden, String empieza, int ms) throws InterruptedException {
+        synchronized (buzon) {
+            respuesta = null;
+            esperada = empieza;
+            try { alPuerto(orden); } catch (Exception e) { esperada = null; return null; }
+            for (long fin = System.currentTimeMillis() + ms; respuesta == null && esperada != null; ) {
+                long queda = fin - System.currentTimeMillis();
+                if (queda <= 0) break;
+                buzon.wait(queda);
+            }
+            esperada = null;
+            return respuesta;
+        }
+    }
+    void manda(String orden) throws Exception { alPuerto(orden); }
+    private volatile long todoPedidoMs = 0;
+    private final java.util.Map<String, String> ultimoDeLosDos = new java.util.concurrent.ConcurrentHashMap<>();
+    private void leerOiSub(String r) {
+        if (r.length() != 30) return;
+        try {
+            long f = Long.parseLong(r.substring(7, 16));
+            if (!split) freqB = f;      // con SPLIT o con una memoria de repetidor, FB es la de transmitir
+            ritOffsetB = Integer.parseInt(r.substring(16, 21).replace("+", ""));
+            ritB = r.charAt(21) == '1';
+            xitB = r.charAt(22) == '1';
+            modoB = modoYaesu(letraB = r.charAt(23));
+            memB = r.charAt(24) != '0';
+        } catch (RuntimeException ignored) { }
+    }
+    private void mirarCambioDeLado(String r) {
+        String k = r.substring(0, 2);
+        if (!k.equals("FT") && !k.equals("ST") && !k.equals("FR")) return;
+        String antes = ultimoDeLosDos.put(k, r);
+        if (antes == null || antes.equals(r) || System.currentTimeMillis() - todoPedidoMs < 120) return;
+        todoPedidoMs = System.currentTimeMillis();
+        try { alPuerto("VS;ST;FR;MD0;MD1;FA;FB;OI;"); } catch (Exception ignored) { }
+    }
+    private void salirDeMemoriaFtx1(boolean b) {
+        if (!pf.dosReceptores || !(b ? memB : memA)) return;
+        if (b) memB = false; else memA = false;
+        escribir(b ? "VM100;" : "VM000;");
     }
 
     // 2.46: el otro VFO (el que no se está usando)
@@ -1713,10 +1798,12 @@ final class RigDirecto implements RigCat {
         };
     }
 
-    private static int modoYaesu(char c) {
+    static int modoYaesu(char c) {
         return switch (Character.toUpperCase(c)) {
             case '1' -> PM_SSB_L; case '2' -> PM_SSB_U; case '3' -> PM_CW_U; case '4', 'B' -> PM_FM; case '5', 'D' -> PM_AM;
-            case '6', '8' -> PM_DIG_L; case '7' -> PM_CW_L; case '9', 'C', 'A', 'F' -> PM_DIG_U; default -> 0;
+            case '6', '8' -> PM_DIG_L; case '7' -> PM_CW_L; case '9', 'C', 'A', 'F' -> PM_DIG_U;
+            case 'H', 'I' -> PM_C4FM;   // 2.65: FTX-1: C4FM-DN y C4FM-VW (de su manual CAT; las demás no usan esas letras)
+            default -> 0;
         };
     }
 
@@ -1814,6 +1901,7 @@ final class RigDirecto implements RigCat {
 
     // ---------------- Escritura ----------------
     private void escribir(String orden) {
+        if (ocupada && Thread.currentThread() != quienLaOcupa && !orden.startsWith("TX0")) { CharlaEmisora.nota("No se manda " + orden + " (se está grabando una memoria)"); return; }   // 2.65: es un segundo: ni transmitir ni mover nada
         try {
             ultimaEscrituraMs = System.currentTimeMillis();
             alPuerto(orden);
@@ -1876,7 +1964,7 @@ final class RigDirecto implements RigCat {
         if (yaesu) {
             String c = switch (pm) {
                 case PM_SSB_L -> "1"; case PM_SSB_U -> "2"; case PM_CW_U -> "3"; case PM_FM -> "4"; case PM_AM -> "5";
-                case PM_CW_L -> "7"; case PM_DIG_L -> "8"; case PM_DIG_U -> "C"; default -> null;
+                case PM_CW_L -> "7"; case PM_DIG_L -> "8"; case PM_DIG_U -> "C"; case PM_C4FM -> pf.dosReceptores ? "H" : null; default -> null;
             };
             return c == null ? null : "MD0" + c + ";";
         }
@@ -2001,10 +2089,11 @@ final class RigDirecto implements RigCat {
     private void putYaesu(String p, int v) {
         boolean es891 = !pf.sondeoSplit;   // la FT-891 (probada) sigue exactamente como antes
         switch (p) {
-            case "Freq" -> escribir(ordenFrecuencia(es891 || !vfoB ? "FA" : "FB", v));
-            case "FreqA" -> escribir(ordenFrecuencia("FA", v));
-            case "FreqB" -> escribir(ordenFrecuencia("FB", v));
+            case "Freq" -> { salirDeMemoriaFtx1(vfoB); escribir(ordenFrecuencia(es891 || !vfoB ? "FA" : "FB", v)); }
+            case "FreqA" -> { salirDeMemoriaFtx1(false); escribir(ordenFrecuencia("FA", v)); }
+            case "FreqB" -> { salirDeMemoriaFtx1(true); escribir(ordenFrecuencia("FB", v)); }
             case "Mode" -> {
+                salirDeMemoriaFtx1(vfoB);
                 String o = ordenModo(v);
                 if (o != null) escribir(dosVfo() && vfoB ? "MD1" + o.substring(3) : o);   // 2.48: al lado que se está usando (2.58: también la FTDX101)
             }

@@ -14,7 +14,7 @@ final class MenusEmisora {
     static final class Menu {
         final String num, yaesu, nombre, unidad, cero, fabrica;
         final char tipo;                  // N número, S número con signo, L lista
-        final int cifras, min, max, paso, base, decimales, grupo;
+        final int cifras, min, max, paso, base, decimales, grupo, factor;      // factor: lo que vale cada paso de la emisora (2.65: en la FTX-1, 50 kHz)
         final String[] opciones;
         final boolean soloLeer;
 
@@ -27,7 +27,7 @@ final class MenusEmisora {
             boolean leer = que.startsWith("!");
             soloLeer = leer;
             String[] c = (leer ? que.substring(1) : que).split(",");
-            int cif = 1, mi = 0, ma = 0, pa = 1, ba = 0, de = 0;
+            int cif = 1, mi = 0, ma = 0, pa = 1, ba = 0, de = 0, fa = 1;
             String un = "", ce = null;
             String[] op = null;
             switch (c[0]) {
@@ -36,7 +36,7 @@ final class MenusEmisora {
                 case "F" -> { cif = 2; op = tonos(Integer.parseInt(c[1]), Integer.parseInt(c[2])); }   // ecualizador
                 case "T" -> { cif = 4; ba = 1; op = SUBTONOS; }        // TS-870: subtono
                 case "P" -> { cif = 4; op = teclas870(); }             // TS-870: qué hace una tecla
-                case "L" -> { cif = Integer.parseInt(c[1]); ba = Integer.parseInt(c[2]); op = que.substring(que.indexOf(',', que.indexOf(',', que.indexOf(',') + 1) + 1) + 1).split("/"); }
+                case "L" -> { cif = Integer.parseInt(c[1]); ba = Integer.parseInt(c[2]); op = que.substring(que.indexOf(',', que.indexOf(',', que.indexOf(',') + 1) + 1) + 1).split("/"); for (int i = 0; i < op.length; i++) op[i] = op[i].replace('¦', '/'); }
                 default -> {
                     cif = Integer.parseInt(c[1]);
                     mi = Integer.parseInt(c[2]);
@@ -44,11 +44,12 @@ final class MenusEmisora {
                     pa = Integer.parseInt(c[4]);
                     if (c.length > 5) un = c[5];
                     if (c.length > 6 && !c[6].isEmpty()) ce = c[6];
-                    if (c.length > 7) de = Integer.parseInt(c[7]);
+                    if (c.length > 7 && !c[7].isEmpty()) de = Integer.parseInt(c[7]);
+                    if (c.length > 8) fa = Integer.parseInt(c[8]);
                 }
             }
             tipo = op != null ? 'L' : c[0].charAt(0);
-            cifras = cif; min = mi; max = ma; paso = pa; base = ba; decimales = de; unidad = un; cero = ce; opciones = op;
+            cifras = cif; min = mi; max = ma; paso = pa; base = ba; decimales = de; factor = fa; unidad = un; cero = ce; opciones = op;
         }
 
         private static String[] cortes(int desde, int cuantos) {
@@ -78,8 +79,8 @@ final class MenusEmisora {
             return r;
         }
 
-        /** «16-01» en la FT-891, «24» en la TS-870: como sale en la emisora. */
-        String numero() { return num.length() == 4 ? num.substring(0, 2) + "-" + num.substring(2) : num.substring(1); }
+        /** «16-01» en la FT-891, «24» en la TS-870: como sale en la emisora. En la FTX-1 no lleva número: se dice dónde está (MenusFtx1.sitio). */
+        String numero() { return num.length() == 4 ? num.substring(0, 2) + "-" + num.substring(2) : num.length() == 6 ? num.substring(0, 2) + "-" + num.substring(2, 4) + "-" + num.substring(4) : num.substring(1); }
         int grupo() { return grupo; }
 
         /** El valor en número (en las listas, qué opción es), o null si eso no es un valor suyo. */
@@ -108,7 +109,7 @@ final class MenusEmisora {
         String texto(int v) {
             if (tipo == 'L') return opciones[v];
             if (v == 0 && cero != null) return cero;
-            String n = decimales > 0 ? String.format(Locale.GERMANY, "%." + decimales + "f", v / Math.pow(10, decimales)) : String.valueOf(Math.abs(v));
+            String n = decimales > 0 ? String.format(Locale.GERMANY, "%." + decimales + "f", Math.abs(v) / Math.pow(10, decimales)) : String.valueOf(Math.abs(v) * factor);
             if (tipo == 'S' && v != 0) n = (v < 0 ? "−" : "+") + n;
             return unidad.isEmpty() ? n : n + " " + unidad;
         }
@@ -116,7 +117,7 @@ final class MenusEmisora {
         /** ¿Está como viene de fábrica? (en algunos, según el país, hay dos valores de fábrica) */
         boolean deFabrica(String crudo) {
             Integer v = valor(crudo);
-            if (v == null || soloLeer && fabrica.isEmpty()) return true;
+            if (v == null || fabrica.isEmpty()) return true;
             for (String f : fabrica.split("/")) if (v.equals(valor(f))) return true;
             return false;
         }
@@ -397,13 +398,14 @@ final class MenusEmisora {
 
     /** «primero»: el menú que se pregunta antes que nada. En la FT-891, la versión: si no la dice, sus menús van con otros números y no se toca nada. */
     private static final Tabla T891 = new Tabla("Yaesu FT-891", FT891, 4, GRUPOS_891, true, "1801", 16, "1607,0506", "Los menús 17-01 (RESET) y 18 no se cambian desde aquí.");
+    private static final Tabla TFTX1 = new Tabla("Yaesu FTX-1", MenusFtx1.FILAS, 6, MenusFtx1.GRUPOS, false, "030101", 1, "010414,010411,030101", "No están los de texto, ni SD CARD, CALIBRATION y RESET: esos, en la emisora.");   // 2.65
     private static final Tabla T870 = new Tabla("Kenwood TS-870", TS870, 3, GRUPOS_870, false, "000", 4, "029,031", null);
 
     /** 2.62: el subtono número n de las Kenwood («88,5» es el 8), o «» si no lo hay. */
     static String subtono(int n) { return n < 1 || n > Menu.SUBTONOS.length ? "" : Menu.SUBTONOS[n - 1].replace(" Hz", ""); }
 
     /** La tabla de ese modelo, o null si aún no la tenemos (cada modelo numera los menús a su manera). */
-    static Tabla tablaDe(String modelo) { return modelo == null ? null : modelo.contains("FT-891") ? T891 : modelo.contains("TS-870") ? T870 : null; }
+    static Tabla tablaDe(String modelo) { return modelo == null ? null : modelo.contains("FT-891") ? T891 : modelo.contains("TS-870") ? T870 : modelo.contains("FTX-1") ? TFTX1 : null; }
     static boolean tiene(String modelo) { return tablaDe(modelo) != null; }
 
     // ---- solo el ecualizador del micro (los demás menús de estas emisoras aún no están): números de sus manuales CAT
@@ -416,14 +418,14 @@ final class MenusEmisora {
     private static final Tabla EQ991 = soloEq("Yaesu FT-991A", 3, 119), EQDX10 = soloEq("Yaesu FTDX10", 6, 30302);
 
     static Tabla tablaEq(String modelo) {
-        return modelo == null ? null : modelo.contains("FT-891") ? T891 : modelo.contains("FT-991") ? EQ991 : modelo.contains("FTDX10") && !modelo.contains("FTDX101") ? EQDX10 : null;
+        return modelo == null ? null : modelo.contains("FT-891") ? T891 : modelo.contains("FT-991") ? EQ991 : modelo.contains("FTDX10") && !modelo.contains("FTDX101") ? EQDX10 : modelo.contains("FTX-1") ? TFTX1 : null;
     }
     /** Los 18 menús del ecualizador del micro (tono, nivel y ancho de graves, medios y agudos; primero sin procesador y luego con él), o null si no lo sabemos. */
     static String[] ecualizador(String modelo) {
         Tabla t = tablaEq(modelo);
         if (t == null) return null;
         String[] r = new String[18];
-        for (int i = 0; i < 18; i++) r[i] = String.format("%0" + t.cifras + "d", (t == T891 ? 1501 : Integer.parseInt(t.primero)) + i);
+        for (int i = 0; i < 18; i++) r[i] = String.format("%0" + t.cifras + "d", (t == T891 ? 1501 : t == TFTX1 ? 30402 : Integer.parseInt(t.primero)) + i);
         return r;
     }
 
