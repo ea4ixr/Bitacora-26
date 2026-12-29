@@ -7553,11 +7553,21 @@ public class LibroGuardiaUI extends JFrame {
     private String claveVia() { return cbBanda == null || cbModo == null ? "" : cbBanda.getSelectedItem() + "|" + cbModo.getSelectedItem(); }
 
     private JComboBox<String> crearCampoVia() {
-        cbVia = new JComboBox<>();
+        cbVia = new JComboBox<>() {
+            private boolean colocando;
+            @Override public void doLayout() { colocando = true; super.doLayout(); colocando = false; }
+            @Override public Dimension getSize() {      // la lista abierta, tan ancha como lo que tenga dentro (el campo es más estrecho)
+                Dimension d = super.getSize();
+                if (!colocando) d.width = Math.max(d.width, getUI().getPreferredSize(this).width + 12);
+                return d;
+            }
+        };
         cbVia.setFocusable(false);
         cbVia.setFont(new Font("Arial", Font.BOLD, 12));
         cbVia.setMaximumRowCount(12);
         EstiloB26.desplegable(cbVia);
+        ListCellRenderer<? super String> comoSiempre = cbVia.getRenderer();
+        cbVia.setRenderer((l, v, i, s, f) -> comoSiempre.getListCellRendererComponent(l, i < 0 ? Via.DIRECTO.equals(v) ? v : Via.corta(v) : v, i, s, f));      // cerrado, «REP.» y «SAT.»
         cbVia.addActionListener(e -> {
             if (poniendoVia || cbVia.getSelectedItem() == null) return;
             String s = cbVia.getSelectedItem().toString();
@@ -10411,7 +10421,7 @@ public class LibroGuardiaUI extends JFrame {
         contacto.campo(1, "RST S", txtRstSent, 52);
         contacto.campo(1, "RST R", txtRstRcvd, 52);
         contacto.campo(2, "Comentario", txtComentario, 0);
-        contacto.campo(2, "Vía", crearCampoVia(), PANTALLA_PEQUENA ? 112 : 120);      // 2.66
+        contacto.campo(2, "Vía", crearCampoVia(), 134);      // 2.66
 
         // 12-dic-2026 (Javier): revisar los contactos de CB del LOG Radioclub con la lista BANDA CIUDADANA
         btnRevisarCB = new JButton("Revisar con la lista CB");
@@ -12598,13 +12608,15 @@ public class LibroGuardiaUI extends JFrame {
             javax.swing.table.TableColumn col = tcm.getColumn(v);
             if (col.getModelIndex() != COL_ESTANDAR_VIA) continue;
             if (visible) {
-                col.setMinWidth(15);
+                boolean estaba = col.getMaxWidth() > 0;
                 col.setMaxWidth(Integer.MAX_VALUE);
-                if (col.getWidth() < 15) { col.setPreferredWidth(130); col.setWidth(130); }
+                col.setMinWidth(94);      // que se lea también en pantallas pequeñas (después del máximo: con la columna escondida, no lo cogería)
+                if (!estaba) { col.setPreferredWidth(130); col.setWidth(130); }
                 if (col.getCellRenderer() == null) col.setCellRenderer(new javax.swing.table.DefaultTableCellRenderer() {
                     @Override public Component getTableCellRendererComponent(JTable t, Object x, boolean sel, boolean foco, int r, int c) {
                         super.getTableCellRendererComponent(t, x, sel, foco, r, c);
-                        setToolTipText(getText().isEmpty() ? null : getText());      // en pantallas pequeñas no cabe entera
+                        setToolTipText(getText().isEmpty() ? null : getText());      // entera
+                        setText(Via.corta(getText()));
                         return this;
                     }
                 });

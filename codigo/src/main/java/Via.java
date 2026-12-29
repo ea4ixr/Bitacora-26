@@ -36,6 +36,13 @@ final class Via {
         return k.isEmpty() ? t : t.substring(k.length()).trim();
     }
 
+    /** Para la tabla y el formulario, donde no cabe entera: «REP. ED4ZAB», «SAT. RS-44». Sin nombre, el tipo entero. */
+    static String corta(String v) {
+        String t = paraVer(v), n = nombre(v);
+        if (n.isEmpty()) return t;
+        return switch (tipo(v)) { case REPETIDOR -> "REP. " + n; case SATELITE -> "SAT. " + n; default -> t; };
+    }
+
     /** Por un repetidor o por internet no cuenta como país trabajado (así es en el DXCC). Directo o por satélite, sí. */
     static boolean cuentaElPais(String v) { return paraVer(v).isEmpty() || tipo(v).equals(SATELITE); }
 
