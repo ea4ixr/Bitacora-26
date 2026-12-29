@@ -2893,7 +2893,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.63";
+    static final String VERSION_APP = "2.64";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -3951,7 +3951,7 @@ public class LibroGuardiaUI extends JFrame {
         };
         barraMenu.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, TEMA_LINEA));
 
-        // Menús: Archivo · Mi Estación · Actividades · QSL · Utilidades · Ayuda (2.46: el Cluster es un botón, al lado de Cascada)
+        // Menús: Archivo · Mi Estación · Actividades · QSL · Cluster · Utilidades · Ayuda
         JMenuItem itemEditarOperador = new JMenuItem("Operador (mis datos y mi cuenta)");
         itemEditarOperador.addActionListener(e -> abrirDialogoEditarOperadores());
 
@@ -4037,6 +4037,21 @@ public class LibroGuardiaUI extends JFrame {
         cuentaB26.itemDiplomasRecibidos = itemDiplomasRecibidos;
 
         barraMenu.add(cuentaB26.crearMenuQsl());   // cuenta Bitácora 26, confirmaciones y QSL
+
+        // ---- Cluster (2.64, Javier: vuelve al menú; además del botón que hay al lado de Cascada). Se abre solo al hacer
+        // clic (no al pasar el ratón con otro menú abierto); no tiene submenú
+        JMenu menuCluster = new JMenu("Cluster");
+        menuCluster.setToolTipText("Quién está en el aire en Bitácora 26, avisos de los clústeres DX y próximas actividades");
+        menuCluster.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override public void mousePressed(java.awt.event.MouseEvent e) {
+                if (!SwingUtilities.isLeftMouseButton(e)) return;
+                SwingUtilities.invokeLater(() -> {
+                    MenuSelectionManager.defaultManager().clearSelectedPath();
+                    cluster.abrirVentanaCluster();
+                });
+            }
+        });
+        barraMenu.add(menuCluster);
 
         barraMenu.add(Utilidades.crearMenu(this));   // canales de CB, bandas, código Q, alfabeto, dipolo, hora, unidades
 
