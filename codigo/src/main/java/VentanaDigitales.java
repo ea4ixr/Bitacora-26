@@ -1691,6 +1691,7 @@ class VentanaDigitales extends JFrame {
             if (!quien.isEmpty() && !quien.equals(miIndicativo()) && dirigidoAMi(x.mensaje())) {
                 Llamada ll = llamadas.computeIfAbsent(quien, k -> new Llamada(fl));
                 ll.fl = fl;
+                if (ll.estado == 2 && empiezaContacto(x.mensaje())) ll.estado = 0;      // 2.64: estaba HECHO y me llama otra vez (en otra banda, por ejemplo)
                 llamadas.remove(quien); llamadas.put(quien, ll);   // la última, abajo
             }
             etiquetas.add(new Cascada.Etiqueta(x.frecuencia(), x.mensaje().startsWith("CQ") ? "CQ " + quien : quien));
@@ -2098,8 +2099,16 @@ class VentanaDigitales extends JFrame {
         if (quien.isEmpty()) { lblEstado.setText("  En ese mensaje no hay un indicativo al que llamar."); return; }
         if (quien.equals(miIndicativo())) { lblEstado.setText("  Ese mensaje es tuyo."); return; }
         accionUsuario();
-        if (!quien.equals(dxIndicativo)) nuevoContacto();
         dxVfo = dosVfo ? fl.vfo : 0;
+        // 2.64 (Javier, 29-dic-2026): la misma estación otra vez (en otra banda, o más tarde) es otro contacto. Si no se empezaba de cero, el segundo no se guardaba
+        String dice = fl.r.mensaje();
+        boolean misma = quien.equals(dxIndicativo), aqui = dondeVa().equals(dxDonde);
+        if (!misma || (qsoGuardado || !aqui) && empiezaContacto(dice)) {
+            boolean detras = misma && qsoGuardado && aqui && !mencionaMiIndicativo(dice);
+            nuevoContacto();
+            trasOtroIgual = detras;
+        }
+        dxDonde = dondeVa();
         if (dxVfo != 0 && (dxVfo == 'B') != enB) cambiarVfo(dxVfo == 'B');      // 2.58: a contestarle por donde suena
         dxIndicativo = quien;
         String g = gridDe(fl.r.mensaje());
@@ -2303,8 +2312,29 @@ class VentanaDigitales extends JFrame {
         return mio.length() >= 3 && w.length >= 2 && limpio(w[0]).equals(mio);
     }
 
+    /** 2.64: ¿con ese mensaje empieza un contacto? Un CQ, su locator o su informe, sí. Su R-informe, RR73 o 73 son del que ya se estaba haciendo. */
+    private boolean empiezaContacto(String msg) {
+        if (!mencionaMiIndicativo(msg)) return true;
+        java.util.regex.Matcher m = COMPUESTO.matcher(msg);
+        if (m.matches()) return m.group(2).equals(miIndicativo());      // del FOX: su informe, sí; su RR73, no
+        String[] w = msg.split(" ");
+        for (int i = 2; i < w.length; i++) if (w[i].matches("R|RRR|RR73|73|R[+-][0-9]{2}")) return false;
+        return true;
+    }
+
+    /** 2.64: banda y modo en los que va el contacto con la estación elegida (con los dos VFO, los del suyo), y los que tenía al empezarlo. */
+    private String dondeVa() {
+        long hz = dosVfo && dxVfo != 0 ? hzDe(dxVfo) : 0;
+        String b = hz > 0 ? app.bandaPorFrecuencia(hz) : null;
+        return (b != null ? b : bandaActual()) + " " + motor.modo();
+    }
+    private String dxDonde = "";
+    /** 2.64: se llama otra vez a la del contacto de antes, en la misma banda, y aún no ha contestado: si llega un RR73 o un 73 suyo, todavía es el final del de antes. */
+    private boolean trasOtroIgual;
+
     /** Empieza un contacto nuevo: se olvida lo del anterior. */
     private void nuevoContacto() {
+        trasOtroIgual = false;
         houndIntentosR = 0;
         houndHzLlamada = 0;
         qsoInicio = 0;
@@ -2410,6 +2440,10 @@ class VentanaDigitales extends JFrame {
                 continue;
             }
             if (!de.equals(dxIndicativo)) continue;
+            if (trasOtroIgual) {      // 2.64: lo primero que dice desde que se le llama otra vez. Si es el final del de antes, ese ya está en el LOG: no se guarda dos veces
+                trasOtroIgual = false;
+                if (!empiezaContacto(msg) && (qsoInicio == 0 || msg.endsWith(" RR73") || msg.endsWith(" RRR") || msg.endsWith(" 73"))) { qsoGuardado = true; pintarTodoVerde(); }
+            }
             if (qsoInicio == 0) qsoInicio = inicio;
             if (!chkAuto.isSelected()) continue;
             int paso = pasoSiguiente(msg);
@@ -2789,6 +2823,16 @@ class VentanaDigitales extends JFrame {
         if (motivo != null) { btnTx.setSelected(false); txActivo = false; lblEstado.setText("  " + motivo); return; }
         if (!confirmar()) { btnTx.setSelected(false); txActivo = false; return; }
         if (FOX.equals(actividad())) foxTextoPlan = "";
+        // 2.64: el anterior con esta estación ya está en el LOG (o se empezó en otra banda), y se le llama o se le contesta de nuevo sin volver a elegirla: es otro contacto
+        else if (!txActivo && !dxIndicativo.isEmpty() && selIndex() < (HOUND.equals(actividad()) ? 2 : 3) && (qsoGuardado || !dondeVa().equals(dxDonde))) {
+            String suyo = selIndex() == 2 ? rstRecibido : "";      // Tx3: su informe acaba de llegar
+            boolean detras = selIndex() == 0 && qsoGuardado && dondeVa().equals(dxDonde);
+            nuevoContacto();
+            trasOtroIgual = detras;
+            rstRecibido = suyo;
+            dxDonde = dondeVa();
+            for (JLabel l : pasos) { l.setBackground(new Color(40, 52, 72)); l.setForeground(GRIS); }
+        }
         txActivo = true;
         cqSeguidos = 0;
         btnTx.setSelected(true);
