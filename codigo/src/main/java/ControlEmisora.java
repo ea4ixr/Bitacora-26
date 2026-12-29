@@ -3394,6 +3394,7 @@ public class ControlEmisora {
         JToggleButton bk = panelEs891 ? null : botonFuncionPorTexto.get("BK-IN");
         boolean ponerBk = bk != null && !bk.isSelected();
         ordenDirecta("Mensaje de voz CH " + n, (ponerBk ? "BI1;" : "") + "PB0" + n + ";");
+        if (ponerBk) bkInQueda(true);
         long desde = System.currentTimeMillis();
         boolean[] visto = {false};
         ch[n - 1].putClientProperty(BotonEmisoraUI.EN_USO, Boolean.TRUE);
@@ -3407,7 +3408,7 @@ public class ControlEmisora {
             if (mudo && mensajeSonando == n) avisoCtrl("No transmite el mensaje CH " + n + (panelEs891 ? ": ¿está grabado, y PB encendido? Mira «VOZ ?»" : ": ¿está grabado? Mira «VOZ ?»"));
             if (mensajeSonando == n) mensajeSonando = 0;
             vigila.stop();
-            if (ponerBk && app.catConectado) ordenDirecta("BK-IN, como estaba", "BI0;");
+            if (ponerBk && app.catConectado) { ordenDirecta("BK-IN, como estaba", "BI0;"); bkInQueda(false); }
             ch[n - 1].putClientProperty(BotonEmisoraUI.EN_USO, null);
             ch[n - 1].repaint();
         });
@@ -4897,7 +4898,15 @@ public class ControlEmisora {
         JToggleButton bk = panelEs891 || canalesDeVoz() == 4 ? null : botonFuncionPorTexto.get("BK-IN");
         if (bk == null || bk.isSelected()) return () -> { };
         ordenDirecta("BK-IN, para que transmita el mensaje", "BI1;");
-        return () -> { if (app.catConectado) ordenDirecta("BK-IN, como estaba", "BI0;"); };
+        bkInQueda(true);
+        return () -> { if (app.catConectado) { ordenDirecta("BK-IN, como estaba", "BI0;"); bkInQueda(false); } };
+    }
+    /** 2.65: el botón BK-IN queda ya como se ha mandado. Si no, hasta que se volvía a leer (varios segundos), al llamar otra vez se creía encendido y el mensaje no salía al aire. */
+    private void bkInQueda(boolean si) {
+        JToggleButton bk = botonFuncionPorTexto.get("BK-IN");
+        if (bk == null) return;
+        bk.putClientProperty("usadoMs", System.currentTimeMillis());   // lo que ya venía de camino es de antes
+        ponerDesdeEmisora(() -> bk.setSelected(si));
     }
     boolean mandarMensajeCq(int n) {
         if (porQueNoSePuedeLlamar() != null) return false;
