@@ -283,14 +283,14 @@ final class MenusFtx1 {
         f(21, "070201", "INTERVAL TIME", "Baliza automática: cada cuánto", l(1, "30 s/1 min/2 min/3 min/5 min/10 min/15 min/20 min/30 min/60 min"), "");
         f(21, "070202", "PROPORTIONAL PATHING", "Alternar los repetidores digitales", l(1, "no/sí"), "");
         f(21, "070203", "DECAY", "Parado, mandar cada vez menos", l(1, "no/sí"), "");
-        f(21, "070204", "AUTO LOW SPEED", "Baliza automática: parado, por debajo de", "N,2,1,99,1", "");
+        f(21, "070204", "AUTO LOW SPEED", "Baliza: parado, por debajo de", "N,2,1,99,1", "");
         f(21, "070205", "BEACON DELAY", "Esperar si la frecuencia está ocupada", "N,3,5,180,1,s", "");
         f(21, "070301", "LOW SPEED", "SmartBeaconing: velocidad baja", "N,2,2,30,1", "");
         f(21, "070302", "HIGH SPEED", "SmartBeaconing: velocidad alta", "N,2,3,90,1", "");
         f(21, "070303", "SLOW RATE", "SmartBeaconing: cada cuánto, despacio", "N,3,1,100,1,min", "");
         f(21, "070304", "FAST RATE", "SmartBeaconing: cada cuánto, deprisa", "N,3,10,180,1,s", "");
         f(21, "070305", "TURN ANGLE", "SmartBeaconing: giro que cuenta", "N,2,5,90,1,°", "");
-        f(21, "070306", "TURN SLOPE", "SmartBeaconing: giro según la velocidad", "N,3,1,255,1", "");
+        f(21, "070306", "TURN SLOPE", "SmartBeaconing: giro según velocidad", "N,3,1,255,1", "");
         f(21, "070307", "TURN TIME", "SmartBeaconing: tiempo entre giros", "N,3,5,180,1,s", "");
         f(21, "070401", "STATUS TEXT SELECT", "Texto que acompaña a la baliza", l(1, "ninguno/texto 1/texto 2/texto 3/texto 4/texto 5"), "");
         f(21, "070402", "STATUS TEXT TX RATE", "Mandar el texto", l(1, "siempre/1 de cada 2/1 de cada 3/1 de cada 4/1 de cada 5/1 de cada 6/1 de cada 7/1 de cada 8"), "");

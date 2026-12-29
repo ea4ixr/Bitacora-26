@@ -7241,6 +7241,7 @@ public class ControlEmisora {
             ultimoCatVisto = app.catConectado;
             if (!reconectandoCat) rehacerPestanasEmisora();   // las pestañas de emisora solo con el CAT conectado
             for (JComponent c : controlesSoloCat) c.setEnabled(app.catConectado);
+            if (panelFtx1) refrescarFmFtx1();   // 2.65: el repetidor y el subtono, solo en FM
             todoModo.habilitar(app.catConectado);
             if (!app.catConectado) {
                 lblCtrlEstado.setText(" ");
