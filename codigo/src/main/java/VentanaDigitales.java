@@ -386,8 +386,7 @@ class VentanaDigitales extends JFrame {
     private String dxIndicativo = "", dxGrid = "";
     private int dxSnr = -99, dxFrecuencia = 0;
     // lo que se sabe del LOG
-    private final Set<String> trabajados = new HashSet<>(), trabajadosBanda = new HashSet<>(), paisesBanda = new HashSet<>(), gridsBanda = new HashSet<>(),
-            paises = new HashSet<>(), grids = new HashSet<>();
+    private final Set<String> trabajados = new HashSet<>(), trabajadosBanda = new HashSet<>();
     private final Map<String, String[]> datosLog = new HashMap<>();
     /** Lo trabajado según el LOG, para los colores: "DXCC:EA", "DXCC:EA|40m", "DXCC:EA#FT8"... */
     private final Set<String> hecho = new HashSet<>();
@@ -896,9 +895,9 @@ class VentanaDigitales extends JFrame {
         t.setFont(MONO);
         t.getTableHeader().setFont(f(Font.BOLD, 12));
         t.getTableHeader().setReorderingAllowed(false);
-        int[] an = {74, 34, 40, 42, 170, 100, 104, 62};
+        int[] an = {74, 34, 40, 42, 170, 96, 118, 62}, menos = {6, 6, 6, 6, 6, 2, 20, 6};      // 2.66: en la de los avisos cabe «PAÍS NUEVO 160m»
         t.setAutoResizeMode(JTable.AUTO_RESIZE_SUBSEQUENT_COLUMNS);
-        for (int i = 0; i < an.length; i++) { t.getColumnModel().getColumn(i).setPreferredWidth(an[i]); t.getColumnModel().getColumn(i).setMinWidth(an[i] - 6); }
+        for (int i = 0; i < an.length; i++) { t.getColumnModel().getColumn(i).setPreferredWidth(an[i]); t.getColumnModel().getColumn(i).setMinWidth(an[i] - menos[i]); }
         t.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
             @Override public Component getTableCellRendererComponent(JTable tb, Object v, boolean s, boolean fo, int r, int vista) {
                 JLabel l = (JLabel) super.getTableCellRendererComponent(tb, v, false, false, r, vista);
@@ -1775,6 +1774,15 @@ class VentanaDigitales extends JFrame {
         return "";
     }
 
+    /**
+     * 2.66: con qué se apunta en «hecho» el país de un indicativo: la entidad DXCC (Canarias, Cerdeña, Hawái… son países aparte), la misma
+     * para el aviso y para el color. Sale de cty.dat si está descargado y, si no, de la lista de prefijos de Bitácora 26. null = no se sabe.
+     */
+    private static String clavePais(String indicativo, String banda, String[] pais) {
+        DatosDigitales.Entidad e = "CB".equalsIgnoreCase(banda) ? null : DatosDigitales.buscar(indicativo, ColoresDigitales.wae);
+        return e != null ? "DXCC:" + e.prefijo() : pais == null ? null : "PAIS:" + pais[1];
+    }
+
     private String estado(String msg, String quien, String[] pais, String banda) {
         if (!quien.isEmpty() && quien.equals(miIndicativo())) return "TU SEÑAL";   // tu propia transmisión, oída por el audio
         if (mencionaMiIndicativo(msg)) return "TE LLAMA";
@@ -1782,9 +1790,11 @@ class VentanaDigitales extends JFrame {
         boolean avisoPais = LibroGuardiaUI.ConfigApp.getInt("DIGITALES_AVISO_PAIS", 1) == 1;
         boolean avisoGrid = LibroGuardiaUI.ConfigApp.getInt("DIGITALES_AVISO_LOCATOR", 1) == 1;
         boolean avisoTrab = LibroGuardiaUI.ConfigApp.getInt("DIGITALES_AVISO_TRABAJADO", 1) == 1;
-        if (avisoPais && pais != null && !paisesBanda.contains(pais[0] + "|" + banda)) return "PAÍS NUEVO";
+        // 2.66 (Javier, 30-dic-2026): si el país o el locator ya se tiene en otra banda, el aviso lo dice: «PAÍS NUEVO 20m»
+        String cp = clavePais(quien, banda, pais);
+        if (avisoPais && cp != null && !hecho.contains(cp + "|" + banda)) return hecho.contains(cp) ? "PAÍS NUEVO " + banda : "PAÍS NUEVO";
         String g = gridDe(msg);
-        if (avisoGrid && !g.isEmpty() && !gridsBanda.contains(g + "|" + banda)) return "LOCATOR NUEVO";
+        if (avisoGrid && !g.isEmpty() && !hecho.contains("GRID:" + g + "|" + banda)) return hecho.contains("GRID:" + g) ? "LOC. NUEVO " + banda : "LOCATOR NUEVO";
         if (avisoTrab && trabajadosBanda.contains(quien + "|" + banda)) return "YA TRABAJADO";
         if (avisoTrab && trabajados.contains(quien)) return "OTRA BANDA";
         return "";
@@ -1899,28 +1909,26 @@ class VentanaDigitales extends JFrame {
     private void cargarLogSiHaceFalta() {
         if (System.currentTimeMillis() - ultimaCargaLog < 5 * 60_000) return;
         ultimaCargaLog = System.currentTimeMillis();
-        trabajados.clear(); trabajadosBanda.clear(); paisesBanda.clear(); gridsBanda.clear(); paises.clear(); grids.clear(); datosLog.clear();
+        trabajados.clear(); trabajadosBanda.clear(); datosLog.clear();
         hecho.clear();
         try (Connection c = LibroGuardiaUI.DatabaseManager.conectar(); Statement s = c.createStatement();
              ResultSet r = s.executeQuery("SELECT indicativo, banda, grid, nombre, qth, modo FROM qsos ORDER BY id")) {
             while (r.next()) {
                 String ind = r.getString(1) == null ? "" : r.getString(1).trim().toUpperCase();
-                String banda = r.getString(2) == null ? "" : r.getString(2).trim();
+                String banda = r.getString(2) == null ? "" : r.getString(2).trim(), bien = PanelTrabajado.normalizarBanda(banda);
+                if (bien != null) banda = bien;      // 2.66: escrita a mano en el LOG puede poner «20M» o «20»: es 20m
                 String grid = r.getString(3) == null ? "" : r.getString(3).trim().toUpperCase();
                 if (ind.isEmpty()) continue;
                 trabajados.add(ind);
                 trabajadosBanda.add(ind + "|" + banda);
-                String[] p = LibroGuardiaUI.paisDeIndicativo(ind, banda);
-                if (p != null) { paisesBanda.add(p[0] + "|" + banda); paises.add(p[0]); }
-                if (grid.length() >= 4) { gridsBanda.add(grid.substring(0, 4) + "|" + banda); grids.add(grid.substring(0, 4)); }
+                String cp = clavePais(ind, banda, LibroGuardiaUI.paisDeIndicativo(ind, banda));
                 String modo = r.getString(6) == null ? "" : r.getString(6).trim().toUpperCase();
                 apuntar("CALL:" + ind, banda, modo);
                 if (grid.length() >= 4) { apuntar("GRID:" + grid.substring(0, 4), banda, modo); apuntar("CAMPO:" + grid.substring(0, 2), banda, modo); }
-                if (p != null) apuntar("ISO:" + p[0], banda, modo);
+                if (cp != null) apuntar(cp, banda, modo);
                 if (!"CB".equalsIgnoreCase(banda)) {
                     DatosDigitales.Entidad e = DatosDigitales.buscar(ind, ColoresDigitales.wae);
                     if (e != null) {
-                        apuntar("DXCC:" + e.prefijo(), banda, modo);
                         apuntar("CONT:" + e.continente(), banda, modo);
                         apuntar("CQZ:" + e.zonaCq(), banda, modo);
                         apuntar("ITU:" + e.zonaItu(), banda, modo);
@@ -2069,8 +2077,8 @@ class VentanaDigitales extends JFrame {
                         nuevo(c, "CONT:" + e.continente(), b, ColoresDigitales.CONT, ColoresDigitales.CONT_BANDA);
                         nuevo(c, "CQZ:" + e.zonaCq(), b, ColoresDigitales.CQZ, ColoresDigitales.CQZ_BANDA);
                         nuevo(c, "ITU:" + e.zonaItu(), b, ColoresDigitales.ITU, ColoresDigitales.ITU_BANDA);
-                    } else if (fl.iso != null) {   // sin cty.dat: el país sale de la lista de prefijos de Bitácora 26
-                        nuevo(c, "ISO:" + fl.iso, b, ColoresDigitales.DXCC, ColoresDigitales.DXCC_BANDA);
+                    } else if (!fl.pais.isEmpty()) {   // sin cty.dat: el país sale de la lista de prefijos de Bitácora 26
+                        nuevo(c, "PAIS:" + fl.pais, b, ColoresDigitales.DXCC, ColoresDigitales.DXCC_BANDA);
                     }
                 }
             }
@@ -3231,8 +3239,8 @@ class VentanaDigitales extends JFrame {
         ColoresDigitales.Apartado colores = new ColoresDigitales.Apartado(d, releer);
         JComponent cColores = caja("COLORES", colores.componente);
         // AVISOS de la columna de la derecha de la lista
-        JCheckBox cPais = chk("País nuevo en esta banda, en rosa", "DIGITALES_AVISO_PAIS");
-        JCheckBox cGrid = chk("Locator nuevo en esta banda, en rosa", "DIGITALES_AVISO_LOCATOR");
+        JCheckBox cPais = chk("País nuevo, o nuevo en esta banda, en rosa", "DIGITALES_AVISO_PAIS");
+        JCheckBox cGrid = chk("Locator nuevo, o nuevo en esta banda, en rosa", "DIGITALES_AVISO_LOCATOR");
         JCheckBox cTrab = chk("Ya trabajado, en gris", "DIGITALES_AVISO_TRABAJADO");
         JCheckBox cSon = chk("Sonido cuando alguien me llama", "DIGITALES_SONIDO_LLAMADA");
         JComponent avisos = caja("AVISOS (columna de la derecha de la lista)", columna(cPais, cGrid, cTrab, cSon,
