@@ -1,5 +1,6 @@
 import javax.swing.*;
 import java.awt.*;
+import java.awt.geom.RoundRectangle2D;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -12,7 +13,7 @@ import java.util.Map;
 class BannerTrabajado extends JWindow {
 
     private static final boolean PEQ = LibroGuardiaUI.PANTALLA_PEQUENA;
-    private static final int FILAS = PEQ ? 8 : 12, X = 12, Y = 10, HUECO = 16;
+    private static final int FILAS = PEQ ? 8 : 12, X = PEQ ? 14 : 16, Y = PEQ ? 11 : 13, HUECO = 16, ARCO = PEQ ? 24 : 30;
     private static final Font TITULO = new Font("Arial", Font.BOLD, PEQ ? 13 : 15), NEGRITA = new Font("Arial", Font.BOLD, PEQ ? 11 : 13),
             NORMAL = new Font("Arial", Font.PLAIN, PEQ ? 11 : 13), PEQUE = new Font("Arial", Font.PLAIN, PEQ ? 10 : 11);
 
@@ -20,6 +21,8 @@ class BannerTrabajado extends JWindow {
     private String titulo = "", resumen = "", horaDe = "", mas = "", total = "";
     private final List<String[]> filas = new ArrayList<>();      // fecha, hora, modo, veces
     private final Lienzo lienzo = new Lienzo();
+    /** Esquinas redondeadas: hace falta que se pueda ver lo de detrás (en Windows 10 y 11, siempre); si no, sale cuadrado. */
+    private boolean redondo = false;
 
     BannerTrabajado(Window duena) {
         super(duena);
@@ -28,6 +31,13 @@ class BannerTrabajado extends JWindow {
         EstiloB26.noTocar(lienzo);
         setContentPane(lienzo);
         getRootPane().setBorder(BorderFactory.createEmptyBorder());      // solo su línea ámbar, sin el marco de las ventanas
+        try {
+            if (getGraphicsConfiguration().getDevice().isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT)) {
+                setBackground(new Color(0, 0, 0, 0));
+                getRootPane().setOpaque(false);
+                redondo = true;
+            }
+        } catch (Exception e) { System.err.println("[Banner] sale cuadrado: " + e); }
     }
 
     private static String contactos(int n) { return n + (n == 1 ? " contacto" : " contactos"); }
@@ -99,10 +109,22 @@ class BannerTrabajado extends JWindow {
             Graphics2D g = (Graphics2D) g0.create();
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
             int w = getWidth(), h = getHeight();
-            g.setColor(EstiloB26.CAMPO);
-            g.fillRect(0, 0, w, h);
-            g.setColor(EstiloB26.AMBAR);
-            g.drawRect(0, 0, w - 1, h - 1);
+            if (redondo) {
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+                Shape forma = new RoundRectangle2D.Float(0.75f, 0.75f, w - 1.5f, h - 1.5f, ARCO, ARCO);
+                g.setColor(EstiloB26.CAMPO);
+                g.fill(forma);
+                g.setColor(EstiloB26.AMBAR);
+                g.setStroke(new BasicStroke(1.5f));
+                g.draw(forma);
+                g.setStroke(new BasicStroke(1f));
+            } else {
+                g.setColor(EstiloB26.CAMPO);
+                g.fillRect(0, 0, w, h);
+                g.setColor(EstiloB26.AMBAR);
+                g.drawRect(0, 0, w - 1, h - 1);
+            }
             int y = Y;
             y = linea(g, titulo, TITULO, EstiloB26.AMBAR, X, y) + 2;
             y = linea(g, resumen, NEGRITA, EstiloB26.TEXTO, X, y) + 6;
