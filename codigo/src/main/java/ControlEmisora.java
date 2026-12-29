@@ -3713,6 +3713,10 @@ public class ControlEmisora {
             {150, 10}, {172, 11}, {190, 12}, {220, 13}, {240, 14}, {255, 15}};   // S0..S9 y de 10 en 10 dB (tabla de Hamlib, FT-891)
     static double senalYaesu(int v) { return tabla(SM_YAESU, v); }
     private static final double[][] PO_YAESU = {{0, 0}, {10, .8}, {50, 8}, {100, 26}, {150, 54}, {200, 92}, {250, 140}};
+    /** 2.66: la potencia de la FTX-1 con el SPA-1, medida con una de verdad (29-dic-2026, en FM): a 5 W contesta 57; a 51 W, 138; y a 100 W, 190. Lo de en medio, de la tabla de Hamlib. */
+    private static final double[][] PO_FTX1 = {{0, 0}, {20, .6}, {40, 2.5}, {57, 5}, {72, 10}, {95, 20}, {125, 40}, {138, 51}, {190, 100}, {235, 150}, {255, 175}};
+    /** RM5 (0-255) → vatios. En la FTX-1 sin el SPA-1 (cabeza 1) la misma escala vale diez veces menos: la de su pantalla llega a 15 W, no a 150 (manual, y así lo hace Hamlib). */
+    static double vatios(String modelo, int cabeza, int v) { return !modelo.contains("FTX-1") ? tabla(PO_YAESU, v) : cabeza == 1 ? tabla(PO_FTX1, v) / 10 : tabla(PO_FTX1, v); }
     private static final double[][] ROE_YAESU = {{12, 1}, {39, 1.35}, {65, 1.5}, {89, 2}, {242, 5}, {255, 5.1}};
     private static final double[][] COMP_YAESU = {{0, 0}, {40, 2.5}, {60, 5}, {85, 7.5}, {135, 10}, {150, 12.5}, {175, 15}, {195, 17.5}, {220, 20}};
 
@@ -3770,7 +3774,7 @@ public class ControlEmisora {
         if (emisoraTransmitiendo) switch (cual) {
             case 3 -> m.compDb(tabla(COMP_YAESU, v));
             case 4 -> m.alc(v / 255.0);
-            case 5 -> m.potenciaW(tabla(PO_YAESU, v));
+            case 5 -> m.potenciaW(vatios(emisoraActiva().modelo, ftx1Cabeza, v));
             case 6 -> m.roe(tabla(ROE_YAESU, v));
             default -> { }
         }
