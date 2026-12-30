@@ -50,6 +50,7 @@ Es un donativo voluntario, de una sola vez. No es una suscripción ni da derecho
 
 ### Cascada (waterfall)
 - Muestra el espectro en cascada con un receptor **RTL-SDR**.
+- También sin conectar la emisora: se ve la banda, se pincha en una señal y se oye. En *Mi Estación → RTL-SDR* se comprueba si está enchufado y si funciona.
 
 ### Satélites
 - Todo en una ventana, con su botón: los pases, las imágenes y las fotos del tiempo.
