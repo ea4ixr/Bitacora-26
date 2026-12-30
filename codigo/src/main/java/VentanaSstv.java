@@ -144,8 +144,8 @@ final class VentanaSstv extends JPanel {
         filaRtl.setOpaque(false);
         bRtl.setFont(VentanaDigitales.f(Font.BOLD, 12));
         bRtl.setMargin(new Insets(2, 6, 2, 6));
-        bRtl.setToolTipText("Ganancia y corrección del RTL-SDR, y corriente para el amplificador de la antena");
-        bRtl.addActionListener(e -> EscuchaRtl.ajustes(this));
+        bRtl.setToolTipText("Del RTL-SDR: si está enchufado, si funciona, el programa que lo maneja y sus ajustes");
+        bRtl.addActionListener(e -> VentanaRtl.abrir(app, this));
         filaRtl.add(chkAltavoz, BorderLayout.CENTER);
         filaRtl.add(bRtl, BorderLayout.EAST);
         filaRtl.setVisible(false);
@@ -246,14 +246,14 @@ final class VentanaSstv extends JPanel {
     // ------------------------------------------------------------------ 2.69: con el RTL-SDR
     boolean conRtl() { return EL_RTL.equals(cbEntrada.getSelectedItem()); }
     /** El RTL-SDR, si está recibiendo para esta: en Satélites, a un satélite; en DIGITALES, una frecuencia fija. */
-    private EscuchaRtl suyo() { EscuchaRtl e = EscuchaRtl.actual(); return e != null && e.audio != null && (e.sat != null) == (sat != null) ? e : null; }
+    private EscuchaRtl suyo() { EscuchaRtl e = EscuchaRtl.actual(); return e != null && e.audio != null && (sat != null ? e.sat != null : EscuchaRtl.SSTV.equals(e.para)) ? e : null; }
     private String porQueRtl = "";
     /** El que ya esté en marcha (lo ha abierto la ventana de los satélites) o, si no, en la última frecuencia. */
     private MotorDigitales.Fuente abrirRtl() throws Exception {
         EscuchaRtl e = suyo();
         porQueRtl = "";
         if (e == null) {
-            String no = EscuchaRtl.actual() != null ? "El RTL-SDR está recibiendo a " + EscuchaRtl.actual().sat.nombre() + " en la ventana Satélites." : EscuchaRtl.pega(app);
+            String no = EscuchaRtl.actual() != null && EscuchaRtl.actual().sat != null ? "El RTL-SDR está recibiendo a " + EscuchaRtl.actual().sat.nombre() + " en la ventana Satélites." : EscuchaRtl.pega(app);
             if (no != null) { porQueRtl = no; throw new Exception(no); }
             long hz = Long.parseLong(LibroGuardiaUI.ConfigApp.get(C_RTL_HZ, "14230000"));
             e = fija(hz);

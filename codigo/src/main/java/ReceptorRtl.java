@@ -24,6 +24,8 @@ final class ReceptorRtl {
         void muestras(float[] iq, int n);
         /** «mal»: se ha parado y no sigue. */
         void estado(String texto, boolean mal);
+        /** 2.72: todo lo que recoge de una vez (CAPTURA muestras por segundo, «n» desde «desde»), con frecuencia() en el centro: para buscar. */
+        default void crudo(float[] i, float[] q, int desde, int n) { }
     }
 
     private static ReceptorRtl actual;
@@ -110,6 +112,13 @@ final class ReceptorRtl {
         }
         return null;
     }
+    /** 2.72: el aviso cuando Windows no tiene puesto el driver del RTL-SDR (el error -12 de libusb). */
+    static final String SIN_DRIVER = "A Windows le falta el driver del RTL-SDR";
+    private static String porQue(String t) {
+        return t.contains("no supported devices") ? "No encuentro el RTL-SDR: ¿está enchufado?"
+                : t.contains("usb_open error -12") ? SIN_DRIVER
+                : t.contains("usb_claim_interface") || t.contains("usb_open error") || t.contains("busy") ? "El RTL-SDR lo está usando otro programa: ciérralo y vuelve a probar" : "No se ha podido abrir el RTL-SDR";
+    }
     private void mal(String t) { if (activo) { activo = false; System.out.println("[RTL-SDR] " + t); oyente.estado(t, true); } }
 
     private void bucle() {
@@ -123,7 +132,7 @@ final class ReceptorRtl {
             String t = "";
             for (int vez = 0; vez < 4 && activo && s == null; vez++) {      // recién cerrado (la cascada, el satélite de antes), el RTL-SDR tarda un poco en soltarse
                 if (vez > 0) {
-                    boolean ocupado = t.contains("usb_claim_interface") || t.contains("usb_open error") || t.contains("busy");
+                    boolean ocupado = !t.contains("usb_open error -12") && (t.contains("usb_claim_interface") || t.contains("usb_open error") || t.contains("busy"));
                     if (!ocupado) break;
                     Thread.sleep(1000);
                 }
@@ -139,8 +148,7 @@ final class ReceptorRtl {
                 if (s == null && !prueba) try { t = Files.readString(registro.toPath(), StandardCharsets.ISO_8859_1).toLowerCase(); } catch (IOException sinRegistro) { t = ""; }
             }
             if (s == null) {
-                mal(t.contains("no supported devices") ? "No encuentro el RTL-SDR: ¿está enchufado?"
-                        : t.contains("usb_claim_interface") || t.contains("usb_open error") || t.contains("busy") ? "El RTL-SDR lo está usando otro programa: ciérralo y vuelve a probar" : "No se ha podido abrir el RTL-SDR");
+                mal(porQue(t));
                 return;
             }
             s.setSoTimeout(6000);
@@ -205,6 +213,7 @@ final class ReceptorRtl {
                 xq[T + i] = (a * s[k] + q * c[k]) * 0.5f;
             }
             nivel = Math.sqrt(cuadrados / (2.0 * N)) / 255;
+            oyente.crudo(xi, xq, T, N);
             saturado = topes / (double) N;
             // filtrar, quedarse con una de cada cuatro y poner en el centro la frecuencia de ahora
             double paso = -2 * Math.PI * (hz - (centro - FUERA)) / FS, cr = Math.cos(paso), ci = Math.sin(paso), r = Math.cos(fase), g = Math.sin(fase);

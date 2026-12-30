@@ -6,10 +6,15 @@ import java.util.concurrent.*;
 /**
  * 2.69: pasa a sonido lo que llega del RTL-SDR (FM, USB o LSB): a 12.000 muestras por segundo, como cualquier otra entrada de DIGITALES, y, si se quiere, por los altavoces.
  * En FM busca la señal un poco alrededor: los RTL-SDR baratos, en 435 MHz, pueden ir corridos 20 kHz.
+ * 2.72: para la cascada sin emisora, también AM y CW (la señal del centro suena a 700 Hz), y la radio comercial (FM ancha) para probar el RTL-SDR.
  */
 final class AudioRtl implements MotorDigitales.Fuente {
     private static final int FS = ReceptorRtl.FS / 6;      // 48 kHz
-    private final boolean fm;
+    /** 2.72: CW con su filtro estrecho; «CW», en los satélites, sigue siendo USB. */
+    static final String CW = "CW700", RADIO = "WFM";
+    /** 2.72: por dónde suena; «» = por donde diga Windows. */
+    static final String C_SALIDA = "RTL_SALIDA";
+    private final boolean fm, am, cw, ancha;
     private final int lado;
     private final BlockingQueue<float[]> cola = new ArrayBlockingQueue<>(400);
     private float[] resto;
@@ -33,10 +38,14 @@ final class AudioRtl implements MotorDigitales.Fuente {
 
     AudioRtl(String modo) {
         fm = modo.equals("FM");
+        am = modo.equals("AM");
+        cw = modo.equals(CW);
+        ancha = modo.equals(RADIO);
         lado = modo.equals("LSB") ? -1 : 1;
-        // en banda lateral, solo su lado: de 200 a 2900 Hz; en FM, 7,5 kHz a cada lado
-        float[] h = ReceptorRtl.pasoBajo(T2, (fm ? 7_500.0 : 1_350.0) / FS);
-        double w = fm ? 0 : lado * 2 * Math.PI * 1_550 / FS;
+        // en banda lateral, solo su lado: de 200 a 2900 Hz; en FM, 7,5 kHz a cada lado; en AM, 4,5; en CW, 300 Hz alrededor del tono
+        float[] h = ReceptorRtl.pasoBajo(T2, (fm ? 7_500.0 : am ? 4_500.0 : cw ? 300.0 : 1_350.0) / FS);
+        double w = fm || am ? 0 : lado * 2 * Math.PI * (cw ? 700 : 1_550) / FS;
+        if (cw) corrido = -700;      // la señal que está en el centro tiene que sonar a 700 Hz
         for (int k = 0; k < T2; k++) { hr[k] = (float) (h[k] * Math.cos(w * (k - T2 / 2))); hi[k] = (float) (h[k] * Math.sin(w * (k - T2 / 2))); }
     }
 
@@ -44,11 +53,16 @@ final class AudioRtl implements MotorDigitales.Fuente {
     double senal() { return senal; }
     /** Lo que está corrida respecto a donde debería, en hercios (solo en FM). */
     double corrido() { return corrido; }
-    void altavoz(boolean si) { altavoz = si; }
+    void altavoz(boolean si) { altavoz = si; sinAltavoces = false; }
+    boolean altavoz() { return altavoz; }
+    /** 2.72: se ha querido oír y no se han podido abrir los altavoces. */
+    boolean sinAltavoces() { return sinAltavoces; }
+    private volatile boolean sinAltavoces = false;
 
     /** En el hilo del receptor: «n» parejas a 288 kHz. */
     void muestras(float[] iq, int n) {
         if (cerrado) return;
+        if (ancha) { radio(iq, n); return; }
         double paso = -2 * Math.PI * corrido / ReceptorRtl.FS, cr = Math.cos(paso), ci = Math.sin(paso), r = Math.cos(fase), g = Math.sin(fase);
         for (int i = 0; i < n; i++) {
             float a = iq[2 * i], q = iq[2 * i + 1];
@@ -82,6 +96,11 @@ final class AudioRtl implements MotorDigitales.Fuente {
                 pq = q;
                 media += (d - media) * 0.0002;
                 v = (float) Math.max(-30_000, Math.min(30_000, d * 3));
+            } else if (am) {      // lo que sube y baja la portadora
+                for (int k = 0; k < T2; k++) { a += hr[k] * bi[p + k]; q += hr[k] * bq[p + k]; }
+                double e = Math.sqrt(a * a + q * q);
+                media += (e - media) * (e > media ? 0.002 : 0.0002);
+                v = (float) Math.max(-30_000, Math.min(30_000, (e - media) / Math.max(media, 1e-7) * 9_000));
             } else {
                 for (int k = 0; k < T2; k++) a += hr[k] * bi[p + k] + hi[k] * bq[p + k];      // la parte real de lo que deja pasar
                 double x = Math.abs(a);
@@ -111,6 +130,34 @@ final class AudioRtl implements MotorDigitales.Fuente {
         sonar(alto);
     }
 
+    // ---- 2.72: la radio comercial (88-108 MHz): solo para oír si el RTL-SDR funciona
+    private float[] hRadio;
+    private void radio(float[] iq, int n) {
+        if (hRadio == null) hRadio = ReceptorRtl.pasoBajo(T1, 15_000.0 / ReceptorRtl.FS);
+        for (int i = 0; i < n; i++) {
+            float a = iq[2 * i], q = iq[2 * i + 1];
+            ai[T1 + na++] = (float) (Math.atan2(q * pi - a * pq, a * pi + q * pq) * ReceptorRtl.FS / (2 * Math.PI * 75_000));      // de -1 a 1
+            pi = a;
+            pq = q;
+        }
+        int m = na / 6;
+        byte[] alto = altavoz ? new byte[2 * m] : null;
+        float[] o = new float[m / 4];
+        for (int i = 0; i < m; i++) {
+            float v = 0;
+            int p = 6 * i + 1;
+            for (int k = 0; k < T1; k++) v += hRadio[k] * ai[p + k];
+            grave += (v - grave) * 0.34f;      // en la radio los agudos llegan realzados
+            int e = (int) Math.max(-32_000, Math.min(32_000, grave * 16_000));
+            if (i / 4 < o.length && i % 4 == 0) o[i / 4] = e;
+            if (alto != null) { alto[2 * i] = (byte) e; alto[2 * i + 1] = (byte) (e >> 8); }
+        }
+        System.arraycopy(ai, 6 * m, ai, 0, T1 + na - 6 * m);
+        na -= 6 * m;
+        if (!cola.offer(o)) { cola.poll(); cola.offer(o); }
+        sonar(alto);
+    }
+
     /** En FM: cada medio segundo mira dónde está la señal, hasta 25 kHz a cada lado, y se pone encima. Con la señal ya centrada, solo se retoca. */
     private void buscar(float[] iq, int n) {
         for (int i = 0; i < n; i++) {
@@ -124,7 +171,7 @@ final class AudioRtl implements MotorDigitales.Fuente {
             if (++sumadas < 70) continue;
             sumadas = 0;
             double hz = ReceptorRtl.FS / 2048.0;
-            int ancho = (int) Math.round((fm ? 11_000 : 2_700) / hz), tope = (int) (25_000 / hz), centro = fm ? 0 : (int) Math.round(lado * 1_550 / hz);
+            int ancho = (int) Math.round((fm ? 11_000 : am ? 9_000 : cw ? 600 : 2_700) / hz), tope = (int) (25_000 / hz), centro = fm || am || cw ? 0 : (int) Math.round(lado * 1_550 / hz);
             // el ruido de fondo: lo que hay entre 40 y 90 kHz a los lados, sin contar otras señales
             double[] f = new double[2 * (int) (50_000 / hz)];
             for (int k = 0, a = (int) (40_000 / hz); k < f.length / 2; k++) { f[2 * k] = suma[a + k]; f[2 * k + 1] = suma[2048 - a - k]; }
@@ -153,18 +200,30 @@ final class AudioRtl implements MotorDigitales.Fuente {
         }
     }
 
+    /** 2.72: se han elegido otros altavoces. */
+    void otrosAltavoces() { cambian = true; if (sinAltavoces) altavoz(true); }
+    private volatile boolean cambian = false;
     private void sonar(byte[] b) {
         try {
+            if (cambian) { cambian = false; if (linea != null) linea.close(); linea = null; }
             if (b == null) { if (linea != null) { linea.close(); linea = null; } return; }
             if (linea == null) {
                 AudioFormat f = new AudioFormat(FS, 16, 1, true, false);
-                SourceDataLine l = AudioSystem.getSourceDataLine(f);
+                SourceDataLine l = altavoces(f);
                 l.open(f, FS);      // medio segundo de margen
                 l.start();
                 linea = l;
             }
             if (linea.available() >= b.length) linea.write(b, 0, b.length);      // si no cabe, se tira: el receptor no espera a nadie
-        } catch (Exception sinAltavoces) { altavoz = false; linea = null; }
+        } catch (Exception e) { altavoz = false; linea = null; sinAltavoces = true; }
+    }
+
+    /** 2.72: los altavoces elegidos en Mi Estación → RTL-SDR; si no están, los de Windows. */
+    private static SourceDataLine altavoces(AudioFormat f) throws LineUnavailableException {
+        String n = LibroGuardiaUI.ConfigApp.get(C_SALIDA, "");
+        if (!n.isBlank()) for (Mixer.Info mi : AudioSystem.getMixerInfo()) if (mi.getName().equals(n))
+            try { return (SourceDataLine) AudioSystem.getMixer(mi).getLine(new DataLine.Info(SourceDataLine.class, f)); } catch (Exception sinEsa) { }
+        return AudioSystem.getSourceDataLine(f);
     }
 
     @Override public int leer(float[] buf) throws Exception {

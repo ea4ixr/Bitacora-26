@@ -2897,7 +2897,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.71";
+    static final String VERSION_APP = "2.72";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -4010,6 +4010,10 @@ public class LibroGuardiaUI extends JFrame {
         JMenuItem itemCascada = new JMenuItem("Cascada");
         itemCascada.addActionListener(e -> cat.abrirDialogoCascada());
         menuEstacion.add(itemCascada);
+        JMenuItem itemRtl = new JMenuItem("RTL-SDR");   // 2.72
+        itemRtl.setToolTipText("Si está enchufado, si funciona, sus ajustes y la cascada sin emisora");
+        itemRtl.addActionListener(e -> VentanaRtl.abrir(this, this));
+        menuEstacion.add(itemRtl);
         JMenuItem itemCompartir = new JMenuItem("Compartir la emisora");   // 2.49
         itemCompartir.setToolTipText("Para usarla a la vez con WSJT-X, JTDX, fldigi…");
         itemCompartir.addActionListener(e -> VentanaCompartir.abrir(this));
@@ -10425,7 +10429,7 @@ public class LibroGuardiaUI extends JFrame {
         cat.btnCascada.setUI(new BotonRedondoUI());   // 2.46 (Javier): con las esquinas redondeadas, como los demás
         cat.btnCascada.setFont(btnOperador.getFont());
         cat.btnCascada.setFocusable(false);
-        cat.btnCascada.setToolTipText("Ver u ocultar la cascada (espectro de la emisora, RTL-SDR o audio). Necesita la emisora conectada (CAT)");
+        cat.btnCascada.setToolTipText("Ver u ocultar la cascada (espectro de la emisora, RTL-SDR o audio). Sin la emisora conectada (CAT), con un RTL-SDR");
         cat.btnCascada.addActionListener(e -> cat.alternarCascada(cat.btnCascada.isSelected()));
         // 2.46 (Javier): el Cluster, con un botón (antes, en el menú); abre su ventana
         JButton btnCluster = new JButton("Cluster");
@@ -13341,11 +13345,59 @@ public class LibroGuardiaUI extends JFrame {
             }
             botonAviso.setVisible(texto != null && (barrido == null || !barrido.seVe()));
             if (texto != null) botonAviso.setText(texto);
+            accionOtro = null;
+            botonOtro.setVisible(false);
+            avisoCentroX = -1;      // 2.72: con otro texto, otro tamaño
             repaint();
+        }
+        /** 2.72: dos botones debajo del aviso (null = sin él). */
+        private final JButton botonOtro = new JButton();
+        private Runnable accionOtro;
+        void setBotonesAviso(String t1, Runnable a1, String t2, Runnable a2) {
+            setBotonAviso(t1, a1);
+            if (t2 == null) return;
+            if (botonOtro.getParent() == null) {
+                botonOtro.setFocusable(false);
+                botonOtro.setFont(new Font("Arial", Font.BOLD, 12));
+                botonOtro.addActionListener(e -> { if (accionOtro != null) accionOtro.run(); });
+                add(botonOtro);
+            }
+            accionOtro = a2;
+            botonOtro.setText(t2);
+            botonOtro.setVisible(botonAviso.isVisible());
+        }
+        /** 2.72: OÍR lo que está sintonizado, con el RTL-SDR y sin emisora. null = sin botón. */
+        private final JToggleButton botonOir = new JToggleButton("OÍR");
+        private java.util.function.Consumer<Boolean> alOir;
+        void setOir(Boolean puesto, java.util.function.Consumer<Boolean> alPulsar) {
+            alOir = alPulsar;
+            if (botonOir.getParent() == null) {
+                if (puesto == null) return;
+                setLayout(null);
+                botonOir.setUI(new BotonRedondoUI());
+                botonOir.setFocusable(false);
+                botonOir.setFont(new Font("Arial", Font.BOLD, 11));
+                botonOir.setMargin(new Insets(1, 8, 1, 8));
+                botonOir.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                botonOir.setToolTipText("Oír por los altavoces la señal de la línea roja");
+                botonOir.addActionListener(e -> { if (alOir != null) alOir.accept(botonOir.isSelected()); });
+                add(botonOir);
+            }
+            if (puesto != null) botonOir.setSelected(puesto);
+            botonOir.setVisible(puesto != null);
+            colocarOir();
+            repaint();
+        }
+        private void colocarOir() {
+            if (!botonOir.isVisible() || botonOir.getParent() == null) return;
+            Dimension d = botonOir.getPreferredSize();
+            Rectangle r = new Rectangle(getWidth() - d.width - 6, 5, d.width, Math.min(d.height, altoEsp() - 8));
+            if (!r.equals(botonOir.getBounds())) botonOir.setBounds(r);
         }
         /** 2.49: el barrido tapa la cascada (o la deja ver otra vez, con su botón si lo tenía). */
         void alTapar() {
             if (botonAviso.getParent() != null) botonAviso.setVisible(accionBotonAviso != null && !barrido.seVe());
+            if (botonOtro.getParent() != null) botonOtro.setVisible(accionOtro != null && !barrido.seVe());
             repaint();
         }
         void setPie(String t) { pie = t == null ? "" : t; }
@@ -13447,6 +13499,7 @@ public class LibroGuardiaUI extends JFrame {
 
         @Override protected void paintComponent(Graphics g0) {
             super.paintComponent(g0);
+            colocarOir();   // 2.72
             Graphics2D g = (Graphics2D) g0.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             int w = anchoUtil(), x0 = 1, y0 = 1;
@@ -13531,6 +13584,7 @@ public class LibroGuardiaUI extends JFrame {
             if (Math.abs(vista) >= 1 && (xc < x0 || xc > x0 + w)) {
                 boolean izq = xc < x0;
                 String t = izq ? "◄ emisora" : "emisora ►";
+                if (botonOir.isVisible()) t = izq ? "◄ tu frecuencia" : "tu frecuencia ►";   // 2.72: no hay emisora
                 g.setFont(new Font("Dialog", Font.BOLD, 11));
                 int tw = g.getFontMetrics().stringWidth(t);
                 int tx = izq ? x0 + 6 : x0 + w - tw - 6;
@@ -13576,8 +13630,10 @@ public class LibroGuardiaUI extends JFrame {
                 int cx = x0 + w / 2, ay = yCas + altoCas / 2 + 16;
                 if (botonAviso.isVisible() && (cx != avisoCentroX || ay != avisoY)) {
                     avisoCentroX = cx; avisoY = ay;
-                    Dimension bd = botonAviso.getPreferredSize();
-                    botonAviso.setBounds(cx - bd.width / 2, ay, bd.width, bd.height);
+                    Dimension bd = botonAviso.getPreferredSize(), od = botonOtro.isVisible() ? botonOtro.getPreferredSize() : new Dimension(-8, 0);
+                    int iz = cx - (bd.width + 8 + od.width) / 2;
+                    botonAviso.setBounds(iz, ay, bd.width, bd.height);
+                    if (botonOtro.isVisible()) botonOtro.setBounds(iz + bd.width + 8, ay, od.width, od.height);
                 }
             }
             g.dispose();

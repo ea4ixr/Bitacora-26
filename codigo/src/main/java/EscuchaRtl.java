@@ -5,6 +5,7 @@ import java.util.function.BiConsumer;
 /**
  * 2.69: lo que se está escuchando con el RTL-SDR, sin emisora: una frecuencia fija o un satélite, corrigiéndola durante el pase.
  * Solo hay uno a la vez, como el propio RTL-SDR. Lo que llega va a quien lo haya pedido: al sonido (voz, balizas, imágenes) o a las fotos del tiempo.
+ * 2.72: también a la cascada principal, sin emisora, y a la prueba de Mi Estación → RTL-SDR: la señal va a los dos sitios, al dibujo y al sonido.
  */
 final class EscuchaRtl {
     static final String C_ALTAVOZ = "RTL_ALTAVOZ";
@@ -16,7 +17,13 @@ final class EscuchaRtl {
     final Orbita.Pase pase;
     final String modo;
     /** El sonido; null con las fotos del tiempo. */
-    final AudioRtl audio;
+    volatile AudioRtl audio;
+    /** 2.72: para quién es. */
+    static final String SATELITE = "SATELITE", SSTV = "SSTV", CASCADA = "CASCADA", PRUEBA = "PRUEBA";
+    final String para;
+    /** 2.72: la señal tal cual (I y Q, ReceptorRtl.FS por segundo) y, si hace falta, todo lo que se recoge de una vez. En el hilo del receptor. */
+    interface Senal { void iq(float[] iq, int n); default void crudo(float[] i, float[] q, int desde, int n) { } }
+    private Senal senalPropia;
     private final Orbita.Sitio sitio;
     private final Runnable alCambiar;
     private final javax.swing.Timer reloj;
@@ -26,30 +33,48 @@ final class EscuchaRtl {
 
     /** Por qué no se puede ahora; null = se puede. */
     static String pega(LibroGuardiaUI app) {
+        if (CascadaRtl.FI.equals(CascadaRtl.donde())) return "El RTL-SDR está puesto en la salida FI de la emisora. Para esto, a su antena: Mi Estación → RTL-SDR.";      // 2.72
         return app.cat != null && app.cat.cascadaConRtl() ? "El RTL-SDR lo está usando la cascada de la emisora: ciérrala primero." : null;
     }
 
-    static EscuchaRtl fija(long hz, String modo, Runnable alCambiar) { return empezar(new EscuchaRtl(null, null, null, null, hz, modo, null, alCambiar)); }
+    static EscuchaRtl fija(long hz, String modo, Runnable alCambiar) { return empezar(new EscuchaRtl(SSTV, null, null, null, null, hz, modo, null, alCambiar)); }
     /** «datos»: quien recibe la señal tal cual (las fotos del tiempo); null = al sonido. */
     static EscuchaRtl satelite(Satelites.Satelite s, Satelites.Canal c, Orbita.Sitio sitio, Orbita.Pase p, long baja, BiConsumer<float[], Integer> datos, Runnable alCambiar) {
-        return empezar(new EscuchaRtl(s, c, sitio, p, baja, c.modoBaja(), datos, alCambiar));
+        return empezar(new EscuchaRtl(SATELITE, s, c, sitio, p, baja, c.modoBaja(), datos, alCambiar));
+    }
+    /** 2.72: la cascada sin emisora y la prueba: la señal va a «s» y, además, se puede oír. */
+    static EscuchaRtl propia(String para, long hz, String modo, Senal s, Runnable alCambiar) {
+        EscuchaRtl e = new EscuchaRtl(para, null, null, null, null, hz, modo, null, alCambiar);
+        e.senalPropia = s;
+        return empezar(e);
+    }
+    /** 2.72: otro modo, sin cortar la señal. */
+    void otroModo(String m) {
+        AudioRtl antes = audio, n = new AudioRtl(m);
+        n.altavoz(antes != null && antes.altavoz());
+        audio = n;
+        if (antes != null) antes.close();
     }
     private static EscuchaRtl empezar(EscuchaRtl e) {
         parar("");
         actual = e;
         e.receptor = ReceptorRtl.abrir(e.ahora(), new ReceptorRtl.Oyente() {
-            @Override public void muestras(float[] iq, int n) { if (e.datos != null) e.datos.accept(iq, n); else e.audio.muestras(iq, n); }
+            @Override public void muestras(float[] iq, int n) {
+                if (e.senalPropia != null) e.senalPropia.iq(iq, n);
+                if (e.datos != null) e.datos.accept(iq, n); else e.audio.muestras(iq, n);
+            }
+            @Override public void crudo(float[] i, float[] q, int desde, int n) { if (e.senalPropia != null) e.senalPropia.crudo(i, q, desde, n); }
             @Override public void estado(String t, boolean mal) { SwingUtilities.invokeLater(() -> { e.texto = t; if (mal) e.acabar(t); else e.alCambiar.run(); }); }
         });
         e.reloj.start();
-        System.out.println("[RTL-SDR] " + (e.sat == null ? "" : e.sat.nombre() + ", ") + e.baja + " Hz, " + e.modo);
+        System.out.println("[RTL-SDR] " + (e.sat == null ? e.para.toLowerCase(java.util.Locale.ROOT) + ", " : e.sat.nombre() + ", ") + e.baja + " Hz, " + e.modo);
         return e;
     }
     static void parar(String motivo) { EscuchaRtl e = actual; actual = null; if (e != null) e.acabar(motivo); }
 
     private final BiConsumer<float[], Integer> datos;
-    private EscuchaRtl(Satelites.Satelite s, Satelites.Canal c, Orbita.Sitio sitio, Orbita.Pase p, long baja, String modo, BiConsumer<float[], Integer> datos, Runnable alCambiar) {
-        sat = s; canal = c; this.sitio = sitio; pase = p; this.baja = baja; this.modo = modo; this.datos = datos; this.alCambiar = alCambiar;
+    private EscuchaRtl(String para, Satelites.Satelite s, Satelites.Canal c, Orbita.Sitio sitio, Orbita.Pase p, long baja, String modo, BiConsumer<float[], Integer> datos, Runnable alCambiar) {
+        this.para = para; sat = s; canal = c; this.sitio = sitio; pase = p; this.baja = baja; this.modo = modo; this.datos = datos; this.alCambiar = alCambiar;
         audio = datos == null ? new AudioRtl(modo) : null;
         reloj = new javax.swing.Timer(200, e -> latido());
     }
@@ -84,35 +109,5 @@ final class EscuchaRtl {
         if (audio != null) audio.close();
         if (actual == this) actual = null;
         alCambiar.run();
-    }
-
-    /** Ganancia, corrección y corriente para el amplificador de la antena. */
-    static void ajustes(Component padre) {
-        JComboBox<String> g = new JComboBox<>();
-        g.addItem("Sola (recomendada)");
-        for (int d : ReceptorRtl.ganancias()) g.addItem(String.format(java.util.Locale.GERMANY, "%.1f dB", d / 10.0));
-        g.setSelectedIndex(Math.max(0, Math.min(g.getItemCount() - 1, LibroGuardiaUI.ConfigApp.getInt(ReceptorRtl.C_GANANCIA, -1) + 1)));
-        JSpinner ppm = new JSpinner(new SpinnerNumberModel(LibroGuardiaUI.ConfigApp.getInt(ReceptorRtl.C_PPM, LibroGuardiaUI.ConfigApp.getInt("CASCADA_PPM", 0)), -200, 200, 1));
-        JCheckBox bias = new JCheckBox("Dar corriente al amplificador de la antena (Bias-T)", "SI".equals(LibroGuardiaUI.ConfigApp.get(ReceptorRtl.C_BIAS, "NO")));
-        bias.setToolTipText("Solo si tienes un amplificador que se alimenta por el cable de la antena. Con una antena en cortocircuito, no lo marques");
-        JPanel p = new JPanel(new GridBagLayout());
-        GridBagConstraints c = new GridBagConstraints();
-        c.insets = new Insets(5, 5, 5, 5);
-        c.anchor = GridBagConstraints.WEST;
-        c.gridy = 0;
-        p.add(new JLabel("Ganancia:"), c);
-        p.add(g, c);
-        c.gridy = 1;
-        p.add(new JLabel("Corrección (ppm):"), c);
-        p.add(ppm, c);
-        c.gridy = 2;
-        c.gridwidth = 2;
-        p.add(bias, c);
-        Object[] op = {"Guardar", "Cancelar"};
-        if (JOptionPane.showOptionDialog(padre, p, "Ajustes del RTL-SDR", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, op, op[0]) != 0) return;
-        LibroGuardiaUI.ConfigApp.put(ReceptorRtl.C_GANANCIA, "" + (g.getSelectedIndex() - 1));
-        LibroGuardiaUI.ConfigApp.put(ReceptorRtl.C_PPM, "" + ppm.getValue());
-        LibroGuardiaUI.ConfigApp.put(ReceptorRtl.C_BIAS, bias.isSelected() ? "SI" : "NO");
-        if (actual() != null) actual().receptor.ajustar();
     }
 }

@@ -1928,7 +1928,7 @@ class VentanaDigitales extends JFrame {
      * de la ventana principal.
      */
     /** 2.69: en SSTV con el RTL-SDR, la frecuencia es la suya. */
-    private boolean conRtl() { return enSstv && sstv != null && sstv.conRtl() && EscuchaRtl.actual() != null && EscuchaRtl.actual().sat == null; }
+    private boolean conRtl() { return enSstv && sstv != null && sstv.conRtl() && EscuchaRtl.actual() != null && EscuchaRtl.SSTV.equals(EscuchaRtl.actual().para); }
     long frecuenciaEmisora() {
         if (conRtl()) return Math.round(EscuchaRtl.actual().ahora());
         if (dosVfo) { long x = hzDe(enB ? 'B' : 'A'); if (x > 0) return x; }      // 2.58

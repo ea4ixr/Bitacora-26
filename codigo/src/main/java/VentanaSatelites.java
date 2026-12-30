@@ -317,8 +317,8 @@ final class VentanaSatelites extends JDialog {
         seguir.addActionListener(e -> seguir());
         JPanel bs = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         bs.setOpaque(false);
-        ajustes.setToolTipText("Ganancia y corrección, y corriente para el amplificador de la antena");
-        ajustes.addActionListener(e -> EscuchaRtl.ajustes(this));
+        ajustes.setToolTipText("Si está enchufado, si funciona, el programa que lo maneja y sus ajustes");
+        ajustes.addActionListener(e -> VentanaRtl.abrir(app, this));
         bs.add(ajustes);
         bs.add(apuntar);
         bs.add(cerrar);
