@@ -33,6 +33,8 @@ final class SeguirSatelite {
     private volatile boolean acabado = false, volver = true;
     // solo en el hilo del CAT
     private boolean preparada = false, confirmada = false;
+    /** Ya se ha visto que esta emisora se pone exactamente donde se le dice: si luego está en otro sitio, es que él ha movido el dial. */
+    private boolean exacta = false;
     private long antesDeTocar, tocadaMs, movidaMs, txMs, dialDeAntes;
     private int sinCaso = 0;
 
@@ -155,14 +157,16 @@ final class SeguirSatelite {
         if (Math.abs(tx - txPuesta) >= tocaTx) { txPuesta = tx; r.satSubida(tx); }
     }
     private static int modo(String m) { return switch (m) { case "FM" -> RigDirecto.PM_FM; case "LSB" -> RigDirecto.PM_SSB_L; default -> RigDirecto.PM_SSB_U; }; }
-    private void poner(long hz, long dial, long ahora) { antesDeTocar = dial; rxPuesta = hz; tocadaMs = ahora; confirmada = dial == hz; }
+    private void poner(long hz, long dial, long ahora) { antesDeTocar = dial; rxPuesta = hz; tocadaMs = ahora; confirmada = false; }
 
     /** ¿Ha llegado la emisora a donde se le ha dicho? Y, si ya estaba, ¿ha movido él el dial? true = se le puede mandar otra cosa. */
     private boolean mirarDial(long dial, long ahora) {
         boolean quieto = dial == dialDeAntes;
         dialDeAntes = dial;
+        long d = dial - rxPuesta;
+        if (d == 0 && ahora - tocadaMs >= 800) exacta = true;      // al cabo de ese rato, seguro que se ha leído de la emisora
         if (!confirmada) {
-            if (dial == rxPuesta) { confirmada = true; sinCaso = 0; return true; }
+            if (d == 0) { confirmada = exacta; sinCaso = 0; return true; }
             if (dial == antesDeTocar) {      // sigue donde estaba
                 if (ahora - tocadaMs < 2500) return false;
                 if (++sinCaso >= 3) { acaba("La emisora no cambia de frecuencia por el cable", true); return false; }
@@ -171,9 +175,8 @@ final class SeguirSatelite {
                 return true;
             }
             if (!quieto && ahora - tocadaMs < 1000) return false;
-            if (Math.abs(dial - rxPuesta) <= (canal.fm() ? 3000 : 60)) { rxPuesta = dial; confirmada = true; sinCaso = 0; return true; }      // la emisora va a saltos y lo ha redondeado
+            if (!exacta && Math.abs(d) <= (canal.fm() ? 3000 : 60)) { rxPuesta = dial; confirmada = true; sinCaso = 0; return true; }      // la emisora va a saltos y lo ha redondeado
         }
-        long d = dial - rxPuesta;
         if (Math.abs(d) < 10) return true;
         movidaMs = ahora;
         if (!quieto) return false;      // todavía lo está girando

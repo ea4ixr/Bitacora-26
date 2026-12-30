@@ -71,6 +71,12 @@ mantiene su propia licencia, cuyo texto está en esta carpeta:
     GNU GPL v3, LICENSE.txt) y de ggmorse (Georgi Gerganov, licencia MIT,
     texto en CREDITOS.txt). https://github.com/ggerganov/ggmorse
 
+16) Frecuencias de los satélites: SatNOGS DB (Libre Space Foundation).
+    Licencia Creative Commons BY-SA 4.0. https://db.satnogs.org
+    https://creativecommons.org/licenses/by-sa/4.0/deed.es
+    El programa lleva una tabla corta con las de los más usados y baja el
+    resto por internet.
+
 CÓDIGO FUENTE DE BITÁCORA 26
 - Bitácora 26 es software libre, licencia GNU GPL v3 (LICENSE.txt), con los
   términos adicionales de TERMINOS-ADICIONALES.txt.
@@ -80,6 +86,8 @@ CÓDIGO FUENTE DE BITÁCORA 26
 SERVICIOS QUE SE USAN POR INTERNET (no se incluyen en el programa)
 - Mapas: © colaboradores de OpenStreetMap, datos bajo licencia ODbL.
   https://www.openstreetmap.org/copyright
+- Satélites: órbitas y avisos de quién se oye, de AMSAT
+  (https://www.amsat.org); frecuencias, de SatNOGS DB (CC BY-SA 4.0).
 - QRZ.com, eQSL, Club Log, HRDLog y HamQTH: cada usuario usa su propia
   cuenta y debe aceptar las condiciones de cada servicio.
 

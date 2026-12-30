@@ -269,6 +269,7 @@ final class VentanaSatelites extends JDialog {
         fila.add(bs, BorderLayout.EAST);
         JLabel de2 = nota("Órbitas y quién se oye: AMSAT · Frecuencias: SatNOGS DB (CC BY-SA 4.0)");
         de2.setFont(new Font("Arial", Font.PLAIN, 11));
+        de2.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 12));      // con la pantalla ampliada, la última letra no se corta
         JPanel p = new JPanel();
         p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
         p.setOpaque(false);

@@ -51,6 +51,10 @@ Es un donativo voluntario, de una sola vez. No es una suscripción ni da derecho
 ### Cascada (waterfall)
 - Muestra el espectro en cascada con un receptor **RTL-SDR**.
 
+### Satélites
+- Qué satélites de radioaficionado pasan por encima de tu casa en las próximas 24 horas, hacia dónde apuntar la antena y en qué frecuencias hablar.
+- Con una emisora de 2 m y 70 cm, los sigue: pone las dos frecuencias y las va corrigiendo durante el pase (en pruebas).
+
 ### Actividades y diplomas
 - Puedes crear actividades **simples** (a un contacto) o **por puntos y bandas**.
 - Tiene un **generador de diplomas en PDF** que crea los diplomas de los QSO de la actividad con un solo clic.
@@ -175,6 +179,7 @@ En **Documentos\Libro de Guardia**. Haz copia de esa carpeta de vez en cuando.
 **Datos y componentes incluidos:**
 - Mapa: © colaboradores de [OpenStreetMap](https://www.openstreetmap.org/copyright), datos bajo licencia ODbL.
 - Contornos del mapa del mundo: [Natural Earth](https://www.naturalearthdata.com) (dominio público).
+- Satélites: órbitas y avisos de quién se oye, de [AMSAT](https://www.amsat.org); frecuencias, de [SatNOGS DB](https://db.satnogs.org) (licencia [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.es)).
 - Banderas: [flag-icons](https://github.com/lipis/flag-icons), de Panayiotis Lipiridis (licencia MIT).
 - Prefijos DXCC: derivados de [k0swe/dxcc-json](https://github.com/k0swe/dxcc-json) (licencia Apache 2.0), basado en la lista DXCC de la ARRL.
 - [Apache PDFBox](https://pdfbox.apache.org) (Apache 2.0), [SQLite JDBC](https://github.com/xerial/sqlite-jdbc) (Apache 2.0) y [JACOB](https://github.com/freemansoft/jacob-project) (LGPL).
