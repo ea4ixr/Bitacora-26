@@ -402,8 +402,13 @@ final class VentanaSstv extends JPanel {
             else if (System.currentTimeMillis() - sonidoMs > 5000) { lblQue.setText("No llega sonido."); lblAyuda.setText("Mira de dónde viene el sonido (arriba a la derecha) y que la emisora no esté en silencio."); }
             else { lblQue.setText("Esperando una imagen…"); lblAyuda.setText(ultima == null ? "Cuando llegue, se irá dibujando sola. No hace falta tocar nada." : "La última: " + quienEsUltima); }
         }
-        lienzo.repaint();
+        // la imagen solo se vuelve a dibujar si ha cambiado algo
+        Object que = mirando != null ? mirando : r ? "llega" : ultima;
+        int linea = mirando == null && r ? l : -1;
+        if (que != visto || linea != lineaVista) { visto = que; lineaVista = linea; lienzo.repaint(); }
     }
+    private Object visto = this;
+    private int lineaVista = -1;
 
     private final class Lienzo extends JComponent {
         Lienzo() { setPreferredSize(new Dimension(640, 480)); }
