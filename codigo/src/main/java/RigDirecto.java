@@ -1649,8 +1649,20 @@ final class RigDirecto implements RigCat {
         /** IC-705, 7100, 7000 y 706MKIIG: VFO A y B, con SPLIT. */
         ICOM,
         /** IC-9700 y 9100: su modo satélite (MAIN escucha y SUB transmite). Recibe mientras transmite. */
-        ICOM_SAT
+        ICOM_SAT,
+        /** 2.68: cualquier otra que llegue: solo para escuchar, con la frecuencia y el modo de siempre. */
+        SOLO_OIR
     }
+    /** 2.68: ¿recibe esa emisora en 2 m, o en 70 cm? */
+    static boolean oye(String m, long hz) {
+        if (m == null || !admite(m)) return false;
+        for (String x : new String[]{"FTX-1", "FT-991", "FT-817", "FT-857", "FT-897", "FT-847", "FT-100 ", "TS-2000", "TS-790", "IC-705", "IC-7100", "IC-7000", "IC-706MKIIG", "IC-9700", "IC-9100", "IC-905",
+                "IC-910", "IC-820", "IC-821", "IC-970"}) if (m.contains(x)) return true;
+        for (String x : hz < 200_000_000 ? new String[]{"IC-746", "IC-7400", "IC-706", "IC-271", "IC-275"} : new String[]{"IC-471", "IC-475"}) if (m.contains(x)) return true;
+        return false;
+    }
+    /** 2.68: para los que solo se escuchan no hacen falta dos bandas: vale cualquiera que llegue a esa frecuencia. */
+    static DosBandas paraOir(String m) { DosBandas d = dosBandas(m); return d != null || m == null || !admite(m) ? d : DosBandas.SOLO_OIR; }
     static DosBandas dosBandas(String m) {
         if (m == null || !admite(m)) return null;
         if (m.contains("FTX-1")) return DosBandas.FTX1;
@@ -1692,7 +1704,72 @@ final class RigDirecto implements RigCat {
     void satPreparar(DosBandas d, long rx, int modoRx, long tx, int modoTx, double tono) {
         satAjeno = false;
         satPropio = true;
-        try { preparar(d, rx, modoRx, tx, modoTx, tono); } finally { satPropio = false; }
+        try { satSoloOir = tx <= 0; if (satSoloOir) prepararParaOir(d, rx, modoRx); else preparar(d, rx, modoRx, tx, modoTx, tono); } finally { satPropio = false; }
+    }
+
+    // 2.68: los que solo se escuchan: se queda en el VFO en el que esté, sin SPLIT ni subtono, y el otro no se toca
+    private volatile boolean satSoloOir = false;
+    private void prepararParaOir(DosBandas d, long rx, int modoRx) {
+        boolean fm = modoRx == PM_FM;
+        if (d == DosBandas.FTX1) antesSat = new AntesSat(d, freq, "MD0" + letraA + ";", 0, "MD1 ;", vfoB, split, doble);
+        else antesSat = new AntesSat(d, freq, "" + modo, 0, "0", vfoB, split, false);
+        switch (d) {
+            case FTX1 -> {      // en MAIN, que es el que se lleva
+                salirDeMemoriaFtx1(false);
+                escribir("ST0;" + (vfoB ? "VS0;" : ""));
+                escribir(ordenFrecuencia("FA", rx) + ordenModo(modoRx) + (fm ? "CT00;" : "") + ordenFrecuencia("FA", rx));
+                repasar = true;
+                return;      // la frecuencia y el modo los dice ella
+            }
+            case FT991 -> escribir("FT2;" + ordenFrecuencia("FA", rx) + ordenModo(modoRx) + (fm ? "CT00;" : "") + ordenFrecuencia("FA", rx));
+            case TODO_MODO -> { synchronized (cerrojoViejo) { put("Split", PM_SPLITOFF); put("Freq", (int) rx); put("Mode", modoRx); if (fm) ordenTodoModo(0x8A, 0, 0, 0, 0x0A); } }
+            case ICOM, ICOM_SAT -> {
+                if (d == DosBandas.ICOM_SAT) {
+                    antesSat = civLeerOtro(antesSat, 0xD1, 0xD0);
+                    bandasCambiadas = antesSat.hzB > 0 && ClustersDX.banda(antesSat.hzB).equals(ClustersDX.banda(rx));      // MAIN y SUB no pueden estar en la misma banda
+                    if (bandasCambiadas) { civ(0x07, 0xB0); unRato(200); }
+                } else if (split) { civ(0x0F, 0x00); unRato(60); split = false; }
+                civFrecuencia(new int[]{0x05}, rx);
+                unRato(60);
+                civ(0x06, modoIcomDe(modoRx));
+                unRato(60);
+                if (fm) { civ(0x16, 0x42, 0x00); unRato(60); }
+            }
+            case SOLO_OIR -> { if (split) put("Split", PM_SPLITOFF); put("Freq", (int) rx); put("Mode", modoRx); }
+        }
+        freq = rx;
+        modo = modoRx;
+    }
+    /** Y como estaba. «volver» = false: se ha ido él a otra frecuencia y se queda en ella. */
+    private void dejarDeOir(AntesSat a, boolean volver) {
+        if (!volver || a.hzA <= 0) return;
+        if (a.como == DosBandas.FTX1) {
+            escribir(ordenFrecuencia("FA", a.hzA) + (a.modoA.charAt(3) > ' ' ? a.modoA + ordenFrecuencia("FA", a.hzA) : "") + (a.enB ? "VS1;" : "") + (a.split ? "ST1;" : ""));
+            repasar = true;
+            return;
+        }
+        int m = Integer.parseInt(a.modoA), mb = Integer.parseInt(a.modoB);
+        switch (a.como) {
+            case FT991 -> escribir(ordenFrecuencia("FA", a.hzA) + (m != 0 ? ordenModo(m) + ordenFrecuencia("FA", a.hzA) : "") + (a.split ? "FT3;" : ""));
+            case ICOM, ICOM_SAT -> {
+                if (bandasCambiadas) {      // cada una a su banda de antes
+                    civ(0x07, 0xB0);
+                    unRato(200);
+                    civ(0x07, 0xD1);
+                    unRato(60);
+                    civFrecuencia(new int[]{0x05}, a.hzB);
+                    unRato(60);
+                    if (mb != 0 && modoIcomDe(mb) >= 0) { civ(0x06, modoIcomDe(mb)); unRato(60); }
+                    civ(0x07, 0xD0);
+                    unRato(60);
+                }
+                civFrecuencia(new int[]{0x05}, a.hzA);
+                unRato(60);
+                if (m != 0 && modoIcomDe(m) >= 0) { civ(0x06, modoIcomDe(m)); unRato(60); }
+                if (a.split) { civ(0x0F, 0x01); split = true; }
+            }
+            default -> { synchronized (cerrojoViejo) { put("Freq", (int) a.hzA); if (m != 0) put("Mode", m); if (a.split) put("Split", PM_SPLITON); } }
+        }
     }
     private void preparar(DosBandas d, long rx, int modoRx, long tx, int modoTx, double tono) {
         int nt = numeroDeTono(tono);
@@ -1847,13 +1924,14 @@ final class RigDirecto implements RigCat {
             case FTX1 -> escribir("FA;");
             case FT991 -> escribir("IF;");
             case TODO_MODO -> { try { preguntar817(false); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } }
+            case SOLO_OIR -> n = lecturas - 1;      // esta ya la dice sola cada poco
             default -> civ(0x03);
         }
         for (int i = 0; i < 20 && lecturas == n; i++) unRato(10);
         if (freq != dial) return false;
         switch (a.como) {
             case FTX1, FT991 -> escribir(ordenFrecuencia("FA", hz));
-            case TODO_MODO -> { satPropio = true; try { put("Freq", (int) hz); } finally { satPropio = false; } }
+            case TODO_MODO, SOLO_OIR -> { satPropio = true; try { put("Freq", (int) hz); } finally { satPropio = false; } }
             default -> civFrecuencia(new int[]{0x05}, hz);
         }
         return true;
@@ -1865,6 +1943,12 @@ final class RigDirecto implements RigCat {
         if (a == null) return true;
         if (tx) return false;      // transmitiendo no se le manda nada: se vuelve a probar luego
         antesSat = null;
+        if (satSoloOir) {
+            satSoloOir = false;
+            dejarDeOir(a, volver);
+            bandasCambiadas = false;
+            return true;
+        }
         if (!volver) a = new AntesSat(a.como, 0, a.modoA, a.hzB, a.modoB, false, false, a.doble);
         int ma = a.como == DosBandas.FTX1 ? 0 : Integer.parseInt(a.modoA), mb = a.como == DosBandas.FTX1 ? 0 : Integer.parseInt(a.modoB);
         switch (a.como) {

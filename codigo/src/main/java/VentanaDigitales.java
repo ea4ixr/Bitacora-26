@@ -53,12 +53,12 @@ class VentanaDigitales extends JFrame {
     /** En qué modo está abierta («» = cerrada). */
     static String abiertaEn() {
         if (instancia == null || !instancia.isDisplayable()) return "";
-        return Boolean.TRUE.equals(wspr("estaAbierta")) ? "WSPR" : instancia.enCw ? "CW" : instancia.enRtty ? "RTTY" : instancia.motor.modo().name();
+        return Boolean.TRUE.equals(wspr("estaAbierta")) ? "WSPR" : instancia.modoDeAhora();
     }
     /** La frecuencia de llamada de un modo de DIGITALES en esa banda (0 = no tiene). El de CW y los que no son de DIGITALES, ninguna. */
     static long llamada(String modo, String banda) {
         if (modo.equals("WSPR")) return wspr("llamada", banda == null ? "" : banda) instanceof Long l ? l : 0;
-        String[][] t = switch (modo) { case "FT8" -> FREC_FT8; case "FT4" -> FREC_FT4; case "RTTY" -> FREC_RTTY; default -> new String[0][]; };
+        String[][] t = switch (modo) { case "FT8" -> FREC_FT8; case "FT4" -> FREC_FT4; case "RTTY" -> FREC_RTTY; case "SSTV" -> FREC_SSTV; default -> new String[0][]; };
         for (String[] b : t) if (b[0].equals(banda)) return Long.parseLong(b[1]);
         return 0;
     }
@@ -106,6 +106,7 @@ class VentanaDigitales extends JFrame {
             if (!b.isSelected()) b.doClick(0);
             if (enCw) cw.activar();
             else if (enRtty) rtty.activar();
+            else if (enSstv) sstv.activar();
             else if (!btnEscuchar.isSelected()) btnEscuchar.doClick(0);
         }
         if (ControlEmisora.comboContiene(app.cbModo, modo)) app.cbModo.setSelectedItem(modo);
@@ -148,7 +149,7 @@ class VentanaDigitales extends JFrame {
         RigDirecto rd = RigDirecto.actual;
         if (si) {
             String no = porQueNoDos();
-            if (no == null && (enRtty || enCw)) no = "Los dos VFO a la vez son para FT8 y FT4.";
+            if (no == null && (enRtty || enCw || enSstv)) no = "Los dos VFO a la vez son para FT8 y FT4.";
             if (no != null) { btnDos.setSelected(false); lblEstado.setText("  " + no); return; }
             if (txActivo || emisor.transmitiendo()) desactivarTx(null);
             if (motorB == null) {
@@ -343,10 +344,14 @@ class VentanaDigitales extends JFrame {
     private final JPanel tarjetas = new JPanel(new CardLayout());
     private VentanaRtty rtty;
     private boolean enRtty = false;
+    private VentanaSstv sstv;      // 2.68
+    private boolean enSstv = false;
     private VentanaCw cw;
     private boolean enCw = false;
     private static final String[][] FREC_CW = {{"160m", "1830000"}, {"80m", "3530000"}, {"40m", "7030000"}, {"30m", "10120000"},
             {"20m", "14050000"}, {"17m", "18080000"}, {"15m", "21050000"}, {"12m", "24900000"}, {"10m", "28050000"}, {"6m", "50090000"}};
+    /** 2.68: donde se mandan imágenes (IARU, región 1); en CB, la que usa la gente. Van en banda lateral normal (LSB por debajo de 10 MHz) y, en 2 m, en FM. */
+    private static final String[][] FREC_SSTV = {{"80m", "3735000"}, {"40m", "7165000"}, {"20m", "14230000"}, {"15m", "21340000"}, {"10m", "28680000"}, {"2m", "144500000"}, {"CB", "27700000"}};
     private static final String[][] FREC_RTTY = {{"80m", "3580000"}, {"40m", "7040000"}, {"30m", "10140000"}, {"20m", "14080000"},
             {"17m", "18100000"}, {"15m", "21080000"}, {"12m", "24910000"}, {"10m", "28080000"}};
     private final DefaultTableModel modeloActividad = new DefaultTableModel(new Object[]{"UTC", "dB", "DT", "Hz", "Mensaje", "País", "", "VFO"}, 0) {
@@ -558,7 +563,7 @@ class VentanaDigitales extends JFrame {
         reloj = new javax.swing.Timer(200, e -> cadaRato());
         reloj.start();
         addWindowListener(new WindowAdapter() {
-            @Override public void windowClosed(WindowEvent e) { cerrada = true; AvisoPotencia.olvidar(AvisoPotencia.DIGITALES); if (rtty != null) rtty.desactivar(); if (cw != null) cw.desactivar(); emisor.cerrar(); reloj.stop(); ponerDos(false, null); motor.parar(); cerrarSerie(); }
+            @Override public void windowClosed(WindowEvent e) { cerrada = true; AvisoPotencia.olvidar(AvisoPotencia.DIGITALES); if (rtty != null) rtty.desactivar(); if (cw != null) cw.desactivar(); if (sstv != null) sstv.desactivar(); emisor.cerrar(); reloj.stop(); ponerDos(false, null); motor.parar(); cerrarSerie(); }
         });
         setSize(1440, 930);
         setMinimumSize(new Dimension(1100, 700));
@@ -781,7 +786,7 @@ class VentanaDigitales extends JFrame {
         ButtonGroup grupo = new ButtonGroup();
         JPanel izq = new JPanel(new GridLayout(2, 1, 0, 4));
         izq.setOpaque(false);
-        String[][] grupos = {{"CONTACTOS", "FT8", "FT4", "RTTY", "CW"}, {"BALIZAS", "WSPR"}};
+        String[][] grupos = {{"CONTACTOS", "FT8", "FT4", "RTTY", "CW"}, {"OTROS", "WSPR", "SSTV"}};
         for (String[] gr : grupos) {
             JPanel fila = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
             fila.setOpaque(false);
@@ -795,9 +800,9 @@ class VentanaDigitales extends JFrame {
                 // Modos que van en su propia carpeta (digitales/wspr...): si la carpeta no está, el botón sigue en gris
                 String extra = m.equals("WSPR") ? "digitales.wspr.VentanaWspr" : null;
                 boolean hayExtra = extra != null && existeClase(extra);
-                if (m.equals("RTTY") || m.equals("CW")) {   // RTTY y CW tienen su propia parte de abajo
-                    b.setToolTipText(m + ": cambia la parte de abajo a " + m);
-                    b.addActionListener(e -> yASuFrecuencia(m, () -> { if (m.equals("CW")) ponerCw(true); else ponerRtty(true); }));
+                if (m.equals("RTTY") || m.equals("CW") || m.equals("SSTV")) {   // RTTY, CW y SSTV tienen su propia parte de abajo
+                    b.setToolTipText(m.equals("SSTV") ? "SSTV: recibir imágenes (Estación Espacial, satélites, HF y CB)" : m + ": cambia la parte de abajo a " + m);
+                    b.addActionListener(e -> yASuFrecuencia(m, () -> { if (m.equals("CW")) ponerCw(true); else if (m.equals("SSTV")) ponerSstv(true); else ponerRtty(true); }));
                     grupo.add(b);
                     botonesModo.put(m, b);
                     fila.add(b);
@@ -816,7 +821,7 @@ class VentanaDigitales extends JFrame {
                 botonesModo.put(m, b);
                 fila.add(b);
             }
-            if (gr[0].equals("BALIZAS")) fila.add(btnDos);      // 2.58
+            if (gr[0].equals("OTROS")) fila.add(btnDos);      // 2.58
             izq.add(fila);
         }
         btnDos.setToolTipText("<html>Escucha y descodifica a la vez el VFO A (canal izquierdo) y el VFO B (canal derecho).<br>Al elegir una estación, la emisora pasa sola a su VFO para contestarle.<br>"
@@ -1327,6 +1332,7 @@ class VentanaDigitales extends JFrame {
         if (si == enRtty) return;
         if (si) {
             ponerCw(false);
+            ponerSstv(false);
             ponerDos(false, null);
             if (txActivo || emisor.transmitiendo()) desactivarTx("Se ha cambiado a RTTY: transmisión de FT8/FT4 parada.");
             if (rtty == null) { rtty = new VentanaRtty(app, this); tarjetas.add(rtty, "RTTY"); }
@@ -1347,6 +1353,7 @@ class VentanaDigitales extends JFrame {
         if (si == enCw) return;
         if (si) {
             ponerRtty(false);
+            ponerSstv(false);
             ponerDos(false, null);
             if (txActivo || emisor.transmitiendo()) desactivarTx("Se ha cambiado a CW: transmisión de FT8/FT4 parada.");
             if (cw == null) { cw = new VentanaCw(app, this); tarjetas.add(cw, "CW"); }
@@ -1362,9 +1369,38 @@ class VentanaDigitales extends JFrame {
         llenarBandas();
     }
 
+    /** 2.68: SSTV (imágenes): igual que RTTY y CW. De momento, solo recibe. */
+    private void ponerSstv(boolean si) {
+        if (si == enSstv) return;
+        if (si) {
+            ponerRtty(false);
+            ponerCw(false);
+            ponerDos(false, null);
+            if (txActivo || emisor.transmitiendo()) desactivarTx("Se ha cambiado a SSTV: transmisión de FT8/FT4 parada.");
+            if (sstv == null) { sstv = new VentanaSstv(app, this); tarjetas.add(sstv, "SSTV"); }
+            ((CardLayout) tarjetas.getLayout()).show(tarjetas, "SSTV");
+            enSstv = true;
+            sstv.activar();
+            lblEstado.setText("  Modo SSTV: elige la banda arriba para ir a la frecuencia de las imágenes.");
+        } else {
+            if (sstv != null) sstv.desactivar();
+            ((CardLayout) tarjetas.getLayout()).show(tarjetas, "FT");
+            enSstv = false;
+        }
+        llenarBandas();
+    }
+    void decir(String t) { lblEstado.setText("  " + t); }
+    /** 2.68: desde la ventana de los satélites: se abre en SSTV y a escuchar. La emisora no se mueve: la lleva el satélite. */
+    static void abrirSstv(LibroGuardiaUI app) {
+        abrir(app);
+        VentanaDigitales d = instancia;
+        SwingUtilities.invokeLater(() -> { if (d.isDisplayable()) { d.ponerseEn("SSTV", 0); d.toFront(); } });
+    }
+
     private void cambiarModo(String m) {
         ponerRtty(false);
         ponerCw(false);
+        ponerSstv(false);
         if (txActivo || emisor.transmitiendo()) desactivarTx("Se ha cambiado de modo: transmisión parada.");
         motor.ponerModo("FT4".equals(m) ? GeneradorFtx.Modo.FT4 : GeneradorFtx.Modo.FT8);
         if (motorB != null) motorB.ponerModo(motor.modo());
@@ -1375,7 +1411,7 @@ class VentanaDigitales extends JFrame {
     }
 
     // ------------------------------------------------------------------ 2.53: cada modo, a su frecuencia (idea de Javier, 26-dic-2026)
-    private String modoDeAhora() { return enCw ? "CW" : enRtty ? "RTTY" : motor.modo().name(); }
+    private String modoDeAhora() { return enCw ? "CW" : enRtty ? "RTTY" : enSstv ? "SSTV" : motor.modo().name(); }
 
     /** Se ha pulsado un modo: se cambia y la emisora va a su frecuencia en la banda en la que está. */
     private void yASuFrecuencia(String modo, Runnable cambiar) {
@@ -1406,12 +1442,12 @@ class VentanaDigitales extends JFrame {
     }
 
     private void llenarBandas() {
-        String[][] tabla = enCw ? FREC_CW : enRtty ? FREC_RTTY : motor.modo() == GeneradorFtx.Modo.FT8 ? FREC_FT8 : FREC_FT4;
+        String[][] tabla = enCw ? FREC_CW : enRtty ? FREC_RTTY : enSstv ? FREC_SSTV : motor.modo() == GeneradorFtx.Modo.FT8 ? FREC_FT8 : FREC_FT4;
         for (Map.Entry<String, JToggleButton> e : botonesBanda.entrySet()) {
             String hz = null;
             for (String[] b : tabla) if (b[0].equals(e.getKey())) hz = b[1];
             e.getValue().setEnabled(hz != null);
-            Object nm = enCw ? "CW" : enRtty ? "RTTY" : motor.modo();
+            Object nm = modoDeAhora();
             e.getValue().setToolTipText(hz == null ? e.getKey() + ": no hay frecuencia de " + nm
                     : e.getKey() + ": ir a " + formatoMhz(Long.parseLong(hz)) + " MHz (" + nm + ")"
                     + ("CB".equals(e.getKey()) ? " · en CB solo se escucha" : ""));
@@ -1549,10 +1585,12 @@ class VentanaDigitales extends JFrame {
 
     /** Botón de banda: a la frecuencia de llamada de FT8/FT4 de esa banda. */
     private void irABanda(String banda) {
-        String[][] tabla = enCw ? FREC_CW : enRtty ? FREC_RTTY : motor.modo() == GeneradorFtx.Modo.FT8 ? FREC_FT8 : FREC_FT4;
+        String[][] tabla = enCw ? FREC_CW : enRtty ? FREC_RTTY : enSstv ? FREC_SSTV : motor.modo() == GeneradorFtx.Modo.FT8 ? FREC_FT8 : FREC_FT4;
         for (String[] b : tabla) if (b[0].equals(banda)) { irAFrecuencia(Long.parseLong(b[1])); break; }
         ponerBandaEnLista(frecuenciaEmisora());
     }
+
+    static String modoSstv(long hz) { return hz >= 144_000_000 ? "FM" : hz < 10_000_000 ? "LSB" : "USB"; }
 
     /** Pone el contacto (y la emisora, con CAT) en una frecuencia de FT8/FT4: dial en USB. */
     private void irAFrecuencia(long hz) { irAFrecuencia(hz, modoDeAhora()); }
@@ -1567,12 +1605,13 @@ class VentanaDigitales extends JFrame {
         boolean conLlave = m.equals("CW") && cw != null && cw.quiereModoCw();
         if (LibroGuardiaUI.catConectado) {
             // CW con la llave o por el puerto COM: la emisora en CW; CW por sonido, FT8/FT4 y RTTY: como diga «Modo al transmitir»
-            int codigo = conLlave ? ControlEmisora.codigoModoOmniRig("CW", hz) : codigoModoTx(hz);
+            int codigo = conLlave || m.equals("SSTV") ? ControlEmisora.codigoModoOmniRig(m.equals("SSTV") ? modoSstv(hz) : "CW", hz) : codigoModoTx(hz);
             cat.enviarOrden("DIGITALES " + f, rig -> ControlEmisora.ponerFrecuenciaYModo(rig, (int) hz, codigo));
         }
         cat.refrescarFrontal();
         String nm = "DATOS".equals(modoTx) && !datosEsUsb() ? " (modo DATOS)" : "NINGUNO".equals(modoTx) ? "" : " USB";
         if (conLlave) nm = " (modo CW)";
+        if (m.equals("SSTV")) nm = " " + modoSstv(hz);
         lblEstado.setText("  " + m + " en " + formatoMhz(hz) + " MHz" + nm + (LibroGuardiaUI.catConectado ? " (la emisora también)" : " (sin CAT: pon la emisora a mano)"));
     }
 
@@ -3069,7 +3108,7 @@ class VentanaDigitales extends JFrame {
         ponerBandaEnLista(hz);
         String banda = hz > 0 ? app.bandaPorFrecuencia(hz) : "";
         String act = actividad();
-        lblBandaModo.setText((banda == null || banda.isEmpty() ? "" : banda + " · ") + (enCw ? "CW" : enRtty ? "RTTY" : motor.modo() + (NINGUNO.equals(act) ? "" : " · " + act.replace('_', ' ')))
+        lblBandaModo.setText((banda == null || banda.isEmpty() ? "" : banda + " · ") + (enCw || enRtty || enSstv ? modoDeAhora() : motor.modo() + (NINGUNO.equals(act) ? "" : " · " + act.replace('_', ' ')))
                 + (dosVfo ? " · VFO " + (enB ? "B" : "A") : "") + (LibroGuardiaUI.catConectado ? " · CAT conectado" : " · sin CAT"));
         if (!miIndicativo().equals(motor.mensajes() == null ? "" : ultimoMio)) { ultimoMio = miIndicativo(); actualizarOpciones(); generarMensajes(); }
         // protecciones mientras se transmite

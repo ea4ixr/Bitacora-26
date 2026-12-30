@@ -17,6 +17,18 @@ final class Orbita {
     private boolean simple;
     private double eta, cc1, cc4, cc5, d2, d3, d4, delmo, con41, x1mth2, x7thm1, mdot, argdot, nododot, omgcof, xmcof, nodecf, t2, t3, t4, t5, xlcof, aycof, senm0;
 
+    /** 2.68: de las dos líneas de siempre (TLE). */
+    static Orbita deTle(String l1, String l2) {
+        if (l1.length() < 61 || l2.length() < 63 || l1.charAt(0) != '1' || l2.charAt(0) != '2') throw new IllegalArgumentException("no son las dos líneas de una órbita");
+        int a = Integer.parseInt(l1.substring(18, 20).trim());
+        double dia = Double.parseDouble(l1.substring(20, 32).trim());
+        double ms = java.time.LocalDate.of(a < 57 ? 2000 + a : 1900 + a, 1, 1).toEpochDay() * 86_400_000.0 + (dia - 1) * 86_400_000.0;
+        String b = l1.substring(53, 61);      // « 98354-5» = 0,98354 por 10 elevado a -5
+        double bstar = Double.parseDouble(b.charAt(0) + "0." + b.substring(1, 6).trim() + "e" + b.substring(6).trim().replace(" ", ""));
+        return new Orbita(ms, Double.parseDouble(l2.substring(52, 63).trim()), Double.parseDouble("0." + l2.substring(26, 33).trim()), Double.parseDouble(l2.substring(8, 16).trim()),
+                Double.parseDouble(l2.substring(17, 25).trim()), Double.parseDouble(l2.substring(34, 42).trim()), Double.parseDouble(l2.substring(43, 51).trim()), bstar);
+    }
+
     /** Ángulos en grados y vueltas por día, como vienen en los datos. */
     Orbita(double epocaMs, double vueltasDia, double excentricidad, double inclinacion, double nodo, double perigeo, double anomalia, double bstar) {
         this.epocaMs = epocaMs;

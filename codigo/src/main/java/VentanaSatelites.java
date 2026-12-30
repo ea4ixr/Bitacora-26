@@ -11,6 +11,7 @@ import java.util.List;
 /**
  * 2.67: Utilidades → Satélites: los pases de las próximas 24 horas por encima del QTH, hacia dónde apuntar la antena, las frecuencias
  * (con lo que se corren al acercarse y al alejarse) y, con una emisora de 2 m y 70 cm, seguirlos.
+ * 2.68: también los que solo se escuchan: los que mandan imágenes, los del tiempo y las balizas en CW.
  */
 final class VentanaSatelites extends JDialog {
     private static VentanaSatelites abierta;
@@ -32,7 +33,9 @@ final class VentanaSatelites extends JDialog {
     private long calculadoMs = 0;
 
     private final JComboBox<String> altura = new JComboBox<>(new String[]{"todas", "más de 10°", "más de 20°", "más de 30°", "más de 45°"});
-    private final JComboBox<String> tipo = new JComboBox<>(new String[]{"FM y banda lateral", "Solo FM", "Solo banda lateral"});
+    private final JComboBox<String> tipo = new JComboBox<>(new String[]{"Para hablar", "Para hablar: solo FM", "Para hablar: solo banda lateral", "Para escuchar: imágenes (SSTV)", "Para escuchar: fotos del tiempo",
+            "Para escuchar: balizas en CW", "Todos"});
+    private static final int IMAGENES = 3, TIEMPO = 4, BALIZAS = 5, TODOS = 6;
     private final JCheckBox soloOidos = new JCheckBox("Solo los que se están oyendo");
     private final JLabel deCuando = new JLabel(" "), nombre = new JLabel(" "), cuando = new JLabel(" "), rumbo = new JLabel("—"), alto = new JLabel("—");
     private final JLabel sube = new JLabel("—"), bajaTxt = new JLabel("—"), subeNota = new JLabel(" "), bajaNota = new JLabel(" "), subeAhora = new JLabel("—"), bajaAhora = new JLabel("—");
@@ -48,7 +51,9 @@ final class VentanaSatelites extends JDialog {
         @Override public Dimension getMinimumSize() { return new Dimension(0, 30); }
         @Override public Dimension getMaximumSize() { return new Dimension(Short.MAX_VALUE, 30); }
     };
-    private final JButton seguir = new JButton("SEGUIR CON LA EMISORA"), apuntar = new JButton("Apuntar contacto");
+    private final JButton seguir = new JButton("SEGUIR CON LA EMISORA"), apuntar = new JButton("Apuntar contacto"), avisosIss = new JButton("Cuándo manda la Estación Espacial");
+    private final JLabel quienManda = nota(" ");
+    private final JPanel filaImagenes = new JPanel(new BorderLayout(10, 0));
     private final Cielo cielo = new Cielo();
     private final JTable tabla;
     private final AbstractTableModel modelo;
@@ -79,13 +84,13 @@ final class VentanaSatelites extends JDialog {
         tabla.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         tabla.getTableHeader().setReorderingAllowed(false);
         tabla.getTableHeader().setToolTipText("La altura es la máxima del pase: 0° es el horizonte y 90°, justo encima de ti. Cuanto más alto, mejor se oye.");
-        int[] an = {96, 118, 62, 62, 104, 92, 78};
+        int[] an = {118, 118, 58, 58, 104, 92, 78};
         DefaultTableCellRenderer pinta = new DefaultTableCellRenderer() {
             @Override public Component getTableCellRendererComponent(JTable t, Object v, boolean sel, boolean foco, int f, int c) {
                 super.getTableCellRendererComponent(t, v, sel, false, f, c);
                 Fila x = f < filas.size() ? filas.get(f) : null;
                 boolean ya = x != null && x.pase().sale() <= System.currentTimeMillis();
-                if (!sel) { setBackground(TABLA); setForeground(c == 1 && ya ? VERDE : c == 0 ? EstiloB26.AMBAR : c == 6 && x != null && datos.oidos(x.sat()) == 0 ? EstiloB26.NOTA : CLARO); }
+                if (!sel) { setBackground(TABLA); setForeground(c == 1 && ya ? VERDE : c == 0 ? EstiloB26.AMBAR : c == 6 && x != null && veces(x.sat()) == 0 ? EstiloB26.NOTA : CLARO); }
                 setFont(new Font("Arial", c == 0 || c == 1 && ya ? Font.BOLD : Font.PLAIN, 13));
                 setHorizontalAlignment(c == 2 || c == 3 || c == 6 ? CENTER : LEFT);
                 setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 6));
@@ -98,7 +103,11 @@ final class VentanaSatelites extends JDialog {
         JPanel todo = new JPanel(new BorderLayout(0, 10));
         todo.setBackground(EstiloB26.FONDO);
         todo.setBorder(BorderFactory.createEmptyBorder(12, 14, 12, 14));
-        todo.add(filtros(), BorderLayout.NORTH);
+        JPanel norte = new JPanel(new BorderLayout(0, 6));
+        norte.setOpaque(false);
+        norte.add(filtros(), BorderLayout.CENTER);
+        norte.add(imagenes(), BorderLayout.SOUTH);
+        todo.add(norte, BorderLayout.NORTH);
         JScrollPane sp = new JScrollPane(tabla);
         sp.setPreferredSize(new Dimension(640, 380));
         JPanel medio = new JPanel(new BorderLayout(12, 0));
@@ -136,12 +145,14 @@ final class VentanaSatelites extends JDialog {
         soloOidos.setToolTipText("Los que alguien ha dicho en AMSAT que ha oído en las últimas 24 horas");
         f.add(soloOidos);
         altura.setSelectedIndex(Math.max(0, Math.min(4, LibroGuardiaUI.ConfigApp.getInt(C_ALTURA, 1))));
-        tipo.setSelectedIndex(Math.max(0, Math.min(2, LibroGuardiaUI.ConfigApp.getInt(C_TIPO, 0))));
+        tipo.setSelectedIndex(Math.max(0, Math.min(TODOS, LibroGuardiaUI.ConfigApp.getInt(C_TIPO, 0))));
+        tipo.setMaximumRowCount(10);
         soloOidos.setSelected(!"NO".equals(LibroGuardiaUI.ConfigApp.get(C_OIDOS, "SI")));
         ActionListener cambia = e -> {
             LibroGuardiaUI.ConfigApp.put(C_ALTURA, "" + altura.getSelectedIndex());
             LibroGuardiaUI.ConfigApp.put(C_TIPO, "" + tipo.getSelectedIndex());
             LibroGuardiaUI.ConfigApp.put(C_OIDOS, soloOidos.isSelected() ? "SI" : "NO");
+            if (e.getSource() == tipo) canal = null;      // el mismo satélite puede servir para hablar y para ver imágenes, en otra frecuencia
             calcular();
         };
         altura.addActionListener(cambia);
@@ -151,6 +162,31 @@ final class VentanaSatelites extends JDialog {
         deCuando.setForeground(EstiloB26.NOTA);
         f.add(deCuando);
         return f;
+    }
+
+    /** 2.68: solo con el filtro de las imágenes: quién las está mandando y dónde avisa la Estación Espacial. */
+    private JComponent imagenes() {
+        filaImagenes.setOpaque(false);
+        filaImagenes.add(quienManda, BorderLayout.CENTER);
+        avisosIss.setToolTipText("La Estación Espacial solo manda imágenes algunos días. Se abre la página donde los anuncian (ARISS, en inglés)");
+        avisosIss.addActionListener(e -> LibroGuardiaUI.abrirEnElNavegador("https://www.ariss.org/upcoming-sstv-events.html"));
+        filaImagenes.add(avisosIss, BorderLayout.EAST);
+        filaImagenes.setVisible(false);
+        return filaImagenes;
+    }
+    private void decirQuienManda() {
+        boolean si = tipo.getSelectedIndex() == IMAGENES;
+        filaImagenes.setVisible(si);
+        soloOidos.setEnabled(tipo.getSelectedIndex() != TIEMPO && tipo.getSelectedIndex() != BALIZAS);      // de esos no lleva nadie la cuenta
+        if (!si) return;
+        List<Satelites.Satelite> l = new ArrayList<>(datos.lista());
+        l.removeIf(s -> datos.oidosImagenes(s) <= 0);
+        l.sort(Comparator.comparingInt((Satelites.Satelite s) -> -datos.oidosImagenes(s)));
+        StringJoiner j = new StringJoiner(", ");
+        for (Satelites.Satelite s : l) j.add(s.nombre());
+        String t = l.isEmpty() ? "Hoy nadie ha avisado de haber recibido imágenes." : "Hoy están mandando imágenes: " + j + ".";
+        quienManda.setText(t);
+        quienManda.setToolTipText(t);
     }
 
     private JComponent derecha() {
@@ -294,7 +330,7 @@ final class VentanaSatelites extends JDialog {
         List<Fila> l = new ArrayList<>();
         int minima = new int[]{0, 10, 20, 30, 45}[altura.getSelectedIndex()], que = tipo.getSelectedIndex();
         if (sitio != null) for (Satelites.Satelite s : datos.lista()) {
-            if (que == 1 && !s.fm() || que == 2 && !s.lateral() || soloOidos.isSelected() && datos.oidos(s) == 0 && s.canales().stream().noneMatch(Satelites.Canal::soloEscuchar)) continue;      // la ISS sale siempre: también manda voz e imágenes
+            if (!entra(s, que) || soloOidos.isSelected() && s.norad() != Satelites.ISS && veces(s) == 0) continue;      // la ISS sale siempre: también manda voz e imágenes
             for (Orbita.Pase p : s.orbita().pases(sitio, calculadoMs, calculadoMs + DIA)) if (p.altura() >= minima || SeguirSatelite.actual() != null && SeguirSatelite.actual().sat.norad() == s.norad() && p.sale() <= calculadoMs) l.add(new Fila(s, p));
         }
         l.sort(Comparator.comparingLong((Fila f) -> f.pase().sale()));
@@ -308,8 +344,33 @@ final class VentanaSatelites extends JDialog {
         if (cual >= 0) tabla.setRowSelectionInterval(cual, cual);
         poniendo = false;
         cabecera();
+        decirQuienManda();
         elegir(cual < 0 ? null : l.get(cual));
         decirDeCuando();
+    }
+
+    private static boolean entra(Satelites.Satelite s, int que) {
+        return switch (que) {
+            case 0 -> s.habla() || s.norad() == Satelites.ISS;
+            case 1 -> s.fm();
+            case 2 -> s.lateral();
+            case IMAGENES -> s.tiene(Satelites.SSTV) || s.norad() == Satelites.ISS;
+            case TIEMPO -> s.tiene(Satelites.TIEMPO);
+            case BALIZAS -> s.tiene(Satelites.CW);
+            default -> true;
+        };
+    }
+    /** Cuántas veces se ha oído hoy haciendo eso; -1 = no se sabe (de los del tiempo y de las balizas no lleva nadie la cuenta). */
+    private int veces(Satelites.Satelite s) {
+        int que = tipo.getSelectedIndex();
+        return que == IMAGENES || que == TODOS && !s.habla() && s.tiene(Satelites.SSTV) ? datos.oidosImagenes(s) : que == TIEMPO || que == BALIZAS || !s.habla() ? -1 : datos.oidos(s);
+    }
+    private String queHace(Satelites.Satelite s) {
+        int que = tipo.getSelectedIndex();
+        if (que == IMAGENES || que == TODOS && !s.habla() && s.tiene(Satelites.SSTV)) return "Imágenes";
+        if (que == TIEMPO || que == TODOS && !s.habla() && s.tiene(Satelites.TIEMPO)) return "Del tiempo";
+        if (que == BALIZAS || !s.habla()) return "CW";
+        return s.fm() ? s.lateral() ? "FM y SSB" : "FM" : "SSB y CW";
     }
 
     private boolean local = false;
@@ -341,8 +402,8 @@ final class VentanaSatelites extends JDialog {
             case 2 -> Math.round(p.duraMs() / 60_000.0) + " min";
             case 3 -> Math.round(p.altura()) + "°";
             case 4 -> Orbita.hacia(p.rumboSale()) + " → " + Orbita.hacia(p.rumboPone());
-            case 5 -> f.sat().fm() ? f.sat().lateral() ? "FM y SSB" : "FM" : "SSB y CW";
-            default -> { int n = datos.oidos(f.sat()); yield n < 0 ? "—" : n == 0 ? "no" : n == 1 ? "1 vez" : n + " veces"; }
+            case 5 -> queHace(f.sat());
+            default -> { int n = veces(f.sat()); yield n < 0 ? "—" : n == 0 ? "no" : n == 1 ? "1 vez" : n + " veces"; }
         };
     }
 
@@ -360,15 +421,21 @@ final class VentanaSatelites extends JDialog {
             canales.setVisible(canales.getItemCount() > 1);
             canales.setMaximumSize(canales.getPreferredSize());
             SeguirSatelite s = suyo();
-            int cual = s == null ? 0 : Math.max(0, f.sat().canales().indexOf(s.canal));
+            int cual = s == null ? elDelFiltro(f.sat()) : Math.max(0, f.sat().canales().indexOf(s.canal));
             canales.setSelectedIndex(cual);
             poniendo = false;
             ponerCanal(f.sat().canales().get(cual));
         } else pintar();
     }
     private static String mhz(long hz, int cifras) { return String.format(Locale.US, "%." + cifras + "f", hz / 1e6); }
+    /** El mismo satélite puede tener varias cosas: primero, la que se está buscando. */
+    private int elDelFiltro(Satelites.Satelite s) {
+        String q = switch (tipo.getSelectedIndex()) { case IMAGENES -> Satelites.SSTV; case TIEMPO -> Satelites.TIEMPO; case BALIZAS -> Satelites.CW; default -> ""; };
+        for (int i = 0; i < s.canales().size(); i++) if (s.canales().get(i).que().equals(q)) return i;
+        return 0;
+    }
     private static String resumen(Satelites.Canal c) {
-        if (c.soloEscuchar()) return "Solo escuchar · " + mhz(c.bajaDe(), 3);
+        if (c.soloEscuchar()) return switch (c.que()) { case Satelites.SSTV -> "Imágenes"; case Satelites.TIEMPO -> "Fotos del tiempo"; case Satelites.CW -> "Baliza en CW"; default -> "Voz e imágenes"; } + " · " + mhz(c.bajaDe(), 3);
         return (c.fm() ? "FM · " : "SSB y CW · ") + mhz(c.subeDe(), 3) + " → " + mhz(c.bajaDe(), 3);
     }
 
@@ -423,7 +490,9 @@ final class VentanaSatelites extends JDialog {
         Orbita.Pase p = elegida.pase();
         Orbita.Vista v = elegida.sat().orbita().desde(sitio, ahora);
         boolean ya = p.sale() <= ahora && ahora < p.pone();
-        nombre.setText(elegida.sat().nombre());
+        String como = elegida.sat().enTitulo();
+        nombre.setFont(new Font("Arial", Font.BOLD, como.length() > 16 ? 17 : 22));
+        nombre.setText(como);
         cuando.setText(ya ? "Pasando ahora: quedan " + dura(p.pone() - ahora) : ahora < p.sale() ? "Empieza en " + dura(p.sale() - ahora) : "Ya se ha puesto");
         cuando.setForeground(ya ? VERDE : CLARO);
         double r = ya && v != null ? v.rumbo() : p.rumboSale();
@@ -440,26 +509,30 @@ final class VentanaSatelites extends JDialog {
         int aj = canal.ancho() ? (Integer) ajuste.getValue() : 0;
         boolean lejos = v == null || v.altura() < -8;      // antes de que salga, lo que habrá que poner al empezar
         Orbita.Vista w = lejos ? elegida.sat().orbita().desde(sitio, p.sale()) : v;
-        bajaAhora.setText(w == null ? "—" : mhz(s != null && s.escucha() > 0 ? s.escucha() : w.seOye(b), 4));
+        bajaAhora.setText(w == null ? "—" : mhz(s != null && s.escucha() > 0 ? s.escucha() : w.seOye(b) + canal.corre(), 4));
         subeAhora.setText(u <= 0 ? "solo escuchar" : w == null ? "—" : mhz(s != null && s.transmite() > 0 ? s.transmite() : w.hayQueTransmitir(u + aj), 4));
         subeAhora.setFont(subeAhora.getFont().deriveFont(u <= 0 ? 16f : 24f));
         bajaTxt.setText("La del satélite: " + mhz(b, 3));
         sube.setText(u <= 0 ? " " : "La del satélite: " + mhz(u, 3) + (aj == 0 ? "" : aj > 0 ? " + " + aj + " Hz" : " − " + -aj + " Hz"));
-        bajaNota.setText(canal.modoBaja() + (canal.nota().isEmpty() ? "" : " · " + canal.nota()));
-        subeNota.setText(u <= 0 ? " " : canal.modoSube() + (canal.fm() ? canal.tono() > 0 ? " · subtono " + String.format(Locale.GERMANY, "%.1f", canal.tono()) + " Hz" : " · sin subtono" : canal.alReves() ? " · va al revés que la bajada" : ""));
-        apuntar.setEnabled(u > 0);
+        bajaNota.setText(canal.que().equals(Satelites.TIEMPO) ? "Fotos del tiempo · con un receptor SDR" : canal.modoBaja() + (canal.nota().isEmpty() ? "" : " · " + canal.nota()) + (canal.corre() != 0 ? " (sonará a 700 Hz)" : ""));
+        subeNota.setText(u <= 0 ? "No transmitas aquí: es la frecuencia del satélite" : canal.modoSube() + (canal.fm() ? canal.tono() > 0 ? " · subtono " + String.format(Locale.GERMANY, "%.1f", canal.tono()) + " Hz" : " · sin subtono" : canal.alReves() ? " · va al revés que la bajada" : ""));
+        boolean ver = u <= 0 && (canal.que().equals(Satelites.SSTV) || canal.que().equals(Satelites.VOZ));
+        apuntar.setText(ver ? "Ver las imágenes" : "Apuntar contacto");
+        apuntar.setToolTipText(ver ? "Abre DIGITALES en SSTV para verlas y guardarlas según llegan" : "Prepara el contacto en la ventana principal: banda, modo, las dos frecuencias y la vía");
+        apuntar.setEnabled(u > 0 || ver);
         String pega = SeguirSatelite.pega(app, canal);
         if (s != null) {
             seguir.setText("DEJAR DE SEGUIRLO");
             seguir.setEnabled(true);
             seguir.setToolTipText("La emisora vuelve a como estaba");
-            decir("Siguiendo a " + s.sat.nombre() + " con la emisora. EN PRUEBAS. Transmite tú con el micro.", VERDE);
+            decir("Siguiendo a " + s.sat.nombre() + " con la emisora. EN PRUEBAS." + (s.canal.soloEscuchar() ? "" : " Transmite tú con el micro."), VERDE);
         } else {
             boolean pronto = p.sale() - ahora < 15 * 60_000L;
             SeguirSatelite otro = SeguirSatelite.actual();
             seguir.setText("SEGUIR CON LA EMISORA");
             seguir.setEnabled(pega == null && pronto);
-            seguir.setToolTipText(pega != null ? pega : pronto ? "Pone las dos frecuencias, los modos y el subtono, y los va corrigiendo durante el pase. No transmite" : "Se puede desde 15 minutos antes del pase");
+            seguir.setToolTipText(pega != null ? pega : !pronto ? "Se puede desde 15 minutos antes del pase" : u <= 0 ? "Pone la frecuencia y el modo, y la va corrigiendo durante el pase. No transmite"
+                    : "Pone las dos frecuencias, los modos y el subtono, y los va corrigiendo durante el pase. No transmite");
             if (otro != null && otro.enMarcha()) decir("La emisora está siguiendo a " + otro.sat.nombre() + ".", VERDE);
             else decir(!ultimoFin.isEmpty() ? ultimoFin : pega != null ? pega : pronto ? " " : "Se podrá seguir con la emisora desde 15 minutos antes.", ultimoFin.isEmpty() ? EstiloB26.NOTA : NARANJA);
         }
@@ -482,6 +555,7 @@ final class VentanaSatelites extends JDialog {
 
     private void apuntar() {
         if (canal == null) return;
+        if (canal.soloEscuchar()) { VentanaDigitales.abrirSstv(app); return; }
         long u = canal.subidaDe(baja);
         if (suyo() == null) {
             LibroGuardiaUI.PorSatelite p = new LibroGuardiaUI.PorSatelite(Via.SATELITE + " " + elegida.sat().nombre(), canal.fm() ? "FM" : "SSB", u, baja, false, elegida.pase().pone() + 120_000);

@@ -54,6 +54,11 @@ Es un donativo voluntario, de una sola vez. No es una suscripción ni da derecho
 ### Satélites
 - Qué satélites de radioaficionado pasan por encima de tu casa en las próximas 24 horas, hacia dónde apuntar la antena y en qué frecuencias hablar.
 - Con una emisora de 2 m y 70 cm, los sigue: pone las dos frecuencias y las va corrigiendo durante el pase (en pruebas).
+- También los que solo se escuchan: los que mandan imágenes, los del tiempo y las balizas en CW.
+
+### Imágenes por radio (SSTV)
+- Recibe las imágenes de la Estación Espacial, de los satélites y las que manda la gente en HF y en CB: se van viendo según llegan y se guardan solas.
+- Vale cualquier sonido que entre en el ordenador: el de la emisora, o el del micrófono con un walkie al lado.
 
 ### Actividades y diplomas
 - Puedes crear actividades **simples** (a un contacto) o **por puntos y bandas**.
@@ -179,7 +184,7 @@ En **Documentos\Libro de Guardia**. Haz copia de esa carpeta de vez en cuando.
 **Datos y componentes incluidos:**
 - Mapa: © colaboradores de [OpenStreetMap](https://www.openstreetmap.org/copyright), datos bajo licencia ODbL.
 - Contornos del mapa del mundo: [Natural Earth](https://www.naturalearthdata.com) (dominio público).
-- Satélites: órbitas y avisos de quién se oye, de [AMSAT](https://www.amsat.org); frecuencias, de [SatNOGS DB](https://db.satnogs.org) (licencia [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.es)).
+- Satélites: órbitas y avisos de quién se oye, de [AMSAT](https://www.amsat.org); frecuencias y alguna órbita, de [SatNOGS DB](https://db.satnogs.org) (licencia [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.es)).
 - Banderas: [flag-icons](https://github.com/lipis/flag-icons), de Panayiotis Lipiridis (licencia MIT).
 - Prefijos DXCC: derivados de [k0swe/dxcc-json](https://github.com/k0swe/dxcc-json) (licencia Apache 2.0), basado en la lista DXCC de la ARRL.
 - [Apache PDFBox](https://pdfbox.apache.org) (Apache 2.0), [SQLite JDBC](https://github.com/xerial/sqlite-jdbc) (Apache 2.0) y [JACOB](https://github.com/freemansoft/jacob-project) (LGPL).
@@ -187,6 +192,7 @@ En **Documentos\Libro de Guardia**. Haz copia de esa carpeta de vez en cuando.
 
 - FT8, FT4 y WSPR: pasados a Java a partir de [WSJT-X](https://wsjt.sourceforge.io/) (K1JT y colaboradores, GPL v3) y [ft8_lib](https://github.com/kgoba/ft8_lib) (Kārlis Goba, MIT).
 - RTTY: traducción a Java de la recepción de [MMTTY](https://github.com/n5ac/mmtty) (JE3HHT y Nobuyuki Oba, LGPL v3).
+- SSTV: adaptación del descodificador de [Robot36](https://github.com/xdsopl/robot36) (Ahmet Inan, licencia 0BSD).
 
 Los textos completos de todas las licencias van en la carpeta **licencias** del programa.
 

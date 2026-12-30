@@ -11,11 +11,21 @@ import java.util.*;
  * Los datos son públicos y cada ordenador los baja de quien los hace, sin pasar por ningún servidor nuestro:
  * - Órbitas (dos veces al día) y quién se oye: AMSAT.
  * - Frecuencias: SatNOGS DB, con licencia CC BY-SA 4.0: hay que nombrarla donde se enseñen.
+ * 2.68: también los que solo se escuchan (los que mandan imágenes, los del tiempo y las balizas en CW), con las órbitas que faltan en la lista de AMSAT.
  * Lo último que se ha bajado se guarda en Documentos\Libro de Guardia\satelites, para cuando no hay internet.
  */
 final class Satelites {
-    /** Una pareja de frecuencias de un satélite, en Hz. Los de una sola frecuencia tienen «hasta» igual que «desde». Sin subida (0): solo se escucha. */
-    record Canal(int norad, long subeDe, long subeA, long bajaDe, long bajaA, boolean alReves, boolean fm, double tono, String nota) {
+    /** Lo que mandan los que solo se escuchan: imágenes, fotos del tiempo, balizas en Morse o voz. */
+    static final String SSTV = "SSTV", TIEMPO = "TIEMPO", CW = "CW", VOZ = "VOZ";
+    static final int ISS = 25544;
+
+    /** Una pareja de frecuencias de un satélite, en Hz. Los de una sola frecuencia tienen «hasta» igual que «desde». Sin subida (0): solo se escucha, y «que» dice qué. */
+    record Canal(int norad, long subeDe, long subeA, long bajaDe, long bajaA, boolean alReves, boolean fm, double tono, String nota, String que) {
+        Canal(int norad, long subeDe, long subeA, long bajaDe, long bajaA, boolean alReves, boolean fm, double tono, String nota) {
+            this(norad, subeDe, subeA, bajaDe, bajaA, alReves, fm, tono, nota, subeDe <= 0 ? VOZ : "");
+        }
+        /** Las balizas en CW se escuchan en USB y un poco más abajo, para que suenen a 700 Hz. */
+        int corre() { return que.equals(CW) ? -700 : 0; }
         boolean soloEscuchar() { return subeDe <= 0; }
         /** Un trozo de banda, para banda lateral y CW: cada uno se pone donde haya hueco. */
         boolean ancho() { return bajaA - bajaDe >= 3000; }
@@ -30,16 +40,21 @@ final class Satelites {
         String modoSube() { return fm ? "FM" : alReves ? "LSB" : "USB"; }      // si da la vuelta a la banda, también al modo
     }
 
-    record Satelite(int norad, String nombre, Orbita orbita, List<Canal> canales) {
-        boolean fm() { return canales.stream().anyMatch(Canal::fm); }
-        boolean lateral() { return canales.stream().anyMatch(c -> !c.fm()); }
+    /** «otros»: con qué otros nombres sale; el primero, el que se enseña junto al suyo. */
+    record Satelite(int norad, String nombre, List<String> otros, Orbita orbita, List<Canal> canales) {
+        boolean habla() { return canales.stream().anyMatch(c -> !c.soloEscuchar()); }
+        boolean fm() { return canales.stream().anyMatch(c -> !c.soloEscuchar() && c.fm()); }
+        boolean lateral() { return canales.stream().anyMatch(c -> !c.soloEscuchar() && !c.fm()); }
+        boolean tiene(String que) { return canales.stream().anyMatch(c -> c.que().equals(que)); }
+        String enTitulo() { return otros.isEmpty() ? nombre : nombre + " (" + otros.get(0) + ")"; }
     }
 
     private static final String ORBITAS = "https://orbdata.amsat.org/gpdata/AMSAT-GeneralPerturbations.json",
-            FRECUENCIAS = "https://db.satnogs.org/api/transmitters/?format=json&status=active&type=", OIDOS = "https://status.amsat.org/api/v1/summary.php?hours=24";
+            FRECUENCIAS = "https://db.satnogs.org/api/transmitters/?format=json&status=active&type=", OIDOS = "https://status.amsat.org/api/v1/summary.php?hours=24",
+            ESCUCHAR = "https://db.satnogs.org/api/transmitters/?format=json&status=active&mode=", TLE = "https://db.satnogs.org/api/tle/?format=json&norad_cat_id=";
     /** Solo para las pruebas: otra dirección en vez de las de verdad. */
     private static final String PRUEBAS = System.getProperty("b26.satelites", "");
-    private static final long HORA = 3600_000L, CADA_ORBITAS = 12 * HORA, CADA_FRECUENCIAS = 7 * 24 * HORA, CADA_OIDOS = 15 * 60_000L;
+    private static final long HORA = 3600_000L, CADA_ORBITAS = 12 * HORA, CADA_FRECUENCIAS = 7 * 24 * HORA, CADA_IMAGENES = 24 * HORA, CADA_OIDOS = 15 * 60_000L;
     /** Con datos de hace más de un mes no se sabe bien por dónde va: no se enseña. */
     private static final long VIEJA = 30 * 24 * HORA;
 
@@ -53,11 +68,22 @@ final class Satelites {
             fm(40931, 145_880_000, 435_880_000, 88.5), fm(22825, 145_850_000, 436_795_000, 0), fm(101101, 145_925_000, 436_888_000, 0), fm(67291, 145_920_000, 436_950_000, 67)};
     /** La Estación Espacial también habla y manda imágenes aquí, y eso no sale en las listas de repetidores. */
     private static final Canal ISS_ESCUCHAR = new Canal(25544, 0, 0, 145_800_000, 145_800_000, false, true, 0, "voz de los astronautas e imágenes (SSTV)");
+    /** 2.68: los que mandan imágenes y los del tiempo, por si no hay internet la primera vez (SatNOGS DB, diciembre de 2026). Los del tiempo son siempre estos. */
+    private static final Canal[] IMAGENES_DE_CASA = {imagen(ISS, 437_550_000), imagen(57172, 437_625_000), imagen(67290, 437_350_000), imagen(67291, 436_950_000), imagen(67287, 437_180_000),
+            imagen(57189, 437_825_000), imagen(57182, 436_080_000), imagen(57180, 435_290_000), imagen(57203, 436_125_000), imagen(100470, 435_175_000)};
+    private static final Canal[] DEL_TIEMPO = {tiempo(57166, 137_900_000), tiempo(57166, 137_100_000), tiempo(59051, 137_100_000), tiempo(59051, 137_900_000)};
+    private static Canal imagen(int n, long hz) { return new Canal(n, 0, 0, hz, hz, false, true, 0, "imágenes (SSTV)", SSTV); }
+    private static Canal tiempo(int n, long hz) { return new Canal(n, 0, 0, hz, hz, false, false, 0, "fotos del tiempo", TIEMPO); }
+    /** Cómo los llama todo el mundo y con qué indicativo salen en los avisos de AMSAT: en las listas de órbitas vienen de cualquier manera («OBJECT AV»). */
+    private static final Map<Integer, List<String>> CONOCIDOS = Map.ofEntries(Map.entry(57172, List.of("UMKA-1", "RS40S")), Map.entry(57189, List.of("VIZARD-METEO", "RS38S")),
+            Map.entry(67290, List.of("CHOLBON", "RS18S")), Map.entry(67291, List.of("RS95S", "QMR-KWT-2")), Map.entry(67287, List.of("LUCA-1", "RS90S")), Map.entry(57180, List.of("MONITOR-3", "RS58S")),
+            Map.entry(57182, List.of("MONITOR-4", "RS57S")), Map.entry(57203, List.of("UTMN2", "RS27S")), Map.entry(67279, List.of("GALAPAGOS-UTE", "HC1PX")),
+            Map.entry(57166, List.of("METEOR-M2 3")), Map.entry(59051, List.of("METEOR-M2 4")));
     private static Canal fm(int n, long sube, long baja, double tono) { return new Canal(n, sube, sube, baja, baja, false, true, tono, ""); }
     private static Canal banda(int n, long s1, long s2, long b1, long b2, boolean alReves) { return new Canal(n, s1, s2, b1, b2, alReves, false, 0, ""); }
 
     private volatile List<Satelite> lista = List.of();
-    private volatile Map<String, Integer> oidos = Map.of();
+    private volatile Map<String, Integer> oidos = Map.of(), oidosImagenes = Map.of();
     private volatile long oidosMs = 0;
     private volatile String fallo = "";
     private volatile boolean bajando = false;
@@ -68,7 +94,14 @@ final class Satelites {
     /** «» = todo bien. */
     String fallo() { return fallo; }
     /** Cuántos avisos de que se oye hay en las últimas 24 horas; -1 = no se sabe. */
-    int oidos(Satelite s) { return oidosMs == 0 ? -1 : oidos.getOrDefault(clave(s.nombre()), 0); }
+    int oidos(Satelite s) { return oidosMs == 0 ? -1 : cuantos(oidos, s); }
+    /** Lo mismo, pero mandando imágenes. */
+    int oidosImagenes(Satelite s) { return oidosMs == 0 ? -1 : cuantos(oidosImagenes, s); }
+    private static int cuantos(Map<String, Integer> m, Satelite s) {
+        Set<String> k = new LinkedHashSet<>(List.of(clave(s.nombre())));
+        for (String o : s.otros()) k.add(clave(o));
+        return k.stream().mapToInt(x -> m.getOrDefault(x, 0)).sum();
+    }
     /** De cuándo son las órbitas que se están usando: cuándo se bajaron. 0 = no hay. */
     long orbitasDe() { File f = fichero("orbitas.json"); return f.isFile() ? f.lastModified() : 0; }
 
@@ -99,7 +132,14 @@ final class Satelites {
                     bajar(FRECUENCIAS + "Transceiver", "transceiver", "frecuencias2.json", "[");
                     nuevas = true;
                 } catch (Exception e) { mal.add("las frecuencias (" + porque(e) + ")"); }
+                if (vieja("imagenes.json", CADA_IMAGENES)) try { bajar(ESCUCHAR + 5, "sstv", "imagenes.json", "["); nuevas = true; } catch (Exception e) { mal.add("los que mandan imágenes (" + porque(e) + ")"); }
+                if (vieja("cw.json", CADA_FRECUENCIAS)) try { bajar(ESCUCHAR + 6, "cw", "cw.json", "["); nuevas = true; } catch (Exception e) { mal.add("las balizas en CW (" + porque(e) + ")"); }
                 if (nuevas) { leerGuardado(); alCambiar.run(); }
+                if (fichero("orbitas.json").isFile() && (vieja("orbitas2.json", 2 * CADA_ORBITAS) || !faltan.isEmpty() && nuevas)) try {
+                    bajarLasQueFaltan();
+                    leerGuardado();
+                    alCambiar.run();
+                } catch (Exception e) { mal.add("las órbitas de los que solo se escuchan (" + porque(e) + ")"); }
                 if (System.currentTimeMillis() - oidosMs > CADA_OIDOS) try { bajar(OIDOS, "oidos", "oidos.json", "{"); leerOidos(); } catch (Exception e) { mal.add("quién se oye (" + porque(e) + ")"); }
                 fallo = mal.isEmpty() ? "" : mal.stream().allMatch(x -> x.endsWith("(sin conexión)")) ? "Sin internet: no se han podido bajar los datos" : "No se han podido bajar " + String.join(" ni ", mal);
             } catch (RuntimeException e) {
@@ -116,18 +156,48 @@ final class Satelites {
     private static String porque(Exception e) { return e instanceof java.net.ConnectException || e instanceof java.net.UnknownHostException || e.getMessage() == null ? "sin conexión" : e.getMessage(); }
     private static boolean vieja(String n, long cada) { File f = fichero(n); return !f.isFile() || System.currentTimeMillis() - f.lastModified() > cada; }
 
+    /** Los que solo se escuchan y no están en la lista de AMSAT (los del tiempo y alguno de los que mandan imágenes). */
+    private volatile Set<Integer> faltan = Set.of();
+    /** Sus órbitas se piden una a una a SatNOGS DB: son muy pocas. */
+    private void bajarLasQueFaltan() throws Exception {
+        List<String> l = new ArrayList<>();
+        Exception mal = null;
+        int van = 0;
+        for (int n : faltan) {
+            if (++van > 20) break;
+            try {
+                String t = pedir(TLE + n, "tle-" + n, "[");
+                if (leeJson(t) instanceof List<?> x && !x.isEmpty()) l.add(t.substring(1, t.length() - 1));
+            } catch (Exception e) {
+                mal = e;
+                if (l.isEmpty() && van >= 2) break;      // no contesta: no se insiste
+            }
+        }
+        if (l.isEmpty() && mal != null) throw mal;
+        guardar("orbitas2.json", "[" + String.join(",", l) + "]");
+    }
+
     private static void bajar(String url, String prueba, String nombre, String empieza) throws Exception {
+        String t = pedir(url, prueba, empieza);
+        if (t.length() < 60) throw new java.io.IOException("ha llegado otra cosa");
+        guardar(nombre, t);
+    }
+    /** Lo que contesta esa dirección, si se entiende entero. */
+    private static String pedir(String url, String prueba, String empieza) throws Exception {
         try (HttpClient c = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).connectTimeout(Duration.ofSeconds(12)).build()) {
             HttpResponse<String> r = c.send(HttpRequest.newBuilder(URI.create(PRUEBAS.isEmpty() ? url : PRUEBAS + "/" + prueba)).timeout(Duration.ofSeconds(40)).header("Accept", "application/json")
                     .header("User-Agent", "Bitacora26/" + LibroGuardiaUI.VERSION_APP + " (+https://bitacora26.es)").build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (r.statusCode() != 200) throw new java.io.IOException("contesta " + r.statusCode());
             String t = r.body().trim();
-            if (!t.startsWith(empieza) || t.length() < 60) throw new java.io.IOException("ha llegado otra cosa");
+            if (!t.startsWith(empieza)) throw new java.io.IOException("ha llegado otra cosa");
             leeJson(t);      // si está a medias o estropeado, no se guarda encima del bueno
-            File d = fichero(nombre), tmp = fichero(nombre + ".bajando");
-            Files.writeString(tmp.toPath(), t, StandardCharsets.UTF_8);
-            Files.move(tmp.toPath(), d.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            return t;
         }
+    }
+    private static void guardar(String nombre, String t) throws java.io.IOException {
+        File d = fichero(nombre), tmp = fichero(nombre + ".bajando");
+        Files.writeString(tmp.toPath(), t, StandardCharsets.UTF_8);
+        Files.move(tmp.toPath(), d.toPath(), StandardCopyOption.REPLACE_EXISTING);
     }
 
     // ------------------------------------------------------------------ entenderlo
@@ -137,10 +207,29 @@ final class Satelites {
             if (fichero(n).isFile()) for (Canal c : canales(Files.readString(fichero(n).toPath(), StandardCharsets.UTF_8))) can.computeIfAbsent(c.norad(), k -> new ArrayList<>()).add(c);
         } catch (Exception e) { System.err.println("[Satélites] " + n + ": " + e); }
         if (can.isEmpty()) for (Canal c : DE_CASA) can.computeIfAbsent(c.norad(), k -> new ArrayList<>()).add(c);
-        if (can.containsKey(25544)) can.get(25544).add(ISS_ESCUCHAR);
+        // 2.68: detrás, los que solo se escuchan
+        List<Canal> im = new ArrayList<>(), cw = new ArrayList<>();
+        try { if (fichero("imagenes.json").isFile()) im.addAll(deEscuchar(Files.readString(fichero("imagenes.json").toPath(), StandardCharsets.UTF_8), SSTV)); } catch (Exception e) { System.err.println("[Satélites] imagenes.json: " + e); }
+        if (im.isEmpty()) im.addAll(List.of(IMAGENES_DE_CASA));
+        try { if (fichero("cw.json").isFile()) cw.addAll(deEscuchar(Files.readString(fichero("cw.json").toPath(), StandardCharsets.UTF_8), CW)); } catch (Exception e) { System.err.println("[Satélites] cw.json: " + e); }
+        for (Canal c : im) if (c.norad() != ISS || c.bajaDe() != ISS_ESCUCHAR.bajaDe()) can.computeIfAbsent(c.norad(), k -> new ArrayList<>()).add(c);
+        can.computeIfAbsent(ISS, k -> new ArrayList<>()).add(ISS_ESCUCHAR);
+        for (Canal c : DEL_TIEMPO) can.computeIfAbsent(c.norad(), k -> new ArrayList<>()).add(c);
+        for (Canal c : cw) can.computeIfAbsent(c.norad(), k -> new ArrayList<>()).add(c);
+        long ahora = System.currentTimeMillis();
+        List<Satelite> l = new ArrayList<>();
         try {
-            if (fichero("orbitas.json").isFile()) lista = satelites(Files.readString(fichero("orbitas.json").toPath(), StandardCharsets.UTF_8), can, System.currentTimeMillis());
+            if (fichero("orbitas.json").isFile()) l.addAll(satelites(Files.readString(fichero("orbitas.json").toPath(), StandardCharsets.UTF_8), can, ahora));
         } catch (Exception e) { System.err.println("[Satélites] orbitas.json: " + e); }
+        Set<Integer> hay = new HashSet<>(), no = new TreeSet<>();
+        for (Satelite s : l) hay.add(s.norad());
+        for (Canal[] x : new Canal[][]{im.toArray(new Canal[0]), DEL_TIEMPO}) for (Canal c : x) if (!hay.contains(c.norad())) no.add(c.norad());
+        faltan = no;
+        try {
+            if (!l.isEmpty() && fichero("orbitas2.json").isFile()) for (Satelite s : deTle(Files.readString(fichero("orbitas2.json").toPath(), StandardCharsets.UTF_8), can, ahora)) if (hay.add(s.norad())) l.add(s);
+        } catch (Exception e) { System.err.println("[Satélites] orbitas2.json: " + e); }
+        l.sort(Comparator.comparing(Satelite::nombre));
+        if (!l.isEmpty()) lista = List.copyOf(l);
         if (oidosMs == 0 && fichero("oidos.json").isFile() && !vieja("oidos.json", 6 * HORA)) try { leerOidos(); oidosMs = fichero("oidos.json").lastModified(); } catch (Exception e) { oidosMs = 0; }
     }
 
@@ -152,17 +241,40 @@ final class Satelites {
             if (!(o instanceof Map<?, ?> m) || numero(m, "NORAD_CAT_ID") <= 0) continue;
             int n = numero(m, "NORAD_CAT_ID");
             List<Canal> c = canales.get(n);
-            String nombre = txt(m, "AMSAT_NAME").isEmpty() ? txt(m, "OBJECT_NAME") : txt(m, "AMSAT_NAME");
+            String a = txt(m, "AMSAT_NAME"), ob = txt(m, "OBJECT_NAME"), nombre = a.isEmpty() || a.matches("(?i)OBJECT [A-Z]{1,3}") && !ob.isEmpty() ? ob : a;
             if (c == null || nombre.isEmpty() || !ya.add(n)) continue;
             try {
                 LocalDateTime t = LocalDateTime.parse(txt(m, "EPOCH").replace("Z", ""));
                 double ms = t.toEpochSecond(ZoneOffset.UTC) * 1000.0 + t.getNano() / 1e6;
                 if (Math.abs(ahora - ms) > VIEJA) continue;
-                l.add(new Satelite(n, bonito(nombre), new Orbita(ms, num(m, "MEAN_MOTION"), num(m, "ECCENTRICITY"), num(m, "INCLINATION"), num(m, "RA_OF_ASC_NODE"), num(m, "ARG_OF_PERICENTER"),
-                        num(m, "MEAN_ANOMALY"), num(m, "BSTAR")), List.copyOf(c)));
+                l.add(conNombre(n, nombre, new Orbita(ms, num(m, "MEAN_MOTION"), num(m, "ECCENTRICITY"), num(m, "INCLINATION"), num(m, "RA_OF_ASC_NODE"), num(m, "ARG_OF_PERICENTER"),
+                        num(m, "MEAN_ANOMALY"), num(m, "BSTAR")), c));
             } catch (Exception sinDatos) { ya.remove(n); }      // los hay sin datos, y alguno de órbita alta
         }
         l.sort(Comparator.comparing(Satelite::nombre));
+        return l;
+    }
+
+    /** Con el nombre por el que lo conoce la gente; lo que va entre paréntesis es otro de sus nombres: «UmKA 1 (RS40S)». */
+    private static Satelite conNombre(int n, String nombre, Orbita o, List<Canal> c) {
+        List<String> k = CONOCIDOS.get(n);
+        if (k != null) return new Satelite(n, k.get(0), k.subList(1, k.size()), o, List.copyOf(c));
+        java.util.regex.Matcher p = java.util.regex.Pattern.compile("^(.+?)\\s*\\((.+)\\)$").matcher(nombre.trim());
+        return p.matches() ? new Satelite(n, bonito(p.group(1)), List.of(bonito(p.group(2))), o, List.copyOf(c)) : new Satelite(n, bonito(nombre), List.of(), o, List.copyOf(c));
+    }
+    /** 2.68: las órbitas que vienen en dos líneas (las de SatNOGS DB). */
+    static List<Satelite> deTle(String json, Map<Integer, List<Canal>> canales, long ahora) {
+        List<Satelite> l = new ArrayList<>();
+        for (Object o : (List<?>) leeJson(json)) {
+            if (!(o instanceof Map<?, ?> m)) continue;
+            int n = numero(m, "norad_cat_id");
+            List<Canal> c = canales.get(n);
+            if (c == null) continue;
+            try {
+                Orbita x = Orbita.deTle(txt(m, "tle1"), txt(m, "tle2"));
+                if (Math.abs(ahora - x.epocaMs) <= VIEJA) l.add(conNombre(n, txt(m, "tle0").replaceFirst("^0 ", ""), x, c));
+            } catch (RuntimeException sinDatos) { System.err.println("[Satélites] " + n + ": " + sinDatos); }
+        }
         return l;
     }
 
@@ -193,19 +305,40 @@ final class Satelites {
         }
         return l;
     }
+    /** 2.68: los que solo se escuchan. De cada satélite, como mucho tres frecuencias, y primero la que se ha apuntado hace menos: es la que se está usando. */
+    static List<Canal> deEscuchar(String json, String que) {
+        Map<Integer, Map<Long, String>> d = new LinkedHashMap<>();
+        for (Object o : (List<?>) leeJson(json)) {
+            if (!(o instanceof Map<?, ?> m) || Boolean.FALSE.equals(m.get("alive")) || !txt(m, "type").isEmpty() && !txt(m, "type").equalsIgnoreCase("Transmitter")) continue;
+            int n = numero(m, "norad_cat_id");
+            long b = hz(m, "downlink_low");
+            if (n > 0 && sirve(b) && b > 100_000_000) d.computeIfAbsent(n, k -> new HashMap<>()).merge(b, txt(m, "updated"), (x, y) -> x.compareTo(y) > 0 ? x : y);
+        }
+        List<Canal> l = new ArrayList<>();
+        d.forEach((n, f) -> f.entrySet().stream().sorted((x, y) -> y.getValue().compareTo(x.getValue())).limit(3)
+                .forEach(x -> l.add(que.equals(SSTV) ? imagen(n, x.getKey()) : new Canal(n, 0, 0, x.getKey(), x.getKey(), false, false, 0, "baliza en CW", CW))));
+        return l;
+    }
     private static boolean sirve(long hz) { return hz >= 28_000_000 && hz <= 29_700_000 || hz >= 50_000_000 && hz <= 54_000_000 || hz >= 144_000_000 && hz <= 148_000_000 || hz >= 420_000_000 && hz <= 450_000_000; }
     /** El de la lista de subtonos que más se le parece («67» → 67,0); 0 = ninguno. */
     static double subtono(double hz) { for (int c : YaesuTodoModo.CTCSS) if (Math.abs(c / 10.0 - hz) < 0.35) return c / 10.0; return 0; }
 
     private void leerOidos() throws Exception {
-        oidos = oidos(Files.readString(fichero("oidos.json").toPath(), StandardCharsets.UTF_8));
+        String t = Files.readString(fichero("oidos.json").toPath(), StandardCharsets.UTF_8);
+        oidosImagenes = oidos(t, true);
+        oidos = oidos(t, false);
         oidosMs = System.currentTimeMillis();
     }
-    static Map<String, Integer> oidos(String json) {
+    static Map<String, Integer> oidos(String json) { return oidos(json, false); }
+    /** Cada aviso lleva detrás qué se ha oído: «RS95S_[FM]», «RS95S_[SSTV]», «AO-7_[V/a]»… La telemetría y los datos no cuentan. */
+    static Map<String, Integer> oidos(String json, boolean imagenes) {
         Map<String, Integer> r = new HashMap<>();
         Object d = leeJson(json) instanceof Map<?, ?> m ? m.get("data") : null;
         if (!(d instanceof List<?> l)) throw new IllegalArgumentException("la lista de quién se oye ha cambiado");
-        for (Object o : l) if (o instanceof Map<?, ?> m && txt(m, "report").equalsIgnoreCase("Heard")) r.merge(clave(txt(m, "name").isEmpty() ? txt(m, "satellite_display_name") : txt(m, "name")), (int) num(m, "report_count"), Integer::sum);
+        for (Object o : l) if (o instanceof Map<?, ?> m && txt(m, "report").equalsIgnoreCase("Heard")) {
+            String n = txt(m, "name").isEmpty() ? txt(m, "satellite_display_name") : txt(m, "name"), que = n.replaceFirst("^[^\\[]*\\[?", "").toUpperCase(Locale.ROOT);
+            if (imagenes ? que.contains("SSTV") : !que.matches(".*(SSTV|SSDV|TLM|DIGI|CODEC|MUSIC|CREW).*")) r.merge(clave(n), (int) num(m, "report_count"), Integer::sum);
+        }
         return r;
     }
 

@@ -240,6 +240,7 @@ final class Ajustes {
     /** DIGITALES, si está abierta en un modo que va con el que tiene la emisora. */
     static String digitalDeAhora(int modo) {
         String n = ControlEmisora.nombreModo(modo), d = VentanaDigitales.abiertaEn();
+        if (d.equals("SSTV")) d = "";      // 2.68: las imágenes van en fonía
         boolean cw = n.startsWith("CW"), datos = n.startsWith("DATA");
         if (d.equals("CW") && (cw || datos) || !d.isEmpty() && !d.equals("CW") && (datos || n.equals("USB"))) return d;
         return cw || datos ? SOLO : NADA;

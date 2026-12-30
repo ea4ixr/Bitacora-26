@@ -2897,7 +2897,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.67";
+    static final String VERSION_APP = "2.68";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -3263,7 +3263,7 @@ public class LibroGuardiaUI extends JFrame {
         return notas.lines().filter(l -> !l.startsWith(LINEA_DONATIVO)).collect(java.util.stream.Collectors.joining("\n")).replaceAll("\n{3,}", "\n\n").trim();
     }
 
-    private static void abrirEnElNavegador(String url) {
+    static void abrirEnElNavegador(String url) {
         try { Desktop.getDesktop().browse(new URI(url)); }
         catch (Exception ex) { JOptionPane.showMessageDialog(null, "No se pudo abrir el navegador.\nDirección: " + url, "Enlace", JOptionPane.WARNING_MESSAGE); }
     }

@@ -6,6 +6,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * - Si se mueve el dial dentro de la banda del satélite, se queda ahí y la subida va detrás. Si se cambia de banda, se deja de seguir.
  * - Mientras se transmite no se le manda nada (muchas no lo admiten).
  * - Al acabar, la emisora queda como estaba.
+ * 2.68: a los que solo se escuchan (imágenes, balizas) los sigue sin SPLIT ni subida, y con menos cambios: cada uno deja una raya en la imagen.
  * Todo lo que habla con la emisora va en el hilo del CAT; la ventana solo mira lo que hay puesto.
  */
 final class SeguirSatelite {
@@ -19,7 +20,7 @@ final class SeguirSatelite {
     private final Orbita.Sitio sitio;
     private final LibroGuardiaUI app;
     private final RigDirecto.DosBandas como;
-    private final int sesion, tocaRx, tocaTx;
+    private final int sesion, tocaRx, tocaTx, adelanto;
     private final Runnable alCambiar;
     private final AtomicBoolean pendiente = new AtomicBoolean();
     private final javax.swing.Timer reloj;
@@ -48,19 +49,22 @@ final class SeguirSatelite {
         this.ajuste = ajuste;
         this.alCambiar = alCambiar;
         String m = ControlEmisora.emisoraActiva().modelo;
-        como = RigDirecto.dosBandas(m);
+        como = canal.soloEscuchar() ? RigDirecto.paraOir(m) : RigDirecto.dosBandas(m);
         sesion = app.cat.sesionCat;
         // En FM da igual medio kilohercio; en banda lateral se nota enseguida. Donde hay que dejar de escuchar para tocar la subida, se toca menos.
         tocaRx = canal.fm() ? 500 : 20;
         tocaTx = RigDirecto.subidaCorta(m) ? canal.fm() ? 2500 : 200 : canal.fm() ? 500 : 20;
+        adelanto = canal.soloEscuchar() && canal.fm() ? 1000 : 0;      // la frecuencia siempre va bajando: se pone 1 kHz por delante y se deja hasta que se queda 1 kHz atrás
         reloj = new javax.swing.Timer(400, e -> latido());
     }
 
     /** Por qué no se puede seguir ese satélite con la emisora de ahora; null = sí se puede. */
     static String pega(LibroGuardiaUI app, Satelites.Canal c) {
+        if (c.que().equals(Satelites.TIEMPO)) return "Las fotos del tiempo no salen por una emisora: hace falta un receptor SDR.";
         ControlEmisora.EmisoraConfig e = ControlEmisora.emisoraActiva();
         if (e == null || !app.catConectado) return "Conecta la emisora con «Conectar CAT».";
         String m = ControlEmisora.modeloCorto(e.modelo);
+        if (c.soloEscuchar()) return !RigDirecto.oye(e.modelo, c.bajaA()) ? "La " + m + " no recibe esa frecuencia." : RigDirecto.actual == null ? "Hace falta la conexión directa (sin OmniRig): Mi Estación → Mis emisoras." : null;
         if (RigDirecto.dosBandas(e.modelo) == null) return ControlEmisora.topeHz(e.modelo) < 144_000_000 ? "La " + m + " no tiene 2 m ni 70 cm." : "Con la " + m + " todavía no se puede. Pon tú las frecuencias.";
         if (RigDirecto.actual == null) return "Hace falta la conexión directa (sin OmniRig): Mi Estación → Mis emisoras.";
         if (Math.max(c.bajaA(), c.subeA()) > ControlEmisora.topeHz(e.modelo)) return "La " + m + " no llega a esas frecuencias.";
@@ -91,6 +95,7 @@ final class SeguirSatelite {
 
     /** Lo que se apunta en el LOG mientras se sigue: la banda y la frecuencia de subida, la de bajada y la vía. */
     private void decirAlLog() {
+        if (canal.soloEscuchar()) { app.ponerPorSatelite(null); return; }      // con quien solo se escucha no hay contacto que apuntar
         long b = baja, s = canal.subidaDe(dentro(b));
         app.ponerPorSatelite(new LibroGuardiaUI.PorSatelite(Via.SATELITE + " " + sat.nombre(), canal.fm() ? "FM" : cw ? "CW" : "SSB", s, b, true, pase.pone() + 120_000));
     }
@@ -130,10 +135,10 @@ final class SeguirSatelite {
         long ahora = System.currentTimeMillis();
         Orbita.Vista v = sat.orbita().desde(sitio, ahora);
         if (v == null || ahora > pase.pone() + 5000) { acaba(sat.nombre() + " ya se ha puesto", true); return; }
-        long rx = redonda(v.seOye(baja)), tx = canal.soloEscuchar() ? rx : redonda(v.hayQueTransmitir(canal.subidaDe(dentro(baja)) + ajuste));
+        long rx = redonda(v.seOye(baja)) + canal.corre() - adelanto, tx = canal.soloEscuchar() ? 0 : redonda(v.hayQueTransmitir(canal.subidaDe(dentro(baja)) + ajuste));
         if (!preparada) {
             if (r.transmite()) return;
-            r.satPreparar(como, rx, modo(canal.modoBaja()), tx, modo(canal.soloEscuchar() ? canal.modoBaja() : canal.modoSube()), canal.tono());
+            r.satPreparar(como, rx, modo(canal.modoBaja()), tx, modo(canal.modoSube()), canal.tono());
             preparada = true;
             poner(rx, r.satEscucha(), ahora);
             txPuesta = tx;
@@ -143,7 +148,7 @@ final class SeguirSatelite {
         }
         boolean hablando = r.transmite();
         if (hablando) txMs = ahora;
-        if (hablando && como != RigDirecto.DosBandas.ICOM_SAT) return;
+        if (hablando && (como != RigDirecto.DosBandas.ICOM_SAT || canal.soloEscuchar())) return;
         if (r.satAjeno()) { acaba("Has cambiado de frecuencia", false); return; }
         long dial = r.satEscucha();
         boolean sePuede = hablando || ahora - txMs > 700 && mirarDial(dial, ahora);
@@ -151,8 +156,9 @@ final class SeguirSatelite {
         boolean c = !canal.fm() && (r.getInt("Mode") == RigDirecto.PM_CW_U || r.getInt("Mode") == RigDirecto.PM_CW_L);
         if (c != cw) { cw = c; decirAlLog(); }
         if (!sePuede || ahora - movidaMs < 900) return;      // la emisora no ha contestado todavía a lo último, o está moviendo el dial: se le deja
-        rx = redonda(v.seOye(baja));
-        if (Math.abs(rx - rxPuesta) >= tocaRx) {
+        rx = redonda(v.seOye(baja)) + canal.corre() - adelanto;
+        long falta = rx + adelanto - rxPuesta;
+        if (adelanto > 0 ? falta <= -adelanto || falta > adelanto + 500 : Math.abs(rx - rxPuesta) >= tocaRx) {
             if (!r.satBajada(rx, dial)) return;      // acaba de mover el dial: en la vuelta siguiente se mira
             poner(rx, dial, ahora);
         }
