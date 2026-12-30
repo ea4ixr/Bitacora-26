@@ -17,21 +17,19 @@ import java.util.concurrent.*;
 /**
  * 2.69: las fotos del tiempo de los METEOR, con un RTL-SDR: se van viendo según llegan y, al acabar el pase, se guardan solas en Documentos\Libro de Guardia\Fotos del tiempo.
  * No hay que elegir nada: el programa busca la señal, prueba la otra frecuencia si en una no hay nada, y pone la foto derecha.
+ * 2.70: es una pestaña de Satélites: a la derecha se sigue viendo hacia dónde apuntar.
  */
-final class VentanaTiempo extends JDialog {
-    private static final Color CLARO = new Color(226, 232, 242), VERDE = new Color(96, 214, 128), NARANJA = new Color(255, 170, 70), OSCURO = new Color(10, 14, 22);
+final class VentanaTiempo extends JPanel {
+    private static final Color CLARO = new Color(226, 232, 242), VERDE = new Color(96, 214, 128), NARANJA = new Color(255, 170, 70), OSCURO = new Color(10, 14, 22), LINEA = VentanaDigitales.LINEA;
     private static final DateTimeFormatter CUANDO = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC);
     private static final int MINIMO = 160;      // líneas: con menos no se guarda nada
-    private static VentanaTiempo abierta;
 
-    private final LibroGuardiaUI app;
-    private final JLabel nombre = new JLabel("Fotos del tiempo"), cuando = new JLabel(" "), senal = new JLabel("—"), datos = new JLabel("—"), lineas = new JLabel("—");
-    private final JLabel estado = new JLabel(" ") { @Override public Dimension getPreferredSize() { return new Dimension(300, super.getPreferredSize().height); } };
+    private final JLabel lblQue = VentanaDigitales.lbl(" ", VentanaDigitales.f(Font.BOLD, 15), CLARO), lblAyuda = VentanaDigitales.lbl(" ", VentanaDigitales.f(Font.PLAIN, 13), VentanaDigitales.GRIS);
     private final JComboBox<String> vista = new JComboBox<>();
-    private final JButton parar = new JButton("PARAR Y GUARDAR"), carpeta = new JButton("Abrir la carpeta"), borrar = new JButton("Borrar"), ajustes = new JButton("Ajustes del RTL-SDR");
+    private final JButton bCarpeta = VentanaDigitales.boton("CARPETA"), bBorrar = VentanaDigitales.boton("BORRAR"), volver = VentanaDigitales.boton("VER LA QUE LLEGA");
     /** Mirando una guardada, en vez de «Ver» sale el botón para volver a la del pase. */
     private final JPanel elegir = new JPanel(new CardLayout());
-    private final JButton volver = new JButton("Ver la que está llegando");
+    private final JLabel lblCuantas = VentanaDigitales.lbl("GUARDADAS", VentanaDigitales.f(Font.BOLD, 12), VentanaDigitales.AMBAR);
     private final DefaultListModel<File> modelo = new DefaultListModel<>();
     private final JList<File> lista = new JList<>(modelo);
     private final Lienzo lienzo = new Lienzo();
@@ -49,66 +47,41 @@ final class VentanaTiempo extends JDialog {
     private int pintadas = -1;
     private boolean montando = false;
     private boolean poniendo = false;
-    private String ultimoFin = "";
+    private String ultimoFin = "", consejo = "";
 
-    static void abrir(LibroGuardiaUI app) {
-        if (abierta == null) { abierta = new VentanaTiempo(app); abierta.setVisible(true); }
-        abierta.leerCarpeta();
-        abierta.toFront();
-    }
-    static void recibir(LibroGuardiaUI app, Satelites.Satelite s, Satelites.Canal c, Orbita.Sitio sitio, Orbita.Pase p) {
-        abrir(app);
-        abierta.empezar(s, c, sitio, p);
-    }
-
-    private VentanaTiempo(LibroGuardiaUI app) {
-        super(app, "Fotos del tiempo", false);
-        this.app = app;
-        JPanel todo = new JPanel(new BorderLayout(12, 10));
-        todo.setBackground(EstiloB26.FONDO);
-        todo.setBorder(BorderFactory.createEmptyBorder(12, 14, 12, 14));
-
-        JPanel t = new JPanel(new GridLayout(2, 1, 0, 2));
-        t.setOpaque(false);
-        nombre.setFont(new Font("Arial", Font.BOLD, 22));
-        nombre.setForeground(EstiloB26.AMBAR);
-        cuando.setFont(new Font("Arial", Font.BOLD, 14));
-        cuando.setForeground(CLARO);
-        t.add(nombre);
-        t.add(cuando);
-        JPanel n = new JPanel(new GridLayout(1, 3, 8, 0));
-        n.setOpaque(false);
-        n.add(dato("SEÑAL", senal, "Lo que sobresale la señal del ruido. Con 4 dB o más ya sale la foto"));
-        n.add(dato("DATOS", datos, "Si lo que llega se entiende sin fallos"));
-        n.add(dato("LÍNEAS", lineas, "Las líneas de foto que han llegado. Un pase entero tiene unas 4.000"));
-        n.setPreferredSize(new Dimension(420, 62));
-        JPanel norte = new JPanel(new BorderLayout(10, 0));
-        norte.setOpaque(false);
-        norte.add(t, BorderLayout.CENTER);
-        norte.add(n, BorderLayout.EAST);
-        todo.add(norte, BorderLayout.NORTH);
-
-        rollo.setPreferredSize(new Dimension(760, 520));
+    VentanaTiempo() {
+        super(new BorderLayout(8, 0));
+        setOpaque(false);
+        setBorder(BorderFactory.createEmptyBorder(8, 0, 0, 0));
+        rollo.setPreferredSize(new Dimension(400, 300));
+        rollo.setBorder(BorderFactory.createLineBorder(LINEA));
         rollo.getViewport().setBackground(OSCURO);
         rollo.getVerticalScrollBar().setUnitIncrement(40);
         rollo.getViewport().addComponentListener(new ComponentAdapter() { @Override public void componentResized(ComponentEvent e) { pintadas = -1; lienzo.medir(); } });
-        todo.add(rollo, BorderLayout.CENTER);
+        JPanel izq = new JPanel(new BorderLayout(0, 6)), pie = new JPanel(new BorderLayout(0, 3));
+        izq.setOpaque(false);
+        pie.setOpaque(false);
+        pie.add(lblQue, BorderLayout.NORTH);
+        pie.add(lblAyuda, BorderLayout.SOUTH);
+        izq.add(rollo, BorderLayout.CENTER);
+        izq.add(pie, BorderLayout.SOUTH);
+        add(izq, BorderLayout.CENTER);
 
-        JPanel der = new JPanel(new BorderLayout(0, 8));
-        der.setOpaque(false);
-        der.setPreferredSize(new Dimension(270, 100));
-        JPanel v = new JPanel(new BorderLayout(8, 0));
-        v.setOpaque(false);
-        v.add(nota("Ver:"), BorderLayout.WEST);
+        JPanel der = new JPanel(new BorderLayout(0, 6)), n = new JPanel(new BorderLayout(0, 6)), v = new JPanel(new BorderLayout(6, 0)), b = new JPanel(new GridLayout(1, 2, 6, 0));
+        for (JPanel x : new JPanel[]{der, n, v, b, elegir}) x.setOpaque(false);
+        der.setPreferredSize(new Dimension(216, 100));
+        v.add(VentanaDigitales.lbl("Ver", VentanaDigitales.f(Font.BOLD, 12), VentanaDigitales.GRIS), BorderLayout.WEST);
         v.add(vista, BorderLayout.CENTER);
         vista.setToolTipText("De día, en color; de noche, el infrarrojo. También cada canal por separado");
         vista.addActionListener(e -> { if (!poniendo) { pintadas = -1; latido(); } });
         volver.setToolTipText("Deja de mirar la guardada");
         volver.addActionListener(e -> lista.clearSelection());
-        elegir.setOpaque(false);
         elegir.add(v, "ver");
         elegir.add(volver, "volver");
-        der.add(elegir, BorderLayout.NORTH);
+        n.add(elegir, BorderLayout.NORTH);
+        n.add(lblCuantas, BorderLayout.SOUTH);
+        der.add(n, BorderLayout.NORTH);
+        lista.setBackground(VentanaDigitales.CAMPO);
         lista.setFixedCellHeight(86);
         lista.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         lista.setCellRenderer(new Pinta());
@@ -116,71 +89,32 @@ final class VentanaTiempo extends JDialog {
         lista.addListSelectionListener(e -> { if (!e.getValueIsAdjusting()) mirar(lista.getSelectedValue()); });
         lista.addMouseListener(new MouseAdapter() { @Override public void mouseClicked(MouseEvent e) { if (e.getClickCount() == 2 && lista.getSelectedValue() != null) abrirArchivo(lista.getSelectedValue()); } });
         JScrollPane sl = new JScrollPane(lista);
+        sl.setBorder(BorderFactory.createLineBorder(LINEA));
         sl.getVerticalScrollBar().setUnitIncrement(24);
         der.add(sl, BorderLayout.CENTER);
-        JPanel bl = new JPanel(new GridLayout(1, 2, 8, 0));
-        bl.setOpaque(false);
-        carpeta.addActionListener(e -> abrirArchivo(carpeta()));
-        carpeta.setToolTipText("Documentos → Libro de Guardia → Fotos del tiempo");
-        borrar.addActionListener(e -> borrar());
-        bl.add(carpeta);
-        bl.add(borrar);
-        der.add(bl, BorderLayout.SOUTH);
-        todo.add(der, BorderLayout.EAST);
-
-        estado.setFont(new Font("Arial", Font.BOLD, 13));
-        JButton cerrar = new JButton("Cerrar");
-        cerrar.addActionListener(e -> cerrar());
-        ajustes.setToolTipText("Ganancia y corrección, y corriente para el amplificador de la antena");
-        ajustes.addActionListener(e -> EscuchaRtl.ajustes(this));
-        parar.putClientProperty(EstiloB26.PRINCIPAL, Boolean.TRUE);
-        parar.setToolTipText("Deja de recibir y guarda lo que haya llegado");
-        parar.addActionListener(e -> EscuchaRtl.parar(""));
-        JPanel bs = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        bs.setOpaque(false);
-        for (JButton b : new JButton[]{ajustes, cerrar, parar}) bs.add(b);
-        JPanel sur = new JPanel(new BorderLayout(10, 0));
-        sur.setOpaque(false);
-        sur.add(estado, BorderLayout.CENTER);
-        sur.add(bs, BorderLayout.EAST);
-        todo.add(sur, BorderLayout.SOUTH);
-        setContentPane(todo);
-        getRootPane().registerKeyboardAction(x -> cerrar(), KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
-        setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
-        addWindowListener(new WindowAdapter() { @Override public void windowClosing(WindowEvent e) { cerrar(); } });
-        pack();
-        setMinimumSize(new Dimension(900, Math.min(600, EstiloB26.altoPantalla() - 60)));
-        Rectangle r = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
-        setSize(Math.min(1180, r.width - 20), Math.min(820, r.height - 40));
-        setLocationRelativeTo(app);
-        latido();
+        for (JButton x : new JButton[]{bCarpeta, bBorrar, volver}) { x.setFont(VentanaDigitales.f(Font.BOLD, 12)); x.setMargin(new Insets(2, 2, 2, 2)); }
+        bCarpeta.addActionListener(e -> abrirArchivo(carpeta()));
+        bCarpeta.setToolTipText("Abre la carpeta donde se guardan: Documentos → Libro de Guardia → Fotos del tiempo");
+        bBorrar.addActionListener(e -> borrar());
+        b.add(bCarpeta);
+        b.add(bBorrar);
+        der.add(b, BorderLayout.SOUTH);
+        add(der, BorderLayout.EAST);
         reloj.start();
     }
-    private static JLabel nota(String t) { JLabel l = new JLabel(t); l.setFont(new Font("Arial", Font.PLAIN, 13)); l.setForeground(EstiloB26.NOTA); return l; }
-    private static JComponent dato(String titulo, JLabel valor, String ayuda) {
-        JPanel p = new JPanel(new BorderLayout());
-        p.setOpaque(false);
-        p.setBorder(new EstiloB26.Recuadro(""));
-        JLabel l = nota(titulo);
-        l.setHorizontalAlignment(SwingConstants.CENTER);
-        valor.setHorizontalAlignment(SwingConstants.CENTER);
-        valor.setFont(new Font("Arial", Font.BOLD, 18));
-        valor.setForeground(CLARO);
-        p.add(l, BorderLayout.NORTH);
-        p.add(valor, BorderLayout.CENTER);
-        p.setToolTipText(ayuda);
-        valor.setToolTipText(ayuda);
-        return p;
-    }
+    /** Al ir a la pestaña. */
+    void activar() { leerCarpeta(); latido(); }
+    /** Al cerrar Satélites: si estaba llegando una, se guarda lo que haya. */
+    void cerrar() { reloj.stop(); if (recibiendo()) EscuchaRtl.parar(""); }
 
     // ------------------------------------------------------------------ recibir
-    private void empezar(Satelites.Satelite s, Satelites.Canal c, Orbita.Sitio donde, Orbita.Pase p) {
+    void recibir(Satelites.Satelite s, Satelites.Canal c, Orbita.Sitio donde, Orbita.Pase p) {
         if (recibiendo()) EscuchaRtl.parar("");
         lista.clearSelection();
         sat = s;
         sitio = donde;
         pase = p;
-        ultimoFin = "";
+        ultimoFin = consejo = "";
         alNorte = haciaElNorte(s.orbita(), p);
         Meteor m = meteor = new Meteor();
         empezoMs = cambioMs = System.currentTimeMillis();
@@ -200,17 +134,17 @@ final class VentanaTiempo extends JDialog {
         double min = ((p.sale() + p.pone()) / 2.0 - o.epocaMs) / 60_000;
         return o.posicion(min + 0.5)[2] > o.posicion(min - 0.5)[2];
     }
-    private boolean recibiendo() { return escucha != null && escucha.activa(); }
+    boolean recibiendo() { return escucha != null && escucha.activa(); }
 
     private void acabar(String motivo) {
         Foto f = meteor.foto();
-        String de = motivo.isEmpty() ? "" : motivo + ". ";
+        String de = motivo.isEmpty() || motivo.startsWith("El satélite") ? "" : motivo + ". ";
         String mhz = String.format(Locale.US, "%.3f", escucha.baja() / 1e6), quien = sat.nombre();
         escucha = null;
         lienzo.repaint();
         if (f.lineas() < MINIMO) {
-            ultimoFin = de + (f.lineas() > 0 ? "Han llegado muy pocas líneas: no se guarda." : vistoMs >= empezoMs ? "Se ha oído el satélite, pero no han salido datos." : "No se ha oído el satélite.")
-                    + (sat.norad() == 57166 ? " Este está averiado desde el 25 de diciembre de 2026: prueba con el METEOR-M2 4." : " Hace falta una antena para 137 MHz (un dipolo en V) y que vea el cielo.");
+            ultimoFin = de + (f.lineas() > 0 ? "Han llegado muy pocas líneas: no se guarda." : vistoMs >= empezoMs ? "Se ha oído, pero no han salido datos." : "No se ha oído el satélite.");
+            consejo = sat.norad() == 57166 ? "Está averiado desde el 25-12-2026: prueba con el METEOR-M2 4." : "Hace falta una antena para 137 MHz que vea el cielo.";
             return;
         }
         ultimoFin = de + "Guardando la foto…";
@@ -226,7 +160,7 @@ final class VentanaTiempo extends JDialog {
                 t = de + (hechas.size() == 1 ? "Foto guardada." : "Guardadas " + hechas.size() + " fotos del pase.");
             } catch (Exception | OutOfMemoryError e) { System.err.println("[Fotos del tiempo] " + e); t = de + "No se ha podido guardar la foto."; }
             String u = t;
-            SwingUtilities.invokeLater(() -> { ultimoFin = u; for (File x : hechas) if (!modelo.contains(x)) modelo.add(0, x); latido(); });
+            SwingUtilities.invokeLater(() -> { ultimoFin = u; for (File x : hechas) if (!modelo.contains(x)) modelo.add(0, x); contar(); latido(); });
         }, "Fotos del tiempo").start();
     }
     static File carpeta() {
@@ -253,20 +187,16 @@ final class VentanaTiempo extends JDialog {
         long ahora = System.currentTimeMillis();
         boolean r = recibiendo();
         Foto f = meteor == null ? null : meteor.foto();
-        parar.setEnabled(r);
-        borrar.setEnabled(lista.getSelectedValue() != null);
         File mirada = lista.getSelectedValue();
-        volver.setText(r ? "Ver la que está llegando" : "Ver la del último pase");
+        bBorrar.setEnabled(mirada != null);
+        volver.setText(r ? "VER LA QUE LLEGA" : "VER LA DEL PASE");
         ((CardLayout) elegir.getLayout()).show(elegir, mirada != null && f != null && (r || f.lineas() > 0) ? "volver" : "ver");
-        nombre.setText(mirada != null ? VentanaSstv.datos(mirada)[1] : sat != null ? sat.nombre() : "Fotos del tiempo");
-        if (mirada != null) cuando.setText(VentanaSstv.datos(mirada)[0] + " · " + VentanaSstv.datos(mirada)[3]);
-        else if (r) cuando.setText(ahora < pase.sale() ? "Empieza en " + dura(pase.sale() - ahora) : "Pasando ahora: quedan " + dura(pase.pone() - ahora));
-        else cuando.setText(sat == null ? "Para recibir una: Utilidades → Satélites → «Para escuchar: fotos del tiempo»" : " ");
         if (r && meteor.oye()) vistoMs = ahora;
-        senal.setText(r && meteor.oye() ? String.format(Locale.GERMANY, "%.0f dB", Math.max(0, meteor.senal())) : "—");
-        datos.setText(!r || !meteor.oye() ? "—" : meteor.datos() ? "Bien" : "Flojos");
-        datos.setForeground(r && meteor.datos() ? VERDE : CLARO);
-        lineas.setText(f == null || f.lineas() == 0 ? "—" : String.format(Locale.GERMANY, "%,d", f.lineas()));
+        String van = f == null || f.lineas() == 0 ? "" : String.format(Locale.GERMANY, " · %,d líneas", f.lineas());
+        if (mirada != null) { String[] d = VentanaSstv.datos(mirada); lblAyuda.setText("Viendo la de " + d[1] + ", " + d[0] + " · " + d[3]); }
+        else if (r && meteor.oye()) lblAyuda.setText(String.format(Locale.GERMANY, "Señal %.0f dB · datos %s", Math.max(0, meteor.senal()), meteor.datos() ? "bien" : "flojos") + van);
+        else lblAyuda.setText(r ? "Hace falta una antena para 137 MHz que vea el cielo." + van : !consejo.isEmpty() ? consejo : van.isEmpty() ? " " : van.substring(3));
+        lblAyuda.setToolTipText("Con 4 dB o más ya sale la foto. Un pase entero tiene unas 4.000 líneas");
         ponerVistas(f);
         if (r) {
             String hz = String.format(Locale.US, "%.3f", escucha.baja() / 1e6);
@@ -285,7 +215,7 @@ final class VentanaTiempo extends JDialog {
                 for (Satelites.Canal c : sat.canales()) if (c.que().equals(Satelites.TIEMPO)) l.add(c.bajaDe());
                 if (l.size() > 1) escucha.baja(l.get((l.indexOf(escucha.baja()) + 1) % l.size()));
             } else if (meteor.oye()) cambioMs = ahora;
-        } else decir(ultimoFin.isEmpty() ? modelo.isEmpty() && sat == null ? "Todavía no hay ninguna foto guardada." : " " : ultimoFin, CLARO);
+        } else decir(ultimoFin.isEmpty() ? "Elige un pase y recíbelo con el RTL-SDR." : ultimoFin, CLARO);
         if (mirada == null && !montando && f != null && f.lineas() > 0 && f.lineas() != pintadas && (pintadas < 0 || ahora > otraMs) && vista.getSelectedItem() != null) montar(f, vista.getSelectedItem().toString());
     }
     /** Se vuelve a montar cada par de segundos y solo si ha llegado algo; aparte, y sin gastar nunca más de un poco: con una foto muy larga, más de tarde en tarde. */
@@ -326,7 +256,7 @@ final class VentanaTiempo extends JDialog {
         poniendo = false;
         pintadas = -1;
     }
-    private void decir(String t, Color c) { estado.setText(t); estado.setForeground(c); estado.setToolTipText(t.isBlank() ? null : t); }
+    private void decir(String t, Color c) { lblQue.setText(t); lblQue.setForeground(c); lblQue.setToolTipText(t.isBlank() ? null : t); }
     private static String dura(long ms) { long s = Math.max(0, ms / 1000); return s >= 3600 ? s / 3600 + " h " + s % 3600 / 60 + " min" : s / 60 + " min " + s % 60 + " s"; }
 
     private final class Lienzo extends JComponent {
@@ -342,9 +272,9 @@ final class VentanaTiempo extends JDialog {
                 g.drawImage(foto, 0, 0, getWidth(), foto.getHeight() * getWidth() / foto.getWidth(), null);
             } else {
                 g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-                g.setFont(new Font("Arial", Font.PLAIN, 15));
-                g.setColor(EstiloB26.NOTA);
-                String[] t = recibiendo() ? new String[]{"La foto se irá viendo aquí según llegue.", "Hace falta una antena para 137 MHz (un dipolo en V) y que vea el cielo."} : new String[]{"Aquí se ven las fotos de los satélites del tiempo."};
+                g.setFont(VentanaDigitales.f(Font.PLAIN, 13));
+                g.setColor(VentanaDigitales.GRIS);
+                String[] t = recibiendo() ? new String[]{"La foto se irá viendo aquí según llegue."} : new String[]{"Aquí se ven las fotos de los satélites del tiempo.", "Hacen falta un RTL-SDR y una antena para 137 MHz."};
                 FontMetrics m = g.getFontMetrics();
                 for (int i = 0; i < t.length; i++) g.drawString(t[i], (getWidth() - m.stringWidth(t[i])) / 2, getHeight() / 2 + i * 24);
             }
@@ -360,8 +290,9 @@ final class VentanaTiempo extends JDialog {
         if (Collections.list(modelo.elements()).equals(Arrays.asList(l))) return;
         modelo.clear();
         for (File f : l) modelo.addElement(f);
-        latido();
+        contar();
     }
+    private void contar() { lblCuantas.setText("GUARDADAS" + (modelo.isEmpty() ? "" : ": " + modelo.size())); }
     /** Son grandes: se leen ya reducidas al ancho en que se van a ver. */
     private static BufferedImage leer(File f, int ancho) throws java.io.IOException {
         try (ImageInputStream in = ImageIO.createImageInputStream(f)) {
@@ -389,7 +320,7 @@ final class VentanaTiempo extends JDialog {
         boolean papelera = Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.MOVE_TO_TRASH);
         Object[] op = {"Borrar", "No"};
         if (JOptionPane.showOptionDialog(this, papelera ? "¿Borrar esta foto? Irá a la papelera." : "¿Borrar esta foto? No se podrá recuperar.", "Fotos del tiempo", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, op, op[1]) != 0) return;
-        if (papelera ? Desktop.getDesktop().moveToTrash(f) : f.delete()) modelo.removeElement(f); else decir("No se ha podido borrar.", NARANJA);
+        if (papelera ? Desktop.getDesktop().moveToTrash(f) : f.delete()) { modelo.removeElement(f); contar(); } else decir("No se ha podido borrar.", NARANJA);
     }
     private final Map<File, Icon> minis = new LinkedHashMap<>(16, 0.75f, true) { @Override protected boolean removeEldestEntry(Map.Entry<File, Icon> e) { return size() > 40; } };
     private final ExecutorService aparte = new ThreadPoolExecutor(0, 1, 5, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), r -> { Thread t = new Thread(r, "Tiempo-miniaturas"); t.setDaemon(true); return t; });
@@ -399,7 +330,8 @@ final class VentanaTiempo extends JDialog {
             String[] d = VentanaSstv.datos(f);
             super.getListCellRendererComponent(l, "<html><b>" + d[1] + "</b><br>" + d[0].replaceFirst(" (\\d\\d:)", "<br>$1") + "<br>" + d[3] + "</html>", i, sel, false);
             setFont(new Font("Arial", Font.PLAIN, 12));
-            if (!sel) setForeground(CLARO);
+            setBackground(sel ? new Color(48, 70, 104) : VentanaDigitales.CAMPO);
+            setForeground(CLARO);
             setIconTextGap(10);
             setBorder(BorderFactory.createEmptyBorder(3, 5, 3, 5));
             Icon m = minis.get(f);
@@ -419,19 +351,5 @@ final class VentanaTiempo extends JDialog {
             g.dispose();
             SwingUtilities.invokeLater(() -> { minis.put(f, new ImageIcon(m)); lista.repaint(); });
         } catch (Exception noEsImagen) { }
-    }
-
-    private void cerrar() {
-        if (recibiendo()) {
-            Object[] op = {"Parar y cerrar", "Seguir"};
-            if (JOptionPane.showOptionDialog(this, "Se está recibiendo la foto de " + sat.nombre() + ".\n¿Parar, guardar lo que haya llegado y cerrar?", "Fotos del tiempo", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, op, op[1]) != 0) return;
-            EscuchaRtl.parar("");
-        }
-        dispose();
-    }
-    @Override public void dispose() {
-        reloj.stop();
-        if (abierta == this) abierta = null;
-        super.dispose();
     }
 }

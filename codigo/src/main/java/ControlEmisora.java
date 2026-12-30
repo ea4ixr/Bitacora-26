@@ -6926,6 +6926,14 @@ public class ControlEmisora {
             menu.show(btnVozDigital, 0, btnVozDigital.getHeight());
         });
         gModos.add(btnVozDigital);
+        // 2.70: SATÉLITES, la última de la fila: la misma ventana que en Utilidades
+        JButton btnSatelites = new JButton("SATÉLITES");
+        estiloCtrl(btnSatelites);
+        btnSatelites.setFont(new Font("Arial", Font.BOLD, 12));
+        btnSatelites.setMargin(new Insets(3, 1, 3, 1));
+        btnSatelites.setToolTipText("Qué satélites pasan por aquí, hacia dónde apuntar y en qué frecuencia, sus imágenes y las fotos del tiempo");
+        btnSatelites.addActionListener(e -> VentanaSatelites.abrir(app));
+        gModos.add(btnSatelites);
 
         JButton bA = botonCtrl("VFO A"), bB = botonCtrl("VFO B"), bIg = botonCtrl("A=B"), bInt = botonCtrl("A↔B");
         btnVfoA = bA;
@@ -7056,8 +7064,9 @@ public class ControlEmisora {
             });
             for (JComboBox<String> cb : java.util.List.of(cbBandaPeq, cbModoPeq)) {
                 EstiloB26.desplegable(cb);
-                cb.setFont(new Font("Arial", Font.BOLD, 14));
-                cb.setPreferredSize(new Dimension(cb == cbBandaPeq ? 78 : 108, 30));   // 2.49: lo justo, para que quepan MEMORIAS y AJUSTES (crecen si hay sitio)
+                cb.setFont(new Font("Arial", Font.BOLD, 13));
+                EstiloB26.apretar(cb);
+                cb.setPreferredSize(new Dimension(cb == cbBandaPeq ? 69 : 106, 30));   // 2.49: lo justo, para que quepan MEMORIAS y AJUSTES (crecen si hay sitio); 2.70: y SATÉLITES
             }
             JButton bMem = botonCtrl("MEMORIAS"), bAju = botonCtrl("AJUSTES");
             VentanaAjustes.preparar(app, bMem, bAju);
@@ -7065,11 +7074,13 @@ public class ControlEmisora {
             cbModoPeq.addActionListener(e -> { if (!sincronizandoPeq && cbModoPeq.getSelectedItem() != null) elegirModo((String) cbModoPeq.getSelectedItem()); });
             gModos.remove(app.btnDigitales);
             gModos.remove(btnVozDigital);
-            for (JButton b : new JButton[]{app.btnDigitales, bMem, bAju}) { b.setFont(new Font("Arial", Font.BOLD, 12)); b.setMargin(new Insets(3, 1, 3, 1)); b.setPreferredSize(new Dimension(b == app.btnDigitales ? 78 : b == bMem ? 76 : 80, 30)); }
+            gModos.remove(btnSatelites);
+            btnSatelites.setPreferredSize(new Dimension(73, 30));
+            for (JButton b : new JButton[]{app.btnDigitales, bMem, bAju}) { b.setFont(new Font("Arial", Font.BOLD, 12)); b.setMargin(new Insets(3, 1, 3, 1)); b.setPreferredSize(new Dimension(b == app.btnDigitales ? 70 : b == bMem ? 72 : 77, 30)); }
             JPanel filaBM = new JPanel(new GridBagLayout());
             filaBM.setOpaque(false);
             GridBagConstraints gb = new GridBagConstraints();
-            gb.gridy = 0; gb.anchor = GridBagConstraints.WEST; gb.insets = new Insets(0, 0, 2, 6);
+            gb.gridy = 0; gb.anchor = GridBagConstraints.WEST; gb.insets = new Insets(0, 0, 2, 5);
             gb.gridx = 0; filaBM.add(rotuloSeccion("BANDA"), gb);
             gb.gridx = 1; filaBM.add(rotuloSeccion("MODO"), gb);
             gb.gridy = 1; gb.fill = GridBagConstraints.HORIZONTAL; gb.weightx = 1;
@@ -7077,7 +7088,8 @@ public class ControlEmisora {
             gb.gridx = 1; filaBM.add(cbModoPeq, gb);
             gb.gridx = 2; gb.weightx = 0; gb.insets = new Insets(0, 0, 2, 4); filaBM.add(app.btnDigitales, gb);
             gb.gridx = 3; filaBM.add(bMem, gb);
-            gb.gridx = 4; gb.insets = new Insets(0, 0, 2, 0); filaBM.add(bAju, gb);
+            gb.gridx = 4; filaBM.add(bAju, gb);
+            gb.gridx = 5; gb.insets = new Insets(0, 0, 2, 0); filaBM.add(btnSatelites, gb);
             filaBM.setMaximumSize(new Dimension(Integer.MAX_VALUE, filaBM.getPreferredSize().height));
             gBandas = filaBM;
             gModos = new JPanel();

@@ -422,6 +422,9 @@ final class EstiloB26 {
         if (sp != null) barra(sp.getVerticalScrollBar());   // y la barra de la lista abierta, fina y oscura
     }
 
+    /** 2.70: con menos aire a los lados, donde el sitio es muy justo. */
+    static void apretar(JComboBox<?> cb) { cb.setBorder(new BordeCampo(new Insets(3, 7, 3, 2), 10)); }
+
     private static void lista(JComboBox<?> cb) {
         cb.setUI(new javax.swing.plaf.basic.BasicComboBoxUI() {
             @Override protected JButton createArrowButton() {

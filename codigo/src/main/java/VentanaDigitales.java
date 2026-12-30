@@ -1390,12 +1390,6 @@ class VentanaDigitales extends JFrame {
         llenarBandas();
     }
     void decir(String t) { lblEstado.setText("  " + t); }
-    /** 2.68: desde la ventana de los satélites: se abre en SSTV y a escuchar. La emisora no se mueve: la lleva el satélite. */
-    static void abrirSstv(LibroGuardiaUI app) {
-        abrir(app);
-        VentanaDigitales d = instancia;
-        SwingUtilities.invokeLater(() -> { if (d.isDisplayable()) { d.ponerseEn("SSTV", 0); d.toFront(); } });
-    }
 
     private void cambiarModo(String m) {
         ponerRtty(false);
@@ -1919,7 +1913,7 @@ class VentanaDigitales extends JFrame {
      * de la ventana principal.
      */
     /** 2.69: en SSTV con el RTL-SDR, la frecuencia es la suya. */
-    private boolean conRtl() { return enSstv && sstv != null && sstv.conRtl() && EscuchaRtl.actual() != null; }
+    private boolean conRtl() { return enSstv && sstv != null && sstv.conRtl() && EscuchaRtl.actual() != null && EscuchaRtl.actual().sat == null; }
     long frecuenciaEmisora() {
         if (conRtl()) return Math.round(EscuchaRtl.actual().ahora());
         if (dosVfo) { long x = hzDe(enB ? 'B' : 'A'); if (x > 0) return x; }      // 2.58
