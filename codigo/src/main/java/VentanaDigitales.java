@@ -1318,7 +1318,7 @@ class VentanaDigitales extends JFrame {
                 lblEstado.setText("  No encuentro la entrada «" + entrada + "»: escucho la de Windows por defecto. Elige la de la emisora en AJUSTES.");
             else
                 lblEstado.setText("  Escuchando " + (entrada.isEmpty() ? "la entrada de sonido por defecto" : entrada)
-                        + " · los contactos de FT8/FT4 hechos con WSJT-X siguen llegando solos al LOG");
+                        + (enFt() ? " · los contactos de FT8/FT4 hechos con WSJT-X siguen llegando solos al LOG" : ""));
         } catch (Exception ex) {
             if (dosVfo) { ponerDos(false, ex.getMessage() + ": no se pueden escuchar los dos VFO."); return; }      // 2.58: se vuelve a lo de siempre
             btnEscuchar.setSelected(false);
@@ -1345,6 +1345,7 @@ class VentanaDigitales extends JFrame {
             ((CardLayout) tarjetas.getLayout()).show(tarjetas, "FT");
             enRtty = false;
         }
+        alCambiarDeModo();
         llenarBandas();
     }
 
@@ -1366,6 +1367,7 @@ class VentanaDigitales extends JFrame {
             ((CardLayout) tarjetas.getLayout()).show(tarjetas, "FT");
             enCw = false;
         }
+        alCambiarDeModo();
         llenarBandas();
     }
 
@@ -1387,6 +1389,7 @@ class VentanaDigitales extends JFrame {
             ((CardLayout) tarjetas.getLayout()).show(tarjetas, "FT");
             enSstv = false;
         }
+        alCambiarDeModo();
         llenarBandas();
     }
     void decir(String t) { lblEstado.setText("  " + t); }
@@ -1405,6 +1408,18 @@ class VentanaDigitales extends JFrame {
     }
 
     // ------------------------------------------------------------------ 2.53: cada modo, a su frecuencia (idea de Javier, 26-dic-2026)
+    /**
+     * 2.71: lo de FT8 y FT4 (descodificar, la barra de los 15 segundos, el aviso del reloj y la línea de abajo), solo en FT8 y FT4.
+     * En SSTV, CW y RTTY se seguía descodificando por detrás, y sus textos salían encima de los del modo.
+     */
+    private boolean enFt() { return !enCw && !enRtty && !enSstv; }
+    private String avisoReloj = " ";
+    private void ponerReloj(String t) { avisoReloj = t; lblReloj.setText(enFt() ? t : " "); }
+    private void alCambiarDeModo() {
+        motor.ponerDescodificar(enFt());
+        ponerReloj(avisoReloj);
+        if (enFt()) emisor.descodificado(Math.floorDiv(System.currentTimeMillis(), motor.periodoMs()) * motor.periodoMs() - motor.periodoMs());   // el periodo de antes no se va a descodificar: que no se espere por él
+    }
     private String modoDeAhora() { return enCw ? "CW" : enRtty ? "RTTY" : enSstv ? "SSTV" : motor.modo().name(); }
 
     /** Se ha pulsado un modo: se cambia y la emisora va a su frecuencia en la banda en la que está. */
@@ -1754,7 +1769,7 @@ class VentanaDigitales extends JFrame {
                 emisor.transmitiendo() ? "transmitiendo" : "escuchando", txActivo ? " · TX activo" : ""));
         nivelMin = 999; nivelMax = -999; nivelSuma = 0; nivelN = 0;
         if (vfo != 0 && avisoDeSonido() != null) { if (!emisor.transmitiendo()) lblEstado.setText("  " + avisoDeSonido()); return; }
-        if (!emisor.transmitiendo()) lblEstado.setText((vfo == 0 ? "" : "  VFO " + vfo) + String.format("  %s %s · %d señales · descodificado en %.1f s · %s", m, hora, nuevos, ms / 1000.0,
+        if (enFt() && !emisor.transmitiendo()) lblEstado.setText((vfo == 0 ? "" : "  VFO " + vfo) + String.format("  %s %s · %d señales · descodificado en %.1f s · %s", m, hora, nuevos, ms / 1000.0,
                 motor.enMarcha() ? (txActivo ? "TX activo" : "escuchando") : "parado") + (avisoSecuencia == null ? "" : " · " + avisoSecuencia));
     }
 
@@ -1764,12 +1779,12 @@ class VentanaDigitales extends JFrame {
             double[] d0 = dtsUltimo.stream().mapToDouble(a -> a[0]).sorted().toArray();
             relojMediana = d0[d0.length / 2];
         }
-        if (dtsUltimo.size() < 3) { lblReloj.setText("<html><span style='color:#8fa6c8'>reloj: esperando señales</span></html>"); return; }
+        if (dtsUltimo.size() < 3) { ponerReloj("<html><span style='color:#8fa6c8'>reloj: esperando señales</span></html>"); return; }
         double[] d = dtsUltimo.stream().mapToDouble(a -> a[0]).sorted().toArray();
         double med = d[d.length / 2];
         String txt = String.format(Locale.GERMANY, "%+.1f s", med);
-        if (Math.abs(med) <= 0.5) lblReloj.setText("<html><span style='color:#50e650'>reloj bien " + txt + "</span></html>");
-        else lblReloj.setText("<html><span style='color:#ff8040'>reloj desfasado " + txt + ": ponlo en hora</span></html>");
+        if (Math.abs(med) <= 0.5) ponerReloj("<html><span style='color:#50e650'>reloj bien " + txt + "</span></html>");
+        else ponerReloj("<html><span style='color:#ff8040'>reloj desfasado " + txt + ": ponlo en hora</span></html>");
     }
 
     /** Quién envía el mensaje (el segundo indicativo; en "CQ ..." el que llama). */
@@ -3097,7 +3112,8 @@ class VentanaDigitales extends JFrame {
         vigilarDos(ahora);
         lblHora.setText(DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneOffset.UTC).format(Instant.ofEpochMilli(ahora)));
         long per = motor.periodoMs();
-        barra.ponerProgreso((ahora % per) / (double) per, per, motor.enMarcha(), emisor.transmitiendo());
+        if (enFt() || emisor.transmitiendo()) barra.ponerProgreso((ahora % per) / (double) per, per, motor.enMarcha(), emisor.transmitiendo());
+        else barra.ponerProgreso(0, 0, false, false);
         long hz = frecuenciaEmisora();
         if (hz > 0) {
             String nueve = String.format("%9d", hz);
@@ -3794,6 +3810,7 @@ class VentanaDigitales extends JFrame {
         }
 
         @Override protected void paintComponent(Graphics g0) {
+            if (per <= 0) return;      // 2.71: en SSTV, CW y RTTY no hay periodos
             Graphics2D g = (Graphics2D) g0;
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             int w = getWidth(), h = getHeight();

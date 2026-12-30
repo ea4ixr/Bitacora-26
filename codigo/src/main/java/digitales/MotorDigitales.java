@@ -111,6 +111,9 @@ public final class MotorDigitales {
     public void ponerModo(GeneradorFtx.Modo m) { modo = m; ultimoPeriodoHecho = -1; }
     public void ponerOpciones(DescodificadorFt8.Opciones o) { opciones = o; }
     public boolean enMarcha() { return enMarcha; }
+    /** 2.71: en SSTV, CW y RTTY el sonido sigue entrando (lo pueden estar usando esas ventanas), pero no se descodifica FT8 ni FT4. */
+    private volatile boolean descodificando = true;
+    public void ponerDescodificar(boolean si) { descodificando = si; }
 
     /** Duración del periodo en ms. */
     public long periodoMs() { return modo == GeneradorFtx.Modo.FT8 ? 15000 : 7500; }
@@ -456,7 +459,7 @@ public final class MotorDigitales {
             long disparo = m == GeneradorFtx.Modo.FT8 ? 14700 : 6150;   // cuándo se descodifica dentro del periodo
             long ahora = reloj.getAsLong();
             long inicio = Math.floorDiv(ahora, per) * per;
-            if (ahora - inicio < disparo || inicio == ultimoPeriodoHecho) continue;
+            if (ahora - inicio < disparo || inicio == ultimoPeriodoHecho || !descodificando) continue;
             ultimoPeriodoHecho = inicio;
             long s0 = muestraDeHora(inicio);
             long hasta = total;
