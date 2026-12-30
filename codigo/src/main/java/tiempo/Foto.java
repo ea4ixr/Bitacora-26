@@ -56,14 +56,6 @@ public final class Foto {
     }
 
     public synchronized int lineas() { return (ultima + 1) * 8; }
-    public synchronized List<Integer> canales() { return new ArrayList<>(canales.keySet()); }
-    /** De cada cien tiras, cuántas han llegado (enteras o casi). */
-    public synchronized int completa() {
-        if (ultima < 0) return 0;
-        int hay = 0, todas = 0;
-        for (ArrayList<byte[]> l : canales.values()) { todas += ultima + 1; for (byte[] f : l) if (f != null) hay++; }
-        return 100 * hay / Math.max(1, todas);
-    }
 
     /** Lo que se puede ver con los canales que han llegado, y lo que mejor queda, lo primero. */
     public synchronized List<String> vistas() {
@@ -78,7 +70,7 @@ public final class Foto {
     }
     public static final String COLOR = "Color", NIEVE = "Color con nieve", CALOR = "Infrarrojo";
     /** De noche: en lo que se ve no hay casi nada. */
-    private boolean oscura() { int[] m = margen(2); return m[1] < 45; }
+    private boolean oscura() { return margen(canales.get(2))[1] < 45; }
 
     private int[] receta(String v) {
         if (v.equals(COLOR)) return new int[]{2, 2, 1};
@@ -87,10 +79,9 @@ public final class Foto {
         return new int[]{c, c, c};
     }
     /** Lo más oscuro y lo más claro que hay de verdad, sin contar cuatro puntos sueltos: entre eso se reparten los tonos. */
-    private int[] margen(int canal) {
+    private static int[] margen(List<byte[]> l) {
         int[] h = new int[256];
         int n = 0;
-        ArrayList<byte[]> l = canales.get(canal);
         if (l != null) for (byte[] f : l) if (f != null) for (int i = 3; i < f.length; i += 29) { int v = f[i] & 0xFF; if (v > 0) { h[v]++; n++; } }
         if (n < 50) return new int[]{0, 255};
         int a = 0, b = 255;
@@ -100,13 +91,20 @@ public final class Foto {
     }
 
     /** La foto, enderezada, con ese ancho. «girar»: el satélite iba hacia el norte y la foto llega cabeza abajo. */
-    public synchronized BufferedImage imagen(String vista, int ancho, boolean girar) {
-        int lin = lineas();
-        if (lin == 0 || !vistas().contains(vista)) return null;
+    public BufferedImage imagen(String vista, int ancho, boolean girar) {
+        int lin;
+        int[] r;
+        List<List<byte[]>> l = new ArrayList<>();
+        synchronized (this) {      // solo se apunta lo que hay; montarla no hace esperar a lo que va llegando
+            lin = lineas();
+            if (lin == 0 || !vistas().contains(vista)) return null;
+            r = receta(vista);
+            for (int c : r) l.add(new ArrayList<>(canales.get(c)));
+        }
         double escala = ANCHO / (double) ancho;
         int alto = Math.max(1, (int) (lin / escala));
         BufferedImage im = new BufferedImage(ancho, alto, BufferedImage.TYPE_INT_RGB);
-        int[] px = ((java.awt.image.DataBufferInt) im.getRaster().getDataBuffer()).getData(), r = receta(vista);
+        int[] px = ((java.awt.image.DataBufferInt) im.getRaster().getDataBuffer()).getData();
         boolean calor = vista.equals(CALOR);
         // de qué puntos del satélite sale cada punto de la foto
         int[] de = new int[ancho + 1];
@@ -117,12 +115,10 @@ public final class Foto {
         }
         int[][] tono = new int[3][256];
         for (int k = 0; k < 3; k++) {
-            int[] m = margen(r[k]);
+            int[] m = margen(l.get(k));
             for (int v = 1; v < 256; v++) { int t = Math.max(0, Math.min(255, 255 * (v - m[0]) / (m[1] - m[0]))); tono[k][v] = calor ? 255 - t : t; }      // en el infrarrojo, lo frío (las nubes) en blanco
             tono[k][0] = 0;
         }
-        List<ArrayList<byte[]>> l = new ArrayList<>();
-        for (int c : r) l.add(canales.get(c));
         boolean gris = r[0] == r[1] && r[1] == r[2];
         for (int y = 0; y < alto; y++) {
             int y0 = (int) (y * escala), y1 = Math.max(y0 + 1, Math.min(lin, (int) ((y + 1) * escala)));
@@ -132,8 +128,8 @@ public final class Foto {
                     int suma = 0, n = 0;
                     int x1 = Math.max(de[x] + 1, de[x + 1]);
                     for (int j = y0; j < y1; j++) {
-                        ArrayList<byte[]> t = l.get(k);
-                        byte[] f = t == null || j >> 3 >= t.size() ? null : t.get(j >> 3);
+                        List<byte[]> t = l.get(k);
+                        byte[] f = j >> 3 >= t.size() ? null : t.get(j >> 3);
                         if (f == null) continue;
                         for (int i = de[x]; i < x1 && i < PUNTOS; i++) { int v = f[(j & 7) * PUNTOS + i] & 0xFF; if (v > 0) { suma += v; n++; } }
                     }

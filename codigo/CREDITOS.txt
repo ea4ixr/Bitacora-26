@@ -82,6 +82,34 @@ CRÉDITOS DE PIEZAS AJENAS
   en qué sitio va cada cosa, sacado de CHIRP (chirp/drivers/ft857.py, de Marco
   Filippi, IZ3GME, y colaboradores), licencia GPL v3. https://chirpmyradio.com
 
+* Imágenes por radio, SSTV (carpeta src/main/java/sstv): adaptación del
+  descodificador de Robot36, de Ahmet Inan. Licencia 0BSD (texto en
+  licencias/LEEME_LICENCIAS.txt). https://github.com/xdsopl/robot36
+
+* Fotos del tiempo de los satélites METEOR (carpeta src/main/java/tiempo):
+  escrito siguiendo los pasos y las tablas de meteor_decode y meteor_demod
+  (https://github.com/dbdexter-dev), con esta licencia:
+
+    Copyright © 2021 dbdexter-dev
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the “Software”), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
 * JACOB (Java COM Bridge), para hablar con OmniRig: licencia LGPL.
 * Apache PDFBox, para los diplomas en PDF: licencia Apache 2.0.
 * SQLite JDBC (Xerial), para la base de datos: licencia Apache 2.0.

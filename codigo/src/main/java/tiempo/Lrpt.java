@@ -4,7 +4,7 @@ package tiempo;
  * 2.69: de los bits de la señal a los trozos de foto de los METEOR.
  * Los pasos son los de la norma de los datos espaciales (CCSDS): código convolucional, marca de trama, mezcla, Reed-Solomon, tramas, paquetes y, dentro, trozos de JPEG.
  * Los satélites pueden mandar de varias maneras (con los bits repartidos o sin repartir, con el signo relativo o no) y las cambian: se prueba cuál es y no hay que elegir nada.
- * Los pasos y las tablas se han comprobado con meteor_decode, de dbdexter-dev (licencia MIT).
+ * Escrito de nuevo siguiendo los pasos y las tablas de meteor_decode, de dbdexter-dev (licencia MIT).
  */
 final class Lrpt {
     interface Salida {

@@ -42,8 +42,9 @@ final class VentanaTiempo extends JDialog {
     private Orbita.Sitio sitio;
     private Orbita.Pase pase;
     private boolean alNorte;
-    private long empezoMs, cambioMs, pintadoMs, vistoMs;
+    private long empezoMs, cambioMs, vistoMs, otraMs;
     private int pintadas = -1;
+    private boolean montando = false;
     private boolean poniendo = false;
     private String ultimoFin = "";
 
@@ -172,12 +173,12 @@ final class VentanaTiempo extends JDialog {
         sitio = donde;
         pase = p;
         ultimoFin = "";
-        Orbita.Vista a = s.orbita().desde(donde, p.sale()), b = s.orbita().desde(donde, p.pone());
-        alNorte = a != null && b != null && haciaElNorte(s.orbita(), p);
+        alNorte = haciaElNorte(s.orbita(), p);
         Meteor m = meteor = new Meteor();
         empezoMs = cambioMs = System.currentTimeMillis();
         pintadas = -1;
         lienzo.foto = null;
+        lienzo.medir();
         EscuchaRtl[] x = {null};
         x[0] = escucha = EscuchaRtl.satelite(s, c, donde, p, c.bajaDe(), (iq, k) -> m.muestras(iq, k), () -> {
             EscuchaRtl e = x[0];
@@ -198,9 +199,10 @@ final class VentanaTiempo extends JDialog {
         String de = motivo.isEmpty() ? "" : motivo + ". ";
         String mhz = String.format(Locale.US, "%.3f", escucha.baja() / 1e6), quien = sat.nombre();
         escucha = null;
+        lienzo.repaint();
         if (f.lineas() < MINIMO) {
-            ultimoFin = de + (f.lineas() > 0 ? "Han llegado muy pocas líneas: no se guarda." : vistoMs >= empezoMs ? "Se ha oído el satélite, pero muy flojo." : "No se ha oído el satélite.")
-                    + " Hace falta una antena para 137 MHz (un dipolo en V) y que vea el cielo.";
+            ultimoFin = de + (f.lineas() > 0 ? "Han llegado muy pocas líneas: no se guarda." : vistoMs >= empezoMs ? "Se ha oído el satélite, pero no han salido datos." : "No se ha oído el satélite.")
+                    + (sat.norad() == 57166 ? " Este está averiado desde el 25 de diciembre de 2026: prueba con el METEOR-M2 4." : " Hace falta una antena para 137 MHz (un dipolo en V) y que vea el cielo.");
             return;
         }
         ultimoFin = de + "Guardando la foto…";
@@ -274,16 +276,31 @@ final class VentanaTiempo extends JDialog {
                 if (l.size() > 1) escucha.baja(l.get((l.indexOf(escucha.baja()) + 1) % l.size()));
             } else if (meteor.oye()) cambioMs = ahora;
         } else decir(ultimoFin.isEmpty() ? modelo.isEmpty() && sat == null ? "Todavía no hay ninguna foto guardada." : " " : ultimoFin, CLARO);
-        // la foto se vuelve a montar cada par de segundos, y solo si ha llegado algo
-        if (mirada == null && f != null && f.lineas() > 0 && f.lineas() != pintadas && (ahora - pintadoMs > 2400 || pintadas < 0 || !r)) {
-            pintadas = f.lineas();
-            pintadoMs = ahora;
-            Object que = vista.getSelectedItem();
-            lienzo.foto = que == null ? null : f.imagen(que.toString(), Math.max(200, rollo.getViewport().getWidth()), alNorte);
-            lienzo.medir();
-            if (r) SwingUtilities.invokeLater(() -> { JScrollBar b = rollo.getVerticalScrollBar(); b.setValue(alNorte ? 0 : b.getMaximum()); });      // siempre a la vista lo último
-        }
-        lienzo.repaint();
+        if (mirada == null && !montando && f != null && f.lineas() > 0 && f.lineas() != pintadas && (pintadas < 0 || ahora > otraMs) && vista.getSelectedItem() != null) montar(f, vista.getSelectedItem().toString());
+    }
+    /** Se vuelve a montar cada par de segundos y solo si ha llegado algo; aparte, y sin gastar nunca más de un poco: con una foto muy larga, más de tarde en tarde. */
+    private void montar(Foto f, String que) {
+        montando = true;
+        pintadas = f.lineas();
+        int ancho = Math.max(200, rollo.getViewport().getWidth());
+        boolean girar = alNorte;
+        aparte.execute(() -> {
+            long t = System.nanoTime();
+            BufferedImage b = null;
+            try { b = f.imagen(que, ancho, girar); } catch (RuntimeException e) { System.err.println("[Fotos del tiempo] " + e); }
+            long tarda = (System.nanoTime() - t) / 1_000_000;
+            BufferedImage im = b;
+            SwingUtilities.invokeLater(() -> {
+                montando = false;
+                otraMs = System.currentTimeMillis() + Math.max(2000, 25 * tarda);
+                if (im == null || meteor == null || meteor.foto() != f || lista.getSelectedValue() != null) return;
+                JScrollBar s = rollo.getVerticalScrollBar();
+                boolean alFinal = lienzo.foto == null || (girar ? s.getValue() < 40 : s.getValue() + s.getVisibleAmount() > s.getMaximum() - 40);
+                lienzo.foto = im;
+                lienzo.medir();
+                if (alFinal) SwingUtilities.invokeLater(() -> s.setValue(girar ? 0 : s.getMaximum()));      // a la vista lo último, si no se ha ido a mirar otra parte
+            });
+        });
     }
     private void ponerVistas(Foto f) {
         List<String> v = f == null ? List.of() : f.vistas();
@@ -304,6 +321,7 @@ final class VentanaTiempo extends JDialog {
 
     private final class Lienzo extends JComponent {
         private BufferedImage foto;
+        /** Llena el ancho; el alto, el que le toque. */
         void medir() { setPreferredSize(foto == null ? new Dimension(200, 200) : new Dimension(200, foto.getHeight() * Math.max(1, rollo.getViewport().getWidth()) / foto.getWidth())); revalidate(); repaint(); }
         @Override protected void paintComponent(Graphics g0) {
             Graphics2D g = (Graphics2D) g0.create();
@@ -348,7 +366,7 @@ final class VentanaTiempo extends JDialog {
         }
     }
     private void mirar(File f) {
-        if (f == null) { pintadas = -1; if (meteor == null) lienzo.foto = null; lienzo.medir(); latido(); return; }
+        if (f == null) { pintadas = -1; lienzo.foto = null; lienzo.medir(); latido(); return; }
         try { lienzo.foto = leer(f, rollo.getViewport().getWidth()); } catch (Exception e) { lienzo.foto = null; decir("No se puede abrir esa foto.", NARANJA); }
         lienzo.medir();
         SwingUtilities.invokeLater(() -> rollo.getVerticalScrollBar().setValue(0));
