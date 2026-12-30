@@ -145,7 +145,7 @@ final class VentanaTiempo extends JPanel {
         lienzo.repaint();
         if (f.lineas() < MINIMO) {
             ultimoFin = de + (f.lineas() > 0 ? "Han llegado muy pocas líneas: no se guarda." : vistoMs >= empezoMs ? "Se ha oído, pero no han salido datos." : "No se ha oído el satélite.");
-            consejo = sat.norad() == 57166 ? "Está averiado desde el 25-12-2026: prueba con el METEOR-M2 4." : "Hace falta una antena para 137 MHz que vea el cielo.";
+            consejo = "Hace falta una antena para 137 MHz que vea el cielo.";
             return;
         }
         ultimoFin = de + "Guardando la foto…";

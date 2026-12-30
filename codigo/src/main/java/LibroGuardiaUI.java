@@ -2897,7 +2897,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.72";
+    static final String VERSION_APP = "2.73";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -13221,6 +13221,12 @@ public class LibroGuardiaUI extends JFrame {
         }
         /** Hz que hay del dial al centro de lo que se ve. */
         double vista() { double[] v = ventanaAudio; return v == null ? vistaHz : (v[0] + v[1]) / 2; }
+        /**
+         * 2.73: lo que recibe el RTL-SDR de un satélite o en SSTV: se mira, pero pinchar, la rueda y el botón derecho no hacen nada, porque no es la
+         * emisora. «ancha»: la señal ocupa medio dibujo y sobresale poco del ruido (las fotos del tiempo): con más contraste.
+         */
+        private volatile boolean soloVer = false, ancha = false;
+        void setSoloVer(boolean si, boolean ancha) { soloVer = si; this.ancha = ancha; }
         private volatile String aviso = "Pulsa el botón Cascada para empezar";
         private volatile String pie = "";
         private Point raton;
@@ -13290,6 +13296,7 @@ public class LibroGuardiaUI extends JFrame {
                 @Override public void mouseExited(MouseEvent e) { raton = null; repaint(); }
                 @Override public void mouseClicked(MouseEvent e) {
                     if (barrido != null && barrido.seVe()) { if (SwingUtilities.isLeftMouseButton(e) && e.getY() < getHeight() - 6) barrido.pinchar(e.getPoint(), anchoUtil()); return; }
+                    if (soloVer) { seMovioVista = false; return; }   // 2.73
                     if (SwingUtilities.isRightMouseButton(e) && ventanaAudio != null) return;   // calibrar y centrar son del RTL-SDR
                     if (SwingUtilities.isRightMouseButton(e) && centroHz > 0 && alDerecho != null) { alDerecho.accept(e, hzEnX(e.getX())); return; }
                     if (!SwingUtilities.isLeftMouseButton(e) || centroHz <= 0 || alPinchar == null) return;
@@ -13305,7 +13312,7 @@ public class LibroGuardiaUI extends JFrame {
                 int giro = -e.getWheelRotation();   // hacia arriba = subir
                 if (giro == 0 || barrido != null && barrido.enMarcha()) return;
                 if (e.isControlDown()) { if (alZoom != null && ventanaAudio == null) alZoom.accept(giro); }
-                else if (alRueda != null) alRueda.accept(giro);
+                else if (alRueda != null && !soloVer) alRueda.accept(giro);
             });
             // La ayuda va escrita en el pie de la cascada (un recuadro emergente tapaba la cascada)
         }
@@ -13456,13 +13463,13 @@ public class LibroGuardiaUI extends JFrame {
             float[] orden = db.clone();
             java.util.Arrays.sort(orden);
             // Contraste 0 % = 45 dB de escala (suave) … 100 % = 15 dB (muy marcado). El ruido queda oscuro (3 dB por encima del suelo)
-            float sueloAhora = Float.isNaN(ruido) ? orden[(int) (orden.length * 0.4)] : ruido - 9, rango = rango();
+            float sueloAhora = Float.isNaN(ruido) ? orden[(int) (orden.length * (ancha ? 0.2 : 0.4))] : ruido - 9, rango = ancha ? rango() * 0.6f : rango();
             sueloSuave = Float.isNaN(sueloSuave) ? sueloAhora : sueloSuave * 0.9f + sueloAhora * 0.1f;
             float suelo = sueloSuave;
             // Búfer circular: la fila nueva se escribe encima de la más vieja (sin mover toda la imagen)
             filaNueva = (filaNueva - 1 + alto) % alto;
             int[] fila = new int[w];
-            for (int i = 0; i < w; i++) fila[i] = color((db[i] - suelo - 3f) / rango);
+            for (int i = 0; i < w; i++) fila[i] = color((db[i] - suelo - (ancha ? 1f : 3f)) / rango);
             cascada.setRGB(0, filaNueva, w, 1, fila, 0, w);
             // Espectro suavizado
             if (espectro == null || espectro.length != w) espectro = db.clone();
@@ -13519,7 +13526,7 @@ public class LibroGuardiaUI extends JFrame {
                 java.awt.geom.Path2D.Float relleno = new java.awt.geom.Path2D.Float();
                 relleno.moveTo(x0, ySp + altoEsp());
                 for (int i = 0; i < w; i++) {
-                    float v = Math.max(0, Math.min(1, (espectro[i] - sueloEspectro + 5) / 55f));
+                    float v = Math.max(0, Math.min(1, ancha ? (espectro[i] - sueloEspectro + 3) / 20f : (espectro[i] - sueloEspectro + 5) / 55f));
                     float y = ySp + altoEsp() - v * (altoEsp() - 2);
                     if (i == 0) linea.moveTo(x0 + i, y); else linea.lineTo(x0 + i, y);
                     relleno.lineTo(x0 + i, y);
@@ -13585,6 +13592,7 @@ public class LibroGuardiaUI extends JFrame {
                 boolean izq = xc < x0;
                 String t = izq ? "◄ emisora" : "emisora ►";
                 if (botonOir.isVisible()) t = izq ? "◄ tu frecuencia" : "tu frecuencia ►";   // 2.72: no hay emisora
+                if (soloVer) t = izq ? "◄ la señal" : "la señal ►";   // 2.73
                 g.setFont(new Font("Dialog", Font.BOLD, 11));
                 int tw = g.getFontMetrics().stringWidth(t);
                 int tx = izq ? x0 + 6 : x0 + w - tw - 6;
@@ -13612,11 +13620,11 @@ public class LibroGuardiaUI extends JFrame {
             g.setFont(new Font("Arial", Font.PLAIN, 9));
             g.setColor(new Color(170, 185, 210));
             g.drawString(pie, x0 + 5, yPie + ALTO_PIE - 3);
-            String der = audio ? "Pincha en una señal para ir a ella · Rueda: mover el dial · Arrastra el borde de abajo: más alta"
+            String der = soloVer ? "Ctrl + rueda: acercar/alejar · Arrastra el borde de abajo: más alta" : audio ? "Pincha en una señal para ir a ella · Rueda: mover el dial · Arrastra el borde de abajo: más alta"
                     : "Pincha en una señal para ir a ella · Arrastra: mover la vista · Rueda: mover · Ctrl + rueda: acercar/alejar"
                     + " · Botón derecho: calibrar o centrar · Arrastra el borde de abajo: más alta";
             int libre = w - g.getFontMetrics().stringWidth(pie) - 30;
-            if (!audio && g.getFontMetrics().stringWidth(der) > libre)
+            if (!audio && !soloVer && g.getFontMetrics().stringWidth(der) > libre)
                 der = "Pincha: ir a la señal · Arrastra: mover · Rueda: mover · Ctrl+rueda: zoom · Botón dcho.: calibrar · Borde de abajo: más alta";
             g.drawString(der, x0 + w - g.getFontMetrics().stringWidth(der) - 6, yPie + ALTO_PIE - 3);
             // Aviso (sin datos)
@@ -13648,6 +13656,7 @@ public class LibroGuardiaUI extends JFrame {
                 case "CW": return new int[]{-250, 250};
                 case "AM": return new int[]{-3000, 3000};
                 case "FM": return new int[]{-6000, 6000};
+                case "LRPT": return new int[]{-58_000, 58_000};   // 2.73: las fotos del tiempo
                 default: return new int[]{-1500, 1500};
             }
         }

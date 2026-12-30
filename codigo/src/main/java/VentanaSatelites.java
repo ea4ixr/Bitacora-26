@@ -596,7 +596,7 @@ final class VentanaSatelites extends JDialog {
         }
         // 2.69: con el RTL-SDR, sin emisora
         EscuchaRtl e = EscuchaRtl.actual(), mio = rtlSuyo();
-        String no = mio != null ? null : EscuchaRtl.pega(app);
+        String no = mio != null ? null : EscuchaRtl.pega();
         boolean yaMismo = p.sale() - ahora < 15 * 60_000L;
         conRtl.setText(mio == null ? "RECIBIR CON EL RTL-SDR" : delTiempo ? "PARAR Y GUARDAR LA FOTO" : "PARAR EL RTL-SDR");
         conRtl.setEnabled(mio != null || no == null && yaMismo);
@@ -629,7 +629,7 @@ final class VentanaSatelites extends JDialog {
     private void conRtl() {
         if (rtlSuyo() != null) { EscuchaRtl.parar(""); pintar(); return; }
         if (elegida == null || canal == null) return;
-        String no = EscuchaRtl.pega(app);
+        String no = EscuchaRtl.pega();
         if (no != null) { ultimoFin = no; pintar(); return; }
         ultimoFin = "";
         if (canal.que().equals(Satelites.TIEMPO)) { fotos.recibir(elegida.sat(), canal, sitio, elegida.pase()); irA(P_TIEMPO); pintar(); return; }

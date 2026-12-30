@@ -253,7 +253,7 @@ final class VentanaSstv extends JPanel {
         EscuchaRtl e = suyo();
         porQueRtl = "";
         if (e == null) {
-            String no = EscuchaRtl.actual() != null && EscuchaRtl.actual().sat != null ? "El RTL-SDR está recibiendo a " + EscuchaRtl.actual().sat.nombre() + " en la ventana Satélites." : EscuchaRtl.pega(app);
+            String no = EscuchaRtl.actual() != null && EscuchaRtl.actual().sat != null ? "El RTL-SDR está recibiendo a " + EscuchaRtl.actual().sat.nombre() + " en la ventana Satélites." : EscuchaRtl.pega();
             if (no != null) { porQueRtl = no; throw new Exception(no); }
             long hz = Long.parseLong(LibroGuardiaUI.ConfigApp.get(C_RTL_HZ, "14230000"));
             e = fija(hz);

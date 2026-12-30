@@ -7482,11 +7482,68 @@ public class ControlEmisora {
     }
 
     private String firmaFuente(EmisoraConfig e) {
+        String f = fuenteSuya(e);
+        return recibido() == null || f.startsWith("AUDIO") || "EMISORA".equals(f) ? f : RECIBE;   // 2.73: el RTL-SDR está con un satélite o con SSTV: se ve eso
+    }
+    private String fuenteSuya(EmisoraConfig e) {
         if (!app.catConectado) return rtlSinEmisora() ? "RTLSOLO" : "NOCAT";   // 2.39: sin CAT no hay cascada (no se sabe la frecuencia); 2.72: o sale del RTL-SDR
         if (!cascadaConfigurada(e)) return "SINCONFIG";   // 2.39: hasta que no se configure, no se enseña nada
         String f = fuenteCascada(e);
         if ("EMISORA".equals(f)) return "EMISORA";   // 2.24: el espectro de la propia emisora (Icom)
         return "AUDIO".equals(f) ? "AUDIO|" + entradaUsada(e) : "SDR";
+    }
+
+    // ---- 2.73: lo que recibe el RTL-SDR (un satélite, SSTV) se ve en la cascada, y la de siempre vuelve sola al terminar ----
+    private static final String RECIBE = "RECIBE";
+    private EscuchaRtl mirada;      // null: la cascada es la de siempre
+    private long centroMirada = 0;
+    private volatile long miradaMs = 0;
+    private java.util.function.Consumer<float[]> lineaRtl;
+
+    /** Lo que está recibiendo el RTL-SDR para Satélites o SSTV; null = nada. */
+    private static EscuchaRtl recibido() {
+        EscuchaRtl e = EscuchaRtl.actual();
+        return e != null && (EscuchaRtl.SATELITE.equals(e.para) || EscuchaRtl.SSTV.equals(e.para)) ? e : null;
+    }
+    /** Van a usar el RTL-SDR: la cascada de la emisora lo suelta. */
+    private void soltarRtl() {
+        if (!lectorCascada.activo()) return;
+        lectorCascada.parar();
+        ultimaParadaRtlMs = System.currentTimeMillis();
+        fuenteEnMarcha = "";      // en la próxima vuelta se mira qué toca ver
+    }
+    /** Cada 60 ms mientras se ve lo que recibe: la frecuencia se va corriendo con el satélite. */
+    private void miradaAlDia() {
+        EscuchaRtl e = recibido();
+        if (e == null) return;      // acaba de terminar: en la próxima vuelta vuelve la de siempre
+        boolean foto = e.audio == null;      // las fotos del tiempo: una señal de más de 100 kHz
+        miradaMs = System.currentTimeMillis();
+        if (e != mirada) {
+            mirada = e;
+            centroMirada = 0;
+            LibroGuardiaUI.PanelCascada.vistaHz = 0;
+            panelCascada.setSoloVer(true, foto);
+            panelCascada.setAncho(foto ? 200_000 : Math.max(30_000, LibroGuardiaUI.ConfigApp.getInt("CASCADA_ANCHO", 20) * 1000.0));
+            panelCascada.reiniciar();
+            CascadaRtl.Lineas l = new CascadaRtl.Lineas(panelCascada::anchoUtil, panelCascada::anchoHz, () -> LibroGuardiaUI.PanelCascada.vistaHz, lineaRtl);
+            e.mirar((iq, n) -> { if (System.currentTimeMillis() - miradaMs < 1000) l.muestras(iq, n); });      // sin verse, no gasta
+            System.out.println("[Cascada] Enseña lo que recibe el RTL-SDR: " + (e.sat == null ? "SSTV" : e.sat.nombre()));
+        }
+        double hz = e.ahora();
+        if (Math.abs(hz - centroMirada) >= panelCascada.anchoHz() / panelCascada.anchoUtil()) centroMirada = Math.round(hz);      // de punto en punto
+        panelCascada.setCentro(centroMirada);
+        panelCascada.setModo(foto ? "LRPT" : e.modo);
+        if (!e.texto().isEmpty()) panelCascada.setAviso(e.texto());
+        panelCascada.setPie("RTL-SDR · " + (e.sat == null ? "SSTV" : e.sat.nombre()) + " · ±" + (int) (panelCascada.anchoHz() / 2000) + " kHz · la cascada de siempre vuelve al terminar");
+    }
+    /** La cascada vuelve a ser la de siempre, con su ancho. */
+    private void dejarDeMirar() {
+        if (mirada == null) return;
+        mirada.mirar(null);
+        mirada = null;
+        ultimaParadaRtlMs = System.currentTimeMillis();
+        panelCascada.setSoloVer(false, false);
+        panelCascada.setAncho(LibroGuardiaUI.ConfigApp.getInt("CASCADA_ANCHO", 20) * 1000.0);
     }
 
     // ---- 2.72: la cascada con el RTL-SDR sin tener conectada la emisora ----
@@ -7545,8 +7602,8 @@ public class ControlEmisora {
         panelCascada.setModo(modo);
         int ajuste = cascadaRtl.enFi() ? ajusteCascada(modo) : 0;
         cascadaRtl.poner(hz, modo, ajuste, hz == hzRaton);
-        EscuchaRtl otro = cascadaRtl.activa() ? null : EscuchaRtl.actual();
-        String ahora = cascadaRtl.activa() ? "SI|" + cascadaRtl.texto() : otro != null ? otro.para + "|" + (otro.sat == null ? "" : otro.sat.nombre()) : "MAL|" + cascadaRtl.fallo();
+        EscuchaRtl otro = cascadaRtl.activa() ? null : EscuchaRtl.actual();      // 2.73: la prueba de Mi Estación → RTL-SDR; con un satélite o SSTV, se ve lo que reciben
+        String ahora = cascadaRtl.activa() ? "SI|" + cascadaRtl.texto() : otro != null ? otro.para : "MAL|" + cascadaRtl.fallo();
         if (!cascadaRtl.activa() && otro == null && cascadaRtl.fallo().isEmpty()) {      // libre: empieza (o vuelve a empezar, si lo ha dejado quien lo tenía)
             cascadaRtl.arrancar(hz, modo, ajusteFi(modo));
             estadoRtl = "";
@@ -7557,11 +7614,10 @@ public class ControlEmisora {
             panelCascada.setOir(cascadaRtl.activa() && cascadaRtl.texto().isEmpty() ? cascadaRtl.oir() : null, cascadaRtl::oir);
             if (cascadaRtl.activa()) { panelCascada.setBotonesAviso(null, null, null, null); if (!cascadaRtl.texto().isEmpty()) panelCascada.setAviso(cascadaRtl.texto()); }
             else if (otro != null) {
-                boolean prueba = EscuchaRtl.PRUEBA.equals(otro.para);
                 colaLineasCascada.clear();   // las que quedaban por pintar quitarían el aviso
                 panelCascada.reiniciar();
-                panelCascada.setAviso(prueba ? "Se está probando el RTL-SDR" : "El RTL-SDR está recibiendo " + (otro.sat == null ? "en SSTV" : "a " + otro.sat.nombre()));
-                panelCascada.setBotonesAviso(prueba ? null : "Pararlo y ver la cascada", () -> EscuchaRtl.parar(""), null, null);
+                panelCascada.setAviso("Se está probando el RTL-SDR");
+                panelCascada.setBotonesAviso(null, null, null, null);
             } else {
                 colaLineasCascada.clear();
                 panelCascada.reiniciar();
@@ -7664,7 +7720,17 @@ public class ControlEmisora {
         fuenteEnMarcha = firma;
         colaLineasCascada.clear();
         panelCascada.setOir(null, null);
+        dejarDeMirar();   // 2.73
+        if (!firma.startsWith("AUDIO")) panelCascada.setVentanaAudio(null);   // 2.46: el audio llena todo el ancho; las demás, con el suyo
         if (!"RTLSOLO".equals(firma) && cascadaRtl.parar()) ultimaParadaRtlMs = System.currentTimeMillis();
+        if (RECIBE.equals(firma)) {   // 2.73: lo lleva miradaAlDia()
+            lectorCascada.parar();
+            pararEspectroEmisora();
+            panelCascada.setBotonesAviso(null, null, null, null);
+            panelCascada.setAviso("Conectando con el RTL-SDR…");
+            miradaAlDia();
+            return;
+        }
         if ("RTLSOLO".equals(firma)) {   // 2.72: sin emisora, con el RTL-SDR: lo lleva cascadaRtlAlDia()
             if (lectorCascada.activo()) lectorCascada.parar();
             pararEspectroEmisora();
@@ -7675,7 +7741,6 @@ public class ControlEmisora {
             estadoRtl = "";
             return;
         }
-        if (!firma.startsWith("AUDIO")) panelCascada.setVentanaAudio(null);   // 2.46: el audio llena todo el ancho; las demás, con el suyo
         if ("NOCAT".equals(firma) || "SINCONFIG".equals(firma)) {   // 2.39: no se enseña nada; aviso y botón
             lectorCascada.parar();
             pararEspectroEmisora();
@@ -7722,9 +7787,9 @@ public class ControlEmisora {
             panelCascada.setAviso(cascadaAudio.activo() ? "Esperando sonido de la emisora…" : "Abriendo la entrada de sonido…");
             if (!cascadaAudio.activo()) audioAbierto = null;   // si estaba en pausa por un fallo, se vuelve a probar ya
             vigilarAudio();
-        } else if (EscuchaRtl.actual() != null) {   // 2.69: lo está usando Satélites o SSTV
+        } else if (EscuchaRtl.actual() != null) {   // 2.69: lo está usando otro; 2.73: solo puede ser la prueba de Mi Estación → RTL-SDR
             panelCascada.reiniciar();
-            panelCascada.setAviso("El RTL-SDR está recibiendo " + (EscuchaRtl.actual().sat == null ? "en SSTV" : "a " + EscuchaRtl.actual().sat.nombre()));
+            panelCascada.setAviso("Se está probando el RTL-SDR");
             panelCascada.setBotonAviso("Pararlo y ver la cascada", () -> {
                 EscuchaRtl.parar("");
                 ultimaParadaRtlMs = System.currentTimeMillis();
@@ -7738,7 +7803,7 @@ public class ControlEmisora {
             if (espera > 0) {
                 javax.swing.Timer t = new javax.swing.Timer((int) espera, ev -> {
                     ((javax.swing.Timer) ev.getSource()).stop();
-                    if (panelCascada.isVisible() && "SDR".equals(fuenteEnMarcha) && !lectorCascada.activo()) lectorCascada.arrancar();
+                    if (panelCascada.isVisible() && "SDR".equals(fuenteEnMarcha) && !lectorCascada.activo() && EscuchaRtl.actual() == null) lectorCascada.arrancar();
                 });
                 t.start();
             } else lectorCascada.arrancar();
@@ -7759,22 +7824,25 @@ public class ControlEmisora {
         panelCascada.alRueda = giro -> moverDial(giro * 10);
         // Ctrl + rueda: acercar o alejar
         panelCascada.alZoom = giro -> {
-            int[] anchos = {4, 6, 10, 20, 30, 50, 60, 80};   // 4 y 6 kHz: para ver de cerca la cascada de audio
+            boolean otra = mirada != null;   // 2.73: lo que recibe el RTL-SDR se ve más ancho, y no cambia el de la cascada de siempre
+            int[] anchos = otra ? new int[]{10, 20, 30, 50, 80, 120, 200} : new int[]{4, 6, 10, 20, 30, 50, 60, 80};   // 4 y 6 kHz: para ver de cerca la cascada de audio
             int act = (int) Math.round(panelCascada.anchoHz() / 1000), i = 0;
             while (i < anchos.length - 1 && anchos[i] < act) i++;
             i = Math.max(0, Math.min(anchos.length - 1, i - giro));   // hacia arriba = acercar (menos kHz)
             panelCascada.setAncho(anchos[i] * 1000.0);
-            LibroGuardiaUI.ConfigApp.putInt("CASCADA_ANCHO", anchos[i]);
+            if (!otra) LibroGuardiaUI.ConfigApp.putInt("CASCADA_ANCHO", anchos[i]);
             panelCascada.reiniciar();
         };
         // El reloj que pinta la cascada solo funciona mientras llegan líneas: sin cascada, el programa descansa
         final javax.swing.Timer[] relojCascada = {null};
-        cascadaRtl = new CascadaRtl(panelCascada::anchoUtil, panelCascada::anchoHz, ControlEmisora::fiDelRtl, db -> {   // 2.72
+        lineaRtl = db -> {   // 2.72
             colaLineasCascada.offer(db);
             while (colaLineasCascada.size() > 12) colaLineasCascada.poll();
             javax.swing.Timer r = relojCascada[0];
             if (r != null && !r.isRunning()) SwingUtilities.invokeLater(() -> { if (!r.isRunning()) r.start(); });
-        });
+        };
+        cascadaRtl = new CascadaRtl(panelCascada::anchoUtil, panelCascada::anchoHz, ControlEmisora::fiDelRtl, lineaRtl);
+        EscuchaRtl.soltar = this::soltarRtl;   // 2.73
         lectorCascada = new LibroGuardiaUI.LectorRtlTcp(panelCascada::anchoUtil, panelCascada::anchoHz, new LibroGuardiaUI.LectorRtlTcp.Receptor() {
             @Override public void linea(float[] db) {
                 // Las líneas se guardan en una cola y se pintan a ritmo constante (aunque lleguen varias juntas)
@@ -7785,6 +7853,7 @@ public class ControlEmisora {
             }
             @Override public void estado(String texto) {
                 SwingUtilities.invokeLater(() -> {
+                    if (RECIBE.equals(fuenteEnMarcha)) return;   // 2.73: ya no se ve la suya
                     // 2.27: en automático, si el RTL-SDR no se puede abrir (no está, no está rtl_tcp o lo usa otro programa),
                     // la cascada pasa sola al audio de la emisora y lo dice en el pie
                     boolean fallo = texto != null && (texto.startsWith("No encuentro") || texto.startsWith("No se pudo") || texto.contains("ocupado"));
@@ -7857,6 +7926,7 @@ public class ControlEmisora {
             if (fuenteEnMarcha != null && !firmaFuente(emF).equals(fuenteEnMarcha)) arrancarFuenteCascada();
             if ("NOCAT".equals(fuenteEnMarcha) || "SINCONFIG".equals(fuenteEnMarcha)) return;   // 2.39: solo el aviso
             if ("RTLSOLO".equals(fuenteEnMarcha)) { cascadaRtlAlDia(); return; }   // 2.72
+            if (RECIBE.equals(fuenteEnMarcha)) { miradaAlDia(); return; }   // 2.73
             if ("EMISORA".equals(fuenteEnMarcha)) {
                 long hzE = dialHz();
                 panelCascada.setCentro(hzE > 0 ? hzE : 0);
@@ -8020,6 +8090,7 @@ public class ControlEmisora {
             fuenteEnMarcha = null;
             lectorCascada.parar();
             cascadaRtl.parar();
+            dejarDeMirar();   // 2.73
             panelCascada.setOir(null, null);
             pararEspectroEmisora();
         }

@@ -6,6 +6,7 @@ import java.util.function.BiConsumer;
  * 2.69: lo que se está escuchando con el RTL-SDR, sin emisora: una frecuencia fija o un satélite, corrigiéndola durante el pase.
  * Solo hay uno a la vez, como el propio RTL-SDR. Lo que llega va a quien lo haya pedido: al sonido (voz, balizas, imágenes) o a las fotos del tiempo.
  * 2.72: también a la cascada principal, sin emisora, y a la prueba de Mi Estación → RTL-SDR: la señal va a los dos sitios, al dibujo y al sonido.
+ * 2.73: si lo tenía la cascada de la emisora, lo suelta ella sola; mientras se recibe, la cascada enseña esta señal, y al terminar vuelve la suya.
  */
 final class EscuchaRtl {
     static final String C_ALTAVOZ = "RTL_ALTAVOZ";
@@ -32,10 +33,14 @@ final class EscuchaRtl {
     private volatile String texto = "", fin = null;
 
     /** Por qué no se puede ahora; null = se puede. */
-    static String pega(LibroGuardiaUI app) {
-        if (CascadaRtl.FI.equals(CascadaRtl.donde())) return "El RTL-SDR está puesto en la salida FI de la emisora. Para esto, a su antena: Mi Estación → RTL-SDR.";      // 2.72
-        return app.cat != null && app.cat.cascadaConRtl() ? "El RTL-SDR lo está usando la cascada de la emisora: ciérrala primero." : null;
+    static String pega() {
+        return CascadaRtl.FI.equals(CascadaRtl.donde()) ? "El RTL-SDR está puesto en la salida FI de la emisora. Para esto, a su antena: Mi Estación → RTL-SDR." : null;      // 2.72
     }
+    /** 2.73: que lo suelte la cascada de la emisora (lo pone ControlEmisora). */
+    static Runnable soltar = () -> { };
+    private volatile BiConsumer<float[], Integer> mira;
+    /** 2.73: quien quiera ver la señal mientras se recibe (la cascada): le llega antes que a nadie y no la cambia. null = nadie. */
+    void mirar(BiConsumer<float[], Integer> m) { mira = m; }
 
     static EscuchaRtl fija(long hz, String modo, Runnable alCambiar) { return empezar(new EscuchaRtl(SSTV, null, null, null, null, hz, modo, null, alCambiar)); }
     /** «datos»: quien recibe la señal tal cual (las fotos del tiempo); null = al sonido. */
@@ -57,9 +62,12 @@ final class EscuchaRtl {
     }
     private static EscuchaRtl empezar(EscuchaRtl e) {
         parar("");
+        soltar.run();
         actual = e;
         e.receptor = ReceptorRtl.abrir(e.ahora(), new ReceptorRtl.Oyente() {
             @Override public void muestras(float[] iq, int n) {
+                BiConsumer<float[], Integer> m = e.mira;
+                if (m != null) m.accept(iq, n);
                 if (e.senalPropia != null) e.senalPropia.iq(iq, n);
                 if (e.datos != null) e.datos.accept(iq, n); else e.audio.muestras(iq, n);
             }

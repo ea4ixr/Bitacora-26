@@ -37,6 +37,7 @@ final class VentanaRtl extends JDialog {
     private final javax.swing.Timer reloj = new javax.swing.Timer(300, e -> pintar());
     private volatile boolean viva = true;
     private volatile Enchufado visto;
+    private volatile int miradas = 0;
     private EscuchaRtl prueba;
     private Busca busca;
     private String fallo = "";
@@ -230,19 +231,22 @@ final class VentanaRtl extends JDialog {
     private static void poner(JLabel l, String t, Color c) { if (!t.equals(l.getText())) l.setText(t); l.setForeground(c); }
 
     // ------------------------------------------------------------------ si está enchufado
-    /** Lo que dice rtl_test.exe, que va con el programa. No lo pone en marcha: solo lo busca. */
+    /** Lo que dice el propio rtl_tcp.exe si se le pide uno que no existe: enseña los que hay y se cierra, sin ponerlo en marcha. */
     record Enchufado(int cuantos, String nombre) {
         private static final Pattern CUANTOS = Pattern.compile("Found (\\d+) device"), PRIMERO = Pattern.compile("(?m)^\\s*0:\\s*([^,\\r\\n]*), ([^,\\r\\n]*), SN: ");
 
+        /** Un rtl_tcp antiguo no sabe buscar y se queda en marcha: con ese no se vuelve a mirar, para no tener cogido el RTL-SDR. */
+        private static boolean seQueda = false;
+
         /** null: no se puede saber. */
         static Enchufado mirar() {
-            File t = LibroGuardiaUI.LectorRtlTcp.buscarRtlTcp(), exe = t == null ? null : new File(t.getParentFile(), "rtl_test.exe"), f = null;
-            if (exe == null || !exe.isFile()) return null;
+            File exe = LibroGuardiaUI.LectorRtlTcp.buscarRtlTcp(), f = null;      // 2.73: antes, rtl_test.exe, que en una instalación antigua puede no estar
+            if (exe == null || seQueda) return null;
             Process p = null;
             try {
-                f = File.createTempFile("rtl_test", ".txt");
+                f = File.createTempFile("rtl_mira", ".txt");
                 p = new ProcessBuilder(exe.getAbsolutePath(), "-d", "ninguno").directory(exe.getParentFile()).redirectErrorStream(true).redirectOutput(f).start();
-                if (!p.waitFor(5, TimeUnit.SECONDS)) p.destroyForcibly().waitFor(2, TimeUnit.SECONDS);
+                if (!p.waitFor(5, TimeUnit.SECONDS)) { seQueda = true; p.destroyForcibly().waitFor(2, TimeUnit.SECONDS); }
                 return leer(Files.readString(f.toPath(), StandardCharsets.ISO_8859_1));
             } catch (Exception e) {
                 return null;
@@ -270,6 +274,7 @@ final class VentanaRtl extends JDialog {
             if (EscuchaRtl.actual() == null && !app.cat.cascadaConRtl()) {
                 Enchufado e = Enchufado.mirar();
                 visto = e != null && e.cuantos() > 0 && e.nombre().isEmpty() && visto != null && EscuchaRtl.actual() != null ? visto : e;
+                miradas++;
             }
             try { Thread.sleep(3000); } catch (InterruptedException e) { return; }
         }
@@ -285,7 +290,7 @@ final class VentanaRtl extends JDialog {
         String ay = " ";
         if (!quien.isEmpty()) poner(hay, (recibe ? "● Enchufado" + nombre : "● Conectando con el RTL-SDR") + " · " + quien, recibe ? VERDE : EstiloB26.NOTA);
         else if (exe == null) { poner(hay, "○ No se puede saber: falta rtl_tcp.exe", NARANJA); ay = "Mira abajo, en «Programa que lo maneja»."; }
-        else if (v == null) poner(hay, fallo.isEmpty() ? "Mirando…" : "○ No se sabe", EstiloB26.NOTA);
+        else if (v == null) { boolean ya = miradas > 0 || !fallo.isEmpty(); poner(hay, ya ? "○ No se sabe" : "Mirando…", EstiloB26.NOTA); if (ya) ay = "Pulsa PROBAR para saberlo."; }
         else if (v.cuantos() == 0) { poner(hay, "○ No está enchufado", NARANJA); ay = "Enchúfalo en un puerto USB del ordenador. Esto cambia solo."; }
         else if (nombre.isEmpty()) { poner(hay, "● Enchufado, pero no deja entrar", NARANJA); ay = "Lo usa otro programa o le falta su driver. Pulsa PROBAR para saberlo."; }
         else { poner(hay, "● Enchufado" + nombre + " · libre", VERDE); if (v.cuantos() > 1) ay = "Hay " + v.cuantos() + ": se usa el primero."; }

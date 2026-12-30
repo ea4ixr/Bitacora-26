@@ -57,7 +57,7 @@ Es un donativo voluntario, de una sola vez. No es una suscripción ni da derecho
 - Qué satélites de radioaficionado pasan por encima de tu casa en las próximas 24 horas, hacia dónde apuntar la antena y en qué frecuencias hablar.
 - Con una emisora de 2 m y 70 cm, los sigue: pone las dos frecuencias y las va corrigiendo durante el pase (en pruebas).
 - También los que solo se escuchan: los que mandan imágenes, los del tiempo y las balizas en CW.
-- Sin emisora, con un receptor **RTL-SDR**: se oyen por los altavoces y se ven las imágenes que mandan (en pruebas).
+- Sin emisora, con un receptor **RTL-SDR**: se oyen por los altavoces y se ven las imágenes que mandan. Mientras tanto, la cascada enseña su señal (en pruebas).
 - **Fotos del tiempo** de los satélites METEOR con el RTL-SDR: se van viendo según llegan, en color o en infrarrojo, y se guardan solas (en pruebas).
 
 ### Imágenes por radio (SSTV)
