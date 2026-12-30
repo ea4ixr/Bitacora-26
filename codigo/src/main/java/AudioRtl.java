@@ -7,11 +7,14 @@ import java.util.concurrent.*;
  * 2.69: pasa a sonido lo que llega del RTL-SDR (FM, USB o LSB): a 12.000 muestras por segundo, como cualquier otra entrada de DIGITALES, y, si se quiere, por los altavoces.
  * En FM busca la señal un poco alrededor: los RTL-SDR baratos, en 435 MHz, pueden ir corridos 20 kHz.
  * 2.72: para la cascada sin emisora, también AM y CW (la señal del centro suena a 700 Hz), y la radio comercial (FM ancha) para probar el RTL-SDR.
+ * 2.74: la radio comercial, también en la cascada.
  */
 final class AudioRtl implements MotorDigitales.Fuente {
     private static final int FS = ReceptorRtl.FS / 6;      // 48 kHz
     /** 2.72: CW con su filtro estrecho; «CW», en los satélites, sigue siendo USB. */
     static final String CW = "CW700", RADIO = "WFM";
+    /** 2.74: donde emiten las emisoras de radio de FM. Cada una ocupa unos 200 kHz: con la FM de los radioaficionados se oyen muy mal. */
+    static boolean deRadio(long hz) { return hz >= 87_500_000 && hz <= 108_000_000; }
     /** 2.72: por dónde suena; «» = por donde diga Windows. */
     static final String C_SALIDA = "RTL_SALIDA";
     private final boolean fm, am, cw, ancha;
@@ -130,7 +133,7 @@ final class AudioRtl implements MotorDigitales.Fuente {
         sonar(alto);
     }
 
-    // ---- 2.72: la radio comercial (88-108 MHz): solo para oír si el RTL-SDR funciona
+    // ---- 2.72: la radio comercial (88-108 MHz)
     private float[] hRadio;
     private void radio(float[] iq, int n) {
         if (hRadio == null) hRadio = ReceptorRtl.pasoBajo(T1, 15_000.0 / ReceptorRtl.FS);

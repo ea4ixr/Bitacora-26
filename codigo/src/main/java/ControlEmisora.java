@@ -7522,7 +7522,7 @@ public class ControlEmisora {
             mirada = e;
             centroMirada = 0;
             LibroGuardiaUI.PanelCascada.vistaHz = 0;
-            panelCascada.setSoloVer(true, foto);
+            panelCascada.setSoloVer(true, foto ? 0.6f : 0);
             panelCascada.setAncho(foto ? 200_000 : Math.max(30_000, LibroGuardiaUI.ConfigApp.getInt("CASCADA_ANCHO", 20) * 1000.0));
             panelCascada.reiniciar();
             CascadaRtl.Lineas l = new CascadaRtl.Lineas(panelCascada::anchoUtil, panelCascada::anchoHz, () -> LibroGuardiaUI.PanelCascada.vistaHz, lineaRtl);
@@ -7538,17 +7538,22 @@ public class ControlEmisora {
     }
     /** La cascada vuelve a ser la de siempre, con su ancho. */
     private void dejarDeMirar() {
-        if (mirada == null) return;
-        mirada.mirar(null);
-        mirada = null;
-        ultimaParadaRtlMs = System.currentTimeMillis();
-        panelCascada.setSoloVer(false, false);
+        if (mirada == null && !enRadio) return;
+        if (mirada != null) {
+            mirada.mirar(null);
+            mirada = null;
+            ultimaParadaRtlMs = System.currentTimeMillis();
+        }
+        enRadio = false;
+        panelCascada.setSoloVer(false, 0);
         panelCascada.setAncho(LibroGuardiaUI.ConfigApp.getInt("CASCADA_ANCHO", 20) * 1000.0);
     }
 
     // ---- 2.72: la cascada con el RTL-SDR sin tener conectada la emisora ----
     private CascadaRtl cascadaRtl;
     private String estadoRtl = "";
+    /** 2.74: entre las emisoras de radio de FM (87,5 a 108 MHz): la cascada se ve ancha, para que quepan, y se va de una en una. */
+    private boolean enRadio = false;
     /** La última frecuencia puesta con el ratón (pinchando en la cascada, con la rueda o con el dial). */
     private volatile long hzRaton = -1;
 
@@ -7568,9 +7573,13 @@ public class ControlEmisora {
         cacheFuente.clear();
         if (panelCascada == null) return;
         if (cascadaRtl.parar()) ultimaParadaRtlMs = System.currentTimeMillis();
+        cascadaRtl.olvidarOir();   // 2.74
         if (verla && !app.catConectado && !panelCascada.isVisible()) { btnCascada.setSelected(true); alternarCascada(true); }
         else if (panelCascada.isVisible() && !app.catConectado) arrancarFuenteCascada();
     }
+
+    /** 2.74: seguir oyendo en la cascada la emisora de radio que se ha encontrado al probar el RTL-SDR; si hay un contacto a medias, no se toca su frecuencia. */
+    void seguirOyendo(long hz) { if (!app.catConectado && app.txtIndicativo.getText().isBlank()) ponerFrecuenciaDial(hz); }
 
     /** Desde el aviso de la cascada: verla con el RTL-SDR. La primera vez hay que decir a qué va enchufado. */
     private void cascadaSinEmisora() {
@@ -7595,11 +7604,19 @@ public class ControlEmisora {
             hz = dialHz();
             if (hz <= 0) return;
         }
+        boolean radio = AudioRtl.deRadio(hz) && !cascadaRtl.enFi();
+        if (radio != enRadio) {
+            enRadio = radio;
+            panelCascada.setSoloVer(false, radio ? 1.5f : 0);
+            panelCascada.setAncho(radio ? 200_000 : LibroGuardiaUI.ConfigApp.getInt("CASCADA_ANCHO", 20) * 1000.0);
+            panelCascada.reiniciar();
+            colaLineasCascada.clear();
+        }
         if (ultimoCentroCascada > 0 && Math.abs(hz - ultimoCentroCascada) > panelCascada.anchoHz() * 0.10) colaLineasCascada.clear();
         ultimoCentroCascada = hz;
         panelCascada.setCentro(hz);
         String modo = modoDeCascada();
-        panelCascada.setModo(modo);
+        panelCascada.setModo(radio ? AudioRtl.RADIO : modo);
         int ajuste = cascadaRtl.enFi() ? ajusteCascada(modo) : 0;
         cascadaRtl.poner(hz, modo, ajuste, hz == hzRaton);
         EscuchaRtl otro = cascadaRtl.activa() ? null : EscuchaRtl.actual();      // 2.73: la prueba de Mi Estación → RTL-SDR; con un satélite o SSTV, se ve lo que reciben
@@ -7631,7 +7648,7 @@ public class ControlEmisora {
         }
         CascadaRtl.Fi fi = cascadaRtl.fi();
         double s = cascadaRtl.senal();
-        panelCascada.setPie("RTL-SDR, sin emisora · ±" + (int) (panelCascada.anchoHz() / 2000) + " kHz"
+        panelCascada.setPie("RTL-SDR, sin emisora · ±" + (int) (panelCascada.anchoHz() / 2000) + " kHz" + (enRadio ? " · emisoras de radio FM" : "")
                 + (cascadaRtl.oir() && cascadaRtl.mudo() ? " · no se pueden abrir los altavoces: elige otros en Mi Estación → RTL-SDR" : cascadaRtl.oir() && s > 5 ? " · señal " + Math.round(s) + " dB" : "")
                 + (fi == null ? "" : " · FI de la " + fi.emisora() + ": la escala es la de la frecuencia que pongas en Bitácora"));
     }
@@ -7824,7 +7841,7 @@ public class ControlEmisora {
         panelCascada.alRueda = giro -> moverDial(giro * 10);
         // Ctrl + rueda: acercar o alejar
         panelCascada.alZoom = giro -> {
-            boolean otra = mirada != null;   // 2.73: lo que recibe el RTL-SDR se ve más ancho, y no cambia el de la cascada de siempre
+            boolean otra = mirada != null || enRadio;   // 2.73: lo que recibe el RTL-SDR se ve más ancho, y no cambia el de la cascada de siempre
             int[] anchos = otra ? new int[]{10, 20, 30, 50, 80, 120, 200} : new int[]{4, 6, 10, 20, 30, 50, 60, 80};   // 4 y 6 kHz: para ver de cerca la cascada de audio
             int act = (int) Math.round(panelCascada.anchoHz() / 1000), i = 0;
             while (i < anchos.length - 1 && anchos[i] < act) i++;
@@ -8090,7 +8107,7 @@ public class ControlEmisora {
             fuenteEnMarcha = null;
             lectorCascada.parar();
             cascadaRtl.parar();
-            cascadaRtl.oir(true);   // 2.74: aunque se haya callado, la próxima vez que se abra vuelve a sonar
+            cascadaRtl.olvidarOir();   // 2.74: aunque se haya callado, la próxima vez que se abra vuelve a sonar
             dejarDeMirar();   // 2.73
             panelCascada.setOir(null, null);
             pararEspectroEmisora();
@@ -8193,6 +8210,7 @@ public class ControlEmisora {
 
     /** Pinchar en la cascada: el contacto (y la emisora, con CAT) van a esa frecuencia. */
     private void irAFrecuenciaDesdeCascada(long hz) {
+        if (enRadio) hz = Math.round(hz / 100_000.0) * 100_000;   // 2.74
         if (hz < 100_000 || hz > 470_000_000) return;
         hzRaton = hz;
         String f = String.format(java.util.Locale.GERMANY, "%,d", hz);
@@ -8519,7 +8537,7 @@ public class ControlEmisora {
         p.add(Box.createVerticalStrut(8));
         boolean conEspectro = RigDirecto.familia(em.modelo) == RigDirecto.Familia.ICOM || esTs890(em);
         TarjetaFuente tEmi = new TarjetaFuente(0, "Espectro de la emisora", conEspectro ? "La mejor imagen, sin cables" : "Esta emisora no tiene espectro");
-        TarjetaFuente tSdr = new TarjetaFuente(1, "RTL-SDR (salida FI)", "Mucho ancho, muy nítida");
+        TarjetaFuente tSdr = new TarjetaFuente(1, "RTL-SDR", "Mucho ancho, muy nítida");
         TarjetaFuente tAudio = new TarjetaFuente(2, "Audio de la emisora", "Solo lo que se oye (unos 3 kHz)");
         if (conEspectro) tEmi.setToolTipText("La cascada sale de la pantalla de espectro de la " + em.modelo + ". Necesita el CAT directo; "
                 + "en la emisora: CI-V USB Port = Unlink from [REMOTE] y 115200 baudios.");
@@ -8810,6 +8828,15 @@ public class ControlEmisora {
                 pasosCanalDial -= s * umbral;
                 cambiarCanal(s);
             }
+            return;
+        }
+        if (enRadio) {   // 2.74: como los canales de CB: cada clic de la rueda, 0,1 MHz
+            pasosCanalDial += pasos;
+            int umbral = DialEmisora.PASOS_POR_VUELTA / 20, n = pasosCanalDial / umbral;
+            pasosCanalDial -= n * umbral;
+            if (n == 0) return;
+            hzRaton = Math.round(dialHz() / 100_000.0) * 100_000 + n * 100_000L;
+            ponerFrecuenciaDial(hzRaton);
             return;
         }
         pasosCanalDial = 0;

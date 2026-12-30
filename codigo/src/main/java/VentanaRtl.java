@@ -463,6 +463,8 @@ final class VentanaRtl extends JDialog {
         LibroGuardiaUI.ConfigApp.put(CascadaRtl.C_DONDE, enFi.isSelected() ? CascadaRtl.FI : CascadaRtl.ANTENA);
         LibroGuardiaUI.ConfigApp.put(CascadaRtl.C_SIN_EMISORA, sinEmisora.isSelected() ? "SI" : "NO");
         LibroGuardiaUI.ConfigApp.put("CASCADA_PPM", "" + ppm.getValue());      // la corrección es del aparato: la misma en la cascada de la emisora
+        long suena = probando() && busca != null && sinEmisora.isSelected() ? busca.cual : 0;
+        if (suena > 0) app.cat.seguirOyendo(suena);      // 2.74: la emisora que ha encontrado sigue sonando en la cascada
         cerrar();
         app.cat.ajustesRtlCambiados(verla);
     }

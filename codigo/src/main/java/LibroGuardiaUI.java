@@ -13223,10 +13223,13 @@ public class LibroGuardiaUI extends JFrame {
         double vista() { double[] v = ventanaAudio; return v == null ? vistaHz : (v[0] + v[1]) / 2; }
         /**
          * 2.73: lo que recibe el RTL-SDR de un satélite o en SSTV: se mira, pero pinchar, la rueda y el botón derecho no hacen nada, porque no es la
-         * emisora. «ancha»: la señal ocupa medio dibujo y sobresale poco del ruido (las fotos del tiempo): con más contraste.
+         * emisora.
+         * «tonos»: para una señal que ocupa medio dibujo o más: 0 = los de siempre; por debajo de 1, con más contraste, para las que sobresalen poco
+         * del ruido (las fotos del tiempo); por encima, con menos, para las muy fuertes (2.74: las emisoras de radio).
          */
-        private volatile boolean soloVer = false, ancha = false;
-        void setSoloVer(boolean si, boolean ancha) { soloVer = si; this.ancha = ancha; }
+        private volatile boolean soloVer = false;
+        private volatile float tonos = 0;
+        void setSoloVer(boolean si, float tonos) { soloVer = si; this.tonos = tonos; }
         private volatile String aviso = "Pulsa el botón Cascada para empezar";
         private volatile String pie = "";
         private Point raton;
@@ -13373,8 +13376,8 @@ public class LibroGuardiaUI extends JFrame {
             botonOtro.setText(t2);
             botonOtro.setVisible(botonAviso.isVisible());
         }
-        /** 2.72: OÍR lo que está sintonizado, con el RTL-SDR y sin emisora. null = sin botón. */
-        private final JToggleButton botonOir = new JToggleButton("OÍR");
+        /** 2.72: oír lo que está sintonizado, con el RTL-SDR y sin emisora. null = sin botón. 2.74: dice qué aparato suena y qué pasa al pulsarlo. */
+        private final JToggleButton botonOir = new JToggleButton();
         private java.util.function.Consumer<Boolean> alOir;
         void setOir(Boolean puesto, java.util.function.Consumer<Boolean> alPulsar) {
             alOir = alPulsar;
@@ -13386,14 +13389,19 @@ public class LibroGuardiaUI extends JFrame {
                 botonOir.setFont(new Font("Arial", Font.BOLD, 11));
                 botonOir.setMargin(new Insets(1, 8, 1, 8));
                 botonOir.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-                botonOir.setToolTipText("Por los altavoces suena la señal de la línea roja. Púlsalo para callarla o para que vuelva a sonar");
-                botonOir.addActionListener(e -> { if (alOir != null) alOir.accept(botonOir.isSelected()); });
+                botonOir.addActionListener(e -> { decirOir(); if (alOir != null) alOir.accept(botonOir.isSelected()); });
                 add(botonOir);
             }
             if (puesto != null) botonOir.setSelected(puesto);
             botonOir.setVisible(puesto != null);
-            colocarOir();
+            decirOir();
             repaint();
+        }
+        private void decirOir() {
+            boolean suena = botonOir.isSelected();
+            botonOir.setText(suena ? "CALLAR EL RTL-SDR" : "ESCUCHAR EL RTL-SDR");
+            botonOir.setToolTipText(suena ? "Está sonando la señal de la línea roja, la que recibe el RTL-SDR. Púlsalo para callarla" : "Para que suene por el ordenador la señal de la línea roja, la que recibe el RTL-SDR");
+            colocarOir();
         }
         private void colocarOir() {
             if (!botonOir.isVisible() || botonOir.getParent() == null) return;
@@ -13463,13 +13471,13 @@ public class LibroGuardiaUI extends JFrame {
             float[] orden = db.clone();
             java.util.Arrays.sort(orden);
             // Contraste 0 % = 45 dB de escala (suave) … 100 % = 15 dB (muy marcado). El ruido queda oscuro (3 dB por encima del suelo)
-            float sueloAhora = Float.isNaN(ruido) ? orden[(int) (orden.length * (ancha ? 0.2 : 0.4))] : ruido - 9, rango = ancha ? rango() * 0.6f : rango();
+            float t = tonos, sueloAhora = Float.isNaN(ruido) ? orden[(int) (orden.length * (t > 0 ? 0.2 : 0.4))] : ruido - 9, rango = t > 0 ? rango() * t : rango();
             sueloSuave = Float.isNaN(sueloSuave) ? sueloAhora : sueloSuave * 0.9f + sueloAhora * 0.1f;
             float suelo = sueloSuave;
             // Búfer circular: la fila nueva se escribe encima de la más vieja (sin mover toda la imagen)
             filaNueva = (filaNueva - 1 + alto) % alto;
             int[] fila = new int[w];
-            for (int i = 0; i < w; i++) fila[i] = color((db[i] - suelo - (ancha ? 1f : 3f)) / rango);
+            for (int i = 0; i < w; i++) fila[i] = color((db[i] - suelo - (t > 0 ? 1f : 3f)) / rango);
             cascada.setRGB(0, filaNueva, w, 1, fila, 0, w);
             // Espectro suavizado
             if (espectro == null || espectro.length != w) espectro = db.clone();
@@ -13526,7 +13534,7 @@ public class LibroGuardiaUI extends JFrame {
                 java.awt.geom.Path2D.Float relleno = new java.awt.geom.Path2D.Float();
                 relleno.moveTo(x0, ySp + altoEsp());
                 for (int i = 0; i < w; i++) {
-                    float v = Math.max(0, Math.min(1, ancha ? (espectro[i] - sueloEspectro + 3) / 20f : (espectro[i] - sueloEspectro + 5) / 55f));
+                    float v = Math.max(0, Math.min(1, tonos > 0 ? (espectro[i] - sueloEspectro + 3) / (33f * tonos) : (espectro[i] - sueloEspectro + 5) / 55f));
                     float y = ySp + altoEsp() - v * (altoEsp() - 2);
                     if (i == 0) linea.moveTo(x0 + i, y); else linea.lineTo(x0 + i, y);
                     relleno.lineTo(x0 + i, y);
@@ -13657,6 +13665,7 @@ public class LibroGuardiaUI extends JFrame {
                 case "AM": return new int[]{-3000, 3000};
                 case "FM": return new int[]{-6000, 6000};
                 case "LRPT": return new int[]{-58_000, 58_000};   // 2.73: las fotos del tiempo
+                case AudioRtl.RADIO: return new int[]{-75_000, 75_000};   // 2.74
                 default: return new int[]{-1500, 1500};
             }
         }

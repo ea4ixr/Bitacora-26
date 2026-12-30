@@ -26,7 +26,8 @@ final class CascadaRtl {
     private String fallo = "", modo = "", suena = "";
     private long dial = 0, emisora = 0;
     private int ajuste = 0;
-    private boolean oir = true;      // 2.74: suena nada más abrirla; el botón OÍR la calla
+    /** 2.74: lo que se haya elegido con el botón; null = sin tocar: suena sola, salvo en la salida de FI, porque lo mismo ya se oye por la emisora. */
+    private Boolean oir = null;
     private Fi fi;
     private volatile boolean alReves = false;
 
@@ -46,8 +47,10 @@ final class CascadaRtl {
     Fi fi() { return fi; }
     /** Lo que sobresale la señal sintonizada, en dB. */
     double senal() { return activa() ? mia.senal() : 0; }
-    boolean oir() { return oir; }
+    boolean oir() { return oir != null ? oir : fi == null; }
     void oir(boolean si) { oir = si; if (activa()) mia.audio.altavoz(si); }
+    /** 2.74: al cerrarla o al cambiar los ajustes: la próxima vez, como si no se hubiera tocado. */
+    void olvidarOir() { oir = null; }
     /** Se quiere oír, pero los altavoces no se han podido abrir. */
     boolean mudo() { return activa() && mia.audio.sinAltavoces(); }
 
@@ -68,7 +71,7 @@ final class CascadaRtl {
                 l.muestras(iq, n);
             }
         }, () -> { if (x[0] != null && !x[0].activa() && x[0] == mia) fallo = x[0].fin(); });
-        mia.audio.altavoz(oir);
+        mia.audio.altavoz(oir());
     }
     /** Devuelve si estaba en marcha. */
     boolean parar() {
@@ -101,8 +104,9 @@ final class CascadaRtl {
         long d = dial - emisora + ajuste;
         return fi.alReves() ? fi.hz() - d : fi.hz() + d;
     }
-    /** Cómo se oye cada modo de Bitácora. */
-    private static String sonido(String modo, long hz) {
+    /** Cómo se oye cada modo de Bitácora. 2.74: entre 87,5 y 108 MHz solo hay emisoras de radio, sea cual sea el modo. */
+    private String sonido(String modo, long hz) {
+        if (fi == null && AudioRtl.deRadio(hz)) return AudioRtl.RADIO;
         return switch (modo == null ? "" : modo.toUpperCase(java.util.Locale.ROOT)) {
             case "LSB", "USB", "AM", "FM" -> modo.toUpperCase(java.util.Locale.ROOT);
             case "CW" -> AudioRtl.CW;
