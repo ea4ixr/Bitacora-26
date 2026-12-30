@@ -888,6 +888,7 @@ final class RigDirecto implements RigCat {
                 long f = bcdDerecho(r, r.length - 5, 4);
                 if (f > 0) {
                     freq = f * 10;
+                    lecturas++;
                     int c = r[r.length - 1] & 0xFF;
                     if (!pf.ft847) modoByte = c;
                     int m = modo817(pf.ft847 ? c : c & 0x7F);
@@ -1268,7 +1269,7 @@ final class RigDirecto implements RigCat {
             }
             if (r.startsWith("FA")) {   // 2.25: para el split y el VFO B
                 java.util.regex.Matcher mt = java.util.regex.Pattern.compile("^FA(\\d{8,11});$").matcher(r);
-                if (mt.find()) try { long f = Long.parseLong(mt.group(1)); if (avisando && f != freqA && !pf.dosReceptores) pedirEstado(); freqA = f; if (pf.dosReceptores) freq = f; } catch (NumberFormatException ignored) { }
+                if (mt.find()) try { long f = Long.parseLong(mt.group(1)); if (avisando && f != freqA && !pf.dosReceptores) pedirEstado(); freqA = f; if (pf.dosReceptores) { freq = f; lecturas++; } } catch (NumberFormatException ignored) { }
             }
             if (avisando && r.length() == 5 && r.startsWith("MD0") && modoYaesu(r.charAt(3)) != modo) pedirEstado();   // 2.47
             try { oyente.accept(r); } catch (Throwable ex) { System.err.println("[CAT directo] " + ex); }
@@ -1582,7 +1583,7 @@ final class RigDirecto implements RigCat {
         try {
             if ((cmd == 0x03 || cmd == 0x00) && datos >= 4) {
                 long f = bcdAlReves(t, 5, datos);
-                if (f > 0) freq = f;
+                if (f > 0) { freq = f; lecturas++; }
             } else if ((cmd == 0x04 || cmd == 0x01) && datos >= 1) {
                 int m = modoIcom(t[5] & 0xFF);
                 if (m != 0) modo = m;
@@ -1606,6 +1607,7 @@ final class RigDirecto implements RigCat {
                 if (r.length() < ini + 8 + n) return;
                 cifras = n;
                 freq = Long.parseLong(r.substring(ini, ini + n));
+                lecturas++;
                 ritOffset = Integer.parseInt(r.substring(ini + n, ini + 5 + n).replace("+", ""));
                 rit = r.charAt(ini + 5 + n) == '1';
                 xit = r.charAt(ini + 6 + n) == '1';
@@ -1831,15 +1833,30 @@ final class RigDirecto implements RigCat {
             case ICOM_SAT -> { civ(0x07, 0xD1); unRato(30); civFrecuencia(new int[]{0x05}, hz); unRato(30); civ(0x07, 0xD0); }
         }
     }
-    /** Solo la de bajada, la que se escucha. */
-    void satBajada(long hz) {
+    /** Las veces que la emisora ha dicho en qué frecuencia escucha. */
+    private volatile int lecturas = 0;
+    /**
+     * Solo la de bajada, la que se escucha. Justo antes se le pregunta dónde está: si ya no es «dial», es que él acaba de moverlo o de cambiar de banda,
+     * y no se le quita (false).
+     */
+    boolean satBajada(long hz, long dial) {
         AntesSat a = antesSat;
-        if (a == null || tx && a.como != DosBandas.ICOM_SAT) return;
+        if (a == null || tx && a.como != DosBandas.ICOM_SAT) return false;
+        int n = lecturas;
+        switch (a.como) {
+            case FTX1 -> escribir("FA;");
+            case FT991 -> escribir("IF;");
+            case TODO_MODO -> { try { preguntar817(false); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } }
+            default -> civ(0x03);
+        }
+        for (int i = 0; i < 20 && lecturas == n; i++) unRato(10);
+        if (freq != dial) return false;
         switch (a.como) {
             case FTX1, FT991 -> escribir(ordenFrecuencia("FA", hz));
             case TODO_MODO -> { satPropio = true; try { put("Freq", (int) hz); } finally { satPropio = false; } }
             default -> civFrecuencia(new int[]{0x05}, hz);
         }
+        return true;
     }
 
     /** Se acaba: sin SPLIT ni subtono, y con las frecuencias y los modos que tenía. «volver» = false: se queda donde está escuchando (es que se ha ido él a otra frecuencia). */

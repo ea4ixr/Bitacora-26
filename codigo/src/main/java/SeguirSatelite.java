@@ -145,13 +145,17 @@ final class SeguirSatelite {
         if (hablando) txMs = ahora;
         if (hablando && como != RigDirecto.DosBandas.ICOM_SAT) return;
         if (r.satAjeno()) { acaba("Has cambiado de frecuencia", false); return; }
-        boolean sePuede = hablando || ahora - txMs > 700 && mirarDial(r.satEscucha(), ahora);
+        long dial = r.satEscucha();
+        boolean sePuede = hablando || ahora - txMs > 700 && mirarDial(dial, ahora);
         if (fin != null) return;
         boolean c = !canal.fm() && (r.getInt("Mode") == RigDirecto.PM_CW_U || r.getInt("Mode") == RigDirecto.PM_CW_L);
         if (c != cw) { cw = c; decirAlLog(); }
         if (!sePuede || ahora - movidaMs < 900) return;      // la emisora no ha contestado todavía a lo último, o está moviendo el dial: se le deja
         rx = redonda(v.seOye(baja));
-        if (Math.abs(rx - rxPuesta) >= tocaRx) { poner(rx, r.satEscucha(), ahora); r.satBajada(rx); }
+        if (Math.abs(rx - rxPuesta) >= tocaRx) {
+            if (!r.satBajada(rx, dial)) return;      // acaba de mover el dial: en la vuelta siguiente se mira
+            poner(rx, dial, ahora);
+        }
         if (hablando || canal.soloEscuchar()) return;
         tx = redonda(v.hayQueTransmitir(canal.subidaDe(dentro(baja)) + ajuste));
         if (Math.abs(tx - txPuesta) >= tocaTx) { txPuesta = tx; r.satSubida(tx); }
