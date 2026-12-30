@@ -16,13 +16,13 @@ import java.util.concurrent.*;
 
 /**
  * 2.68: SSTV: recibe las imágenes que mandan por radio la Estación Espacial, los satélites y la gente en HF y en CB. Es la parte de abajo de DIGITALES cuando se
- * elige SSTV. Vale cualquier sonido que entre en el ordenador: el de la emisora o el del micrófono, con un walkie al lado.
+ * elige SSTV. Vale cualquier sonido que entre en el ordenador: el de la emisora o el del micrófono, con un walkie al lado. Desde la 2.69, también con un RTL-SDR, sin emisora.
  * Escucha sola: cuando llega una imagen se va viendo según llega y, al acabar, se guarda en Documentos\Libro de Guardia\SSTV.
  */
 final class VentanaSstv extends JPanel {
     private static final Color FONDO = VentanaDigitales.FONDO, CAMPO = VentanaDigitales.CAMPO, LINEA = VentanaDigitales.LINEA, TEXTO = VentanaDigitales.TEXTO, GRIS = VentanaDigitales.GRIS,
             AMBAR = VentanaDigitales.AMBAR, VERDE = VentanaDigitales.VERDE;
-    private static final String C_ENTRADA = "SSTV_ENTRADA", C_MODO = "SSTV_MODO", C_GUARDAR = "SSTV_GUARDAR", AUTO = "Automático", LA_DE_LA_EMISORA = "El de la emisora";
+    private static final String C_ENTRADA = "SSTV_ENTRADA", C_MODO = "SSTV_MODO", C_GUARDAR = "SSTV_GUARDAR", AUTO = "Automático", LA_DE_LA_EMISORA = "El de la emisora", EL_RTL = "RTL-SDR, sin emisora", RTL = "RTL", C_RTL_HZ = "SSTV_RTL_HZ";
     private static final DateTimeFormatter CUANDO = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC);
 
     private final LibroGuardiaUI app;
@@ -50,6 +50,9 @@ final class VentanaSstv extends JPanel {
     private final DefaultListModel<File> modelo = new DefaultListModel<>();
     private final JList<File> lista = new JList<>(modelo);
     private final JButton bCarpeta = VentanaDigitales.boton("CARPETA"), bCopiar = VentanaDigitales.boton("COPIAR"), bBorrar = VentanaDigitales.boton("BORRAR");
+    private final JCheckBox chkAltavoz = new JCheckBox("Oírlo por los altavoces", "SI".equals(LibroGuardiaUI.ConfigApp.get(EscuchaRtl.C_ALTAVOZ, "NO")));
+    private final JButton bRtl = VentanaDigitales.boton("AJUSTES");
+    private final JPanel filaRtl = new JPanel(new BorderLayout(6, 0));
     private JPanel cajaLista;
     private boolean poniendo = false;
 
@@ -107,6 +110,23 @@ final class VentanaSstv extends JPanel {
         chkGuardar.setForeground(TEXTO);
         chkGuardar.setFocusable(false);
         r.add(chkGuardar, g);
+        g.gridy = 4;
+        filaRtl.setOpaque(false);
+        chkAltavoz.setOpaque(false);
+        chkAltavoz.setForeground(TEXTO);
+        chkAltavoz.setFocusable(false);
+        chkAltavoz.addActionListener(e -> {
+            LibroGuardiaUI.ConfigApp.put(EscuchaRtl.C_ALTAVOZ, chkAltavoz.isSelected() ? "SI" : "NO");
+            if (EscuchaRtl.actual() != null && EscuchaRtl.actual().audio != null) EscuchaRtl.actual().audio.altavoz(chkAltavoz.isSelected());
+        });
+        bRtl.setFont(VentanaDigitales.f(Font.BOLD, 12));
+        bRtl.setMargin(new Insets(2, 6, 2, 6));
+        bRtl.setToolTipText("Ganancia y corrección del RTL-SDR, y corriente para el amplificador de la antena");
+        bRtl.addActionListener(e -> EscuchaRtl.ajustes(this));
+        filaRtl.add(chkAltavoz, BorderLayout.CENTER);
+        filaRtl.add(bRtl, BorderLayout.EAST);
+        filaRtl.setVisible(false);
+        r.add(filaRtl, g);
         JPanel con = new JPanel(new BorderLayout(8, 0));
         con.setOpaque(false);
         con.add(r, BorderLayout.CENTER);
@@ -132,7 +152,7 @@ final class VentanaSstv extends JPanel {
         cbEntrada.setToolTipText("De dónde llega el sonido. Con un walkie, ponlo junto al micrófono y elige aquí el micrófono");
         cbEntrada.addActionListener(e -> {
             if (poniendo || cbEntrada.getSelectedIndex() < 0) return;
-            LibroGuardiaUI.ConfigApp.put(C_ENTRADA, cbEntrada.getSelectedIndex() == 0 ? "" : String.valueOf(cbEntrada.getSelectedItem()));
+            LibroGuardiaUI.ConfigApp.put(C_ENTRADA, cbEntrada.getSelectedIndex() == 0 ? "" : conRtl() ? RTL : String.valueOf(cbEntrada.getSelectedItem()));
             if (escuchando) { parar(); arrancar(); }
         });
         cbEntrada.setPreferredSize(new Dimension(120, cbEntrada.getPreferredSize().height));      // los nombres de las tarjetas son largos: no ensanchan la caja
@@ -174,17 +194,56 @@ final class VentanaSstv extends JPanel {
 
     private void llenarEntradas() {
         poniendo = true;
-        String g = LibroGuardiaUI.ConfigApp.get(C_ENTRADA, "");
+        // la primera vez, la guardada; luego, la que se está viendo elegida
+        String g = cbEntrada.getItemCount() == 0 ? LibroGuardiaUI.ConfigApp.get(C_ENTRADA, "") : cbEntrada.getSelectedIndex() <= 0 ? "" : conRtl() ? RTL : String.valueOf(cbEntrada.getSelectedItem());
         cbEntrada.removeAllItems();
         cbEntrada.addItem(LA_DE_LA_EMISORA);
+        cbEntrada.addItem(EL_RTL);
         for (String x : MotorDigitales.entradas()) cbEntrada.addItem(x);
         cbEntrada.setSelectedIndex(0);
-        if (!g.isEmpty()) cbEntrada.setSelectedItem(g);      // si esa entrada ya no está, la de la emisora
+        if (EscuchaRtl.actual() != null && EscuchaRtl.actual().audio != null || g.equals(RTL)) cbEntrada.setSelectedIndex(1);      // ya está recibiendo a un satélite: se ve lo que mande
+        else if (!g.isEmpty()) cbEntrada.setSelectedItem(g);      // si esa entrada ya no está, la de la emisora
         poniendo = false;
+        filaRtl.setVisible(conRtl());
+    }
+
+    // ------------------------------------------------------------------ 2.69: con el RTL-SDR
+    boolean conRtl() { return cbEntrada.getSelectedIndex() == 1; }
+    private String porQueRtl = "";
+    /** El que ya esté en marcha (lo ha abierto la ventana de los satélites) o, si no, en la última frecuencia. */
+    private MotorDigitales.Fuente abrirRtl() throws Exception {
+        EscuchaRtl e = EscuchaRtl.actual();
+        porQueRtl = "";
+        if (e == null || e.audio == null) {
+            String no = EscuchaRtl.pega(app);
+            if (no != null) { porQueRtl = no; throw new Exception(no); }
+            long hz = Long.parseLong(LibroGuardiaUI.ConfigApp.get(C_RTL_HZ, "14230000"));
+            e = fija(hz);
+        }
+        return e.audio;
+    }
+    private EscuchaRtl fija(long hz) {
+        EscuchaRtl[] x = {null};
+        x[0] = EscuchaRtl.fija(hz, VentanaDigitales.modoSstv(hz), () -> { if (x[0] != null && !x[0].activa()) porQueRtl = x[0].fin(); pintar(); });
+        x[0].audio.altavoz(chkAltavoz.isSelected());
+        return x[0];
+    }
+    /** Los botones de las bandas, con el RTL-SDR: se mueve él y no la emisora. */
+    void sintonizar(long hz) {
+        LibroGuardiaUI.ConfigApp.put(C_RTL_HZ, "" + hz);
+        parar();
+        arrancar();
     }
 
     // ------------------------------------------------------------------ escuchar
     void activar() {
+        EscuchaRtl e = EscuchaRtl.actual();
+        MotorDigitales.Fuente f = fuente;
+        if (escuchando && e != null && e.audio != null && f != e.audio) {      // lo acaba de abrir la ventana de los satélites: se deja lo que se estuviera oyendo
+            fuente = null;
+            parar();
+            if (f != null) f.close();
+        }
         if (!escuchando) arrancar();
         leerCarpeta();
     }
@@ -193,7 +252,8 @@ final class VentanaSstv extends JPanel {
     private void arrancar() {
         llenarEntradas();
         String e = cbEntrada.getSelectedIndex() <= 0 ? null : String.valueOf(cbEntrada.getSelectedItem());
-        try {
+        if (conRtl()) try { fuente = abrirRtl(); } catch (Exception ex) { pintar(); return; }
+        else try {
             fuente = e == null ? MotorDigitales.tarjeta(AudioEmisora.entrada(), VentanaDigitales.canalEntrada()) : MotorDigitales.tarjeta(e, "AUTO");
         } catch (Exception ex) {
             fuente = MotorDigitales.audioDeDigitales();   // la tarjeta la está usando otra parte de DIGITALES: se usa su mismo audio
@@ -213,6 +273,7 @@ final class VentanaSstv extends JPanel {
         MotorDigitales.Fuente f = fuente;
         fuente = null;
         if (f != null) try { f.close(); } catch (Exception ignored) { }
+        if (f instanceof AudioRtl) EscuchaRtl.parar("");
         medidor.ponerNivel(nivel = 0);
         pintar();
     }
@@ -239,6 +300,8 @@ final class VentanaSstv extends JPanel {
     /** De dónde viene: el satélite que se está siguiendo o, si no, la banda; y la frecuencia, si se sabe. */
     private String[] dondeEstoy() {
         SeguirSatelite s = SeguirSatelite.actual();
+        EscuchaRtl e = conRtl() ? EscuchaRtl.actual() : null;
+        if (e != null) return new String[]{e.sat != null ? e.sat.nombre() : String.valueOf(app.bandaPorFrecuencia(e.baja())), mhz(e.baja())};
         if (s != null && s.enMarcha()) return new String[]{s.sat.nombre(), mhz(s.baja())};
         if (cbEntrada.getSelectedIndex() > 0) return new String[]{"", ""};      // no viene de la emisora: no se sabe
         long hz = LibroGuardiaUI.catConectado ? dig.frecuenciaEmisora() : 0;
@@ -394,11 +457,17 @@ final class VentanaSstv extends JPanel {
             int limpia = lector.limpia(), c = lector.corrida();
             lblQue.setText("Recibiendo " + lector.modo() + ": " + 100 * Math.min(l, h) / h + " % · señal " + (l < 10 ? "…" : limpia >= 80 ? "buena" : limpia >= 45 ? "regular" : "floja") + (mirando != null ? " (estás viendo otra)" : ""));
             lblQue.setForeground(VERDE);
-            boolean lsb = LibroGuardiaUI.catConectado && dig.frecuenciaEmisora() < 10_000_000, fm = dig.frecuenciaEmisora() >= 100_000_000;
+            boolean lsb = (LibroGuardiaUI.catConectado || conRtl()) && dig.frecuenciaEmisora() < 10_000_000, fm = dig.frecuenciaEmisora() >= 100_000_000;
             lblAyuda.setText(Math.abs(c) < 45 || fm ? " " : "Estás un poco fuera de sintonía: " + (c > 0 != lsb ? "sube" : "baja") + " el dial unos " + Math.round(Math.abs(c) / 10.0) * 10 + " Hz.");
         } else {
             lblQue.setForeground(TEXTO);
-            if (!escuchando) { lblQue.setText("Parado."); lblAyuda.setText("Pulsa ESCUCHAR para recibir imágenes."); }
+            EscuchaRtl e = conRtl() ? EscuchaRtl.actual() : null;
+            if (conRtl() && (e == null || !escuchando)) { lblQue.setText("El RTL-SDR está parado."); lblAyuda.setText(porQueRtl.isEmpty() ? "Pulsa ESCUCHAR para recibir imágenes." : porQueRtl); if (escuchando) parar(); }
+            else if (e != null) {
+                lblQue.setText(e.texto().isEmpty() ? "Esperando una imagen…" : e.texto());
+                lblAyuda.setText("RTL-SDR en " + mhz(e.baja()) + " MHz (" + (e.sat != null ? e.sat.nombre() + ", " : "") + e.modo + ") · " + (e.senal() > 5 ? "señal " + Math.round(e.senal()) + " dB" : "todavía no se oye nada") + (ultima == null ? "" : " · la última: " + quienEsUltima));
+            }
+            else if (!escuchando) { lblQue.setText("Parado."); lblAyuda.setText("Pulsa ESCUCHAR para recibir imágenes."); }
             else if (System.currentTimeMillis() - sonidoMs > 5000) { lblQue.setText("No llega sonido."); lblAyuda.setText("Mira de dónde viene el sonido (arriba a la derecha) y que la emisora no esté en silencio."); }
             else { lblQue.setText("Esperando una imagen…"); lblAyuda.setText(ultima == null ? "Cuando llegue, se irá dibujando sola. No hace falta tocar nada." : "La última: " + quienEsUltima); }
         }

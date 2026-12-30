@@ -51,7 +51,8 @@ final class VentanaSatelites extends JDialog {
         @Override public Dimension getMinimumSize() { return new Dimension(0, 30); }
         @Override public Dimension getMaximumSize() { return new Dimension(Short.MAX_VALUE, 30); }
     };
-    private final JButton seguir = new JButton("SEGUIR CON LA EMISORA"), apuntar = new JButton("Apuntar contacto"), avisosIss = new JButton("Cuándo manda la Estación Espacial");
+    private final JButton seguir = new JButton("SEGUIR CON LA EMISORA"), apuntar = new JButton("Apuntar contacto"), avisosIss = new JButton("Cuándo manda la Estación Espacial"),
+            conRtl = new JButton("RECIBIR CON EL RTL-SDR");
     private final JLabel quienManda = nota(" ");
     private final JPanel filaImagenes = new JPanel(new BorderLayout(10, 0));
     private final Cielo cielo = new Cielo();
@@ -264,6 +265,7 @@ final class VentanaSatelites extends JDialog {
             baja = canal.bajaDe() + (canal.bajaA() - canal.bajaDe()) * donde.getValue() / 100;
             SeguirSatelite s = suyo();
             if (s != null) s.irA(baja);
+            if (rtlSuyo() != null) rtlSuyo().baja(baja);
             pintar();
         });
         ajuste.setToolTipText("Si te oyes un poco corrido, corrige aquí la subida. Se guarda para cada satélite.");
@@ -298,10 +300,13 @@ final class VentanaSatelites extends JDialog {
         bs.setOpaque(false);
         bs.add(apuntar);
         bs.add(cerrar);
+        conRtl.putClientProperty(EstiloB26.PRINCIPAL, Boolean.TRUE);
+        conRtl.addActionListener(e -> conRtl());
+        bs.add(conRtl);
         bs.add(seguir);
-        JPanel fila = new JPanel(new BorderLayout(10, 0));
+        JPanel fila = new JPanel(new BorderLayout(10, 6));
         fila.setOpaque(false);
-        fila.add(estado, BorderLayout.CENTER);
+        fila.add(estado, BorderLayout.NORTH);      // 2.69: en su línea: con otro botón más ya no cabía al lado
         fila.add(bs, BorderLayout.EAST);
         JLabel de2 = nota("Órbitas y quién se oye: AMSAT · Frecuencias: SatNOGS DB (CC BY-SA 4.0)");
         de2.setFont(new Font("Arial", Font.PLAIN, 11));
@@ -479,6 +484,7 @@ final class VentanaSatelites extends JDialog {
             bajaNota.setText(" ");
             for (JComponent x : new JComponent[]{canales, desdeB, donde, hastaB, ajusteT, ajuste}) x.setVisible(false);
             seguir.setEnabled(false);
+            conRtl.setEnabled(false);
             apuntar.setEnabled(false);
             cielo.pon(null, null);
             if (sitio == null) decir("Falta tu locator: ponlo en Mi Estación → Operador.", NARANJA);
@@ -514,11 +520,11 @@ final class VentanaSatelites extends JDialog {
         subeAhora.setFont(subeAhora.getFont().deriveFont(u <= 0 ? 16f : 24f));
         bajaTxt.setText("La del satélite: " + mhz(b, 3));
         sube.setText(u <= 0 ? " " : "La del satélite: " + mhz(u, 3) + (aj == 0 ? "" : aj > 0 ? " + " + aj + " Hz" : " − " + -aj + " Hz"));
-        bajaNota.setText(canal.que().equals(Satelites.TIEMPO) ? "Fotos del tiempo · con un receptor SDR" : canal.modoBaja() + (canal.nota().isEmpty() ? "" : " · " + canal.nota()) + (canal.corre() != 0 ? " (sonará a 700 Hz)" : ""));
+        bajaNota.setText(canal.que().equals(Satelites.TIEMPO) ? "Fotos del tiempo · con un RTL-SDR" : canal.modoBaja() + (canal.nota().isEmpty() ? "" : " · " + canal.nota()) + (canal.corre() != 0 ? " (sonará a 700 Hz)" : ""));
         subeNota.setText(u <= 0 ? "No transmitas aquí: es la frecuencia del satélite" : canal.modoSube() + (canal.fm() ? canal.tono() > 0 ? " · subtono " + String.format(Locale.GERMANY, "%.1f", canal.tono()) + " Hz" : " · sin subtono" : canal.alReves() ? " · va al revés que la bajada" : ""));
-        boolean ver = u <= 0 && (canal.que().equals(Satelites.SSTV) || canal.que().equals(Satelites.VOZ));
-        apuntar.setText(ver ? "Ver las imágenes" : "Apuntar contacto");
-        apuntar.setToolTipText(ver ? "Abre DIGITALES en SSTV para verlas y guardarlas según llegan" : "Prepara el contacto en la ventana principal: banda, modo, las dos frecuencias y la vía");
+        boolean fotos = canal.que().equals(Satelites.TIEMPO), ver = u <= 0 && (fotos || canal.que().equals(Satelites.SSTV) || canal.que().equals(Satelites.VOZ));
+        apuntar.setText(fotos ? "Ver las fotos" : ver ? "Ver las imágenes" : "Apuntar contacto");
+        apuntar.setToolTipText(fotos ? "Abre la ventana de las fotos del tiempo, con las que ya tienes guardadas" : ver ? "Abre DIGITALES en SSTV para verlas y guardarlas según llegan" : "Prepara el contacto en la ventana principal: banda, modo, las dos frecuencias y la vía");
         apuntar.setEnabled(u > 0 || ver);
         String pega = SeguirSatelite.pega(app, canal);
         if (s != null) {
@@ -534,10 +540,21 @@ final class VentanaSatelites extends JDialog {
             seguir.setToolTipText(pega != null ? pega : !pronto ? "Se puede desde 15 minutos antes del pase" : u <= 0 ? "Pone la frecuencia y el modo, y la va corrigiendo durante el pase. No transmite"
                     : "Pone las dos frecuencias, los modos y el subtono, y los va corrigiendo durante el pase. No transmite");
             if (otro != null && otro.enMarcha()) decir("La emisora está siguiendo a " + otro.sat.nombre() + ".", VERDE);
-            else decir(!ultimoFin.isEmpty() ? ultimoFin : pega != null ? pega : pronto ? " " : "Se podrá seguir con la emisora desde 15 minutos antes.", ultimoFin.isEmpty() ? EstiloB26.NOTA : NARANJA);
+            else decir(!ultimoFin.isEmpty() ? ultimoFin : !pronto ? "Se podrá seguir con la emisora o recibir con el RTL-SDR desde 15 minutos antes." : pega != null ? pega : " ", ultimoFin.isEmpty() ? EstiloB26.NOTA : NARANJA);
         }
+        // 2.69: con el RTL-SDR, sin emisora
+        EscuchaRtl e = EscuchaRtl.actual(), mio = rtlSuyo();
+        String no = mio != null ? null : EscuchaRtl.pega(app);
+        boolean yaMismo = p.sale() - ahora < 15 * 60_000L;
+        conRtl.setText(mio != null ? "PARAR EL RTL-SDR" : "RECIBIR CON EL RTL-SDR");
+        conRtl.setEnabled(mio != null || no == null && yaMismo);
+        conRtl.setToolTipText(mio != null ? "Deja de recibir" : no != null ? no : !yaMismo ? "Se puede desde 15 minutos antes del pase" : canal.que().equals(Satelites.TIEMPO) ? "Abre la ventana de las fotos del tiempo y recibe la de este pase"
+                : canal.que().equals(Satelites.SSTV) ? "Abre SSTV en DIGITALES y ve las imágenes con el RTL-SDR, sin emisora" : "Se oye por los altavoces del ordenador, sin emisora");
+        if (mio != null && s == null) decir(!mio.texto().isEmpty() ? mio.texto() : "Recibiendo a " + mio.sat.nombre() + " con el RTL-SDR" + (mio.audio == null ? "." : mio.senal() > 5 ? ": señal " + Math.round(mio.senal()) + " dB." : ": todavía no se oye."), VERDE);
+        else if (e != null && e.sat != null && mio == null && s == null && ultimoFin.isEmpty()) decir("El RTL-SDR está recibiendo a " + e.sat.nombre() + ".", VERDE);
     }
     private String ultimoFin = "";
+    private EscuchaRtl rtlSuyo() { EscuchaRtl e = EscuchaRtl.actual(); return e != null && e.sat != null && elegida != null && e.sat.norad() == elegida.sat().norad() && e.canal.equals(canal) ? e : null; }
 
     // ------------------------------------------------------------------ los botones
     private void seguir() {
@@ -553,8 +570,29 @@ final class VentanaSatelites extends JDialog {
         pintar();
     }
 
+    /** 2.69 */
+    private void conRtl() {
+        if (rtlSuyo() != null) { EscuchaRtl.parar(""); pintar(); return; }
+        if (elegida == null || canal == null) return;
+        String no = EscuchaRtl.pega(app);
+        if (no != null) { ultimoFin = no; pintar(); return; }
+        ultimoFin = "";
+        if (canal.que().equals(Satelites.TIEMPO)) { VentanaTiempo.recibir(app, elegida.sat(), canal, sitio, elegida.pase()); pintar(); return; }
+        EscuchaRtl[] x = {null};
+        x[0] = EscuchaRtl.satelite(elegida.sat(), canal, sitio, elegida.pase(), baja, null, () -> {
+            EscuchaRtl e = x[0];
+            if (e != null && !e.activa() && !e.fin().isEmpty()) ultimoFin = e.fin() + ".";
+            if (isDisplayable()) pintar();
+        });
+        boolean imagenes = canal.que().equals(Satelites.SSTV);
+        x[0].audio.altavoz(!imagenes || "SI".equals(LibroGuardiaUI.ConfigApp.get(EscuchaRtl.C_ALTAVOZ, "NO")));
+        if (imagenes) VentanaDigitales.abrirSstv(app);
+        pintar();
+    }
+
     private void apuntar() {
         if (canal == null) return;
+        if (canal.que().equals(Satelites.TIEMPO)) { VentanaTiempo.abrir(app); return; }
         if (canal.soloEscuchar()) { VentanaDigitales.abrirSstv(app); return; }
         long u = canal.subidaDe(baja);
         if (suyo() == null) {

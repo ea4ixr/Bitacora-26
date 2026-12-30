@@ -60,7 +60,7 @@ final class SeguirSatelite {
 
     /** Por qué no se puede seguir ese satélite con la emisora de ahora; null = sí se puede. */
     static String pega(LibroGuardiaUI app, Satelites.Canal c) {
-        if (c.que().equals(Satelites.TIEMPO)) return "Las fotos del tiempo no salen por una emisora: hace falta un receptor SDR.";
+        if (c.que().equals(Satelites.TIEMPO)) return "Las fotos del tiempo no salen por una emisora: se reciben con un RTL-SDR.";
         ControlEmisora.EmisoraConfig e = ControlEmisora.emisoraActiva();
         if (e == null || !app.catConectado) return "Conecta la emisora con «Conectar CAT».";
         String m = ControlEmisora.modeloCorto(e.modelo);

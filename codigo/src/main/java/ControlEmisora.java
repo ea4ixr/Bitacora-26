@@ -7905,6 +7905,8 @@ public class ControlEmisora {
     private volatile long audioLineaMs = 0;     // cuándo llegó la última línea de sonido
 
     /** ¿La cascada grande está abierta y va con el audio de la emisora? */
+    /** 2.69: ¿tiene cogido el RTL-SDR? */
+    boolean cascadaConRtl() { return lectorCascada != null && lectorCascada.activo(); }
     private boolean cascadaConAudio() { return fuenteEnMarcha != null && fuenteEnMarcha.startsWith("AUDIO"); }
 
     /** El sonido va por debajo del dial (LSB; y SSB, por debajo de 10 MHz). */

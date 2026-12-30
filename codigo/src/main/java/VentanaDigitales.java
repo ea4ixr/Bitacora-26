@@ -1595,6 +1595,7 @@ class VentanaDigitales extends JFrame {
     /** Pone el contacto (y la emisora, con CAT) en una frecuencia de FT8/FT4: dial en USB. */
     private void irAFrecuencia(long hz) { irAFrecuencia(hz, modoDeAhora()); }
     private void irAFrecuencia(long hz, String m) {
+        if (m.equals("SSTV") && enSstv && sstv != null && sstv.conRtl()) { sstv.sintonizar(hz); decir("RTL-SDR en " + String.format(Locale.GERMANY, "%,d", hz) + " Hz " + modoSstv(hz) + ". La emisora no se mueve."); return; }
         ControlEmisora cat = app.cat;
         String banda = app.bandaPorFrecuencia(hz);
         if (banda != null && ControlEmisora.comboContiene(app.cbBanda, banda)) app.cbBanda.setSelectedItem(banda);
@@ -1917,7 +1918,10 @@ class VentanaDigitales extends JFrame {
      * Frecuencia de la emisora en Hz (-1 si no se sabe): con CAT, la que da la emisora; si no, la del display
      * de la ventana principal.
      */
+    /** 2.69: en SSTV con el RTL-SDR, la frecuencia es la suya. */
+    private boolean conRtl() { return enSstv && sstv != null && sstv.conRtl() && EscuchaRtl.actual() != null; }
     long frecuenciaEmisora() {
+        if (conRtl()) return Math.round(EscuchaRtl.actual().ahora());
         if (dosVfo) { long x = hzDe(enB ? 'B' : 'A'); if (x > 0) return x; }      // 2.58
         if (LibroGuardiaUI.catConectado && app.cat != null) {
             long c = app.cat.ultimaFreqCatHz;
@@ -3109,7 +3113,7 @@ class VentanaDigitales extends JFrame {
         String banda = hz > 0 ? app.bandaPorFrecuencia(hz) : "";
         String act = actividad();
         lblBandaModo.setText((banda == null || banda.isEmpty() ? "" : banda + " · ") + (enCw || enRtty || enSstv ? modoDeAhora() : motor.modo() + (NINGUNO.equals(act) ? "" : " · " + act.replace('_', ' ')))
-                + (dosVfo ? " · VFO " + (enB ? "B" : "A") : "") + (LibroGuardiaUI.catConectado ? " · CAT conectado" : " · sin CAT"));
+                + (dosVfo ? " · VFO " + (enB ? "B" : "A") : "") + (conRtl() ? " · RTL-SDR" : LibroGuardiaUI.catConectado ? " · CAT conectado" : " · sin CAT"));
         if (!miIndicativo().equals(motor.mensajes() == null ? "" : ultimoMio)) { ultimoMio = miIndicativo(); actualizarOpciones(); generarMensajes(); }
         // protecciones mientras se transmite
         if (emisor.transmitiendo() && "CAT".equals(metodoPtt) && !LibroGuardiaUI.catConectado) { btnAfinar.setSelected(false); desactivarTx("Se ha perdido el CAT: transmisión cortada."); }

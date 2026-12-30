@@ -1,0 +1,234 @@
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 2.69: el RTL-SDR como receptor, sin emisora: para los satélites que solo se escuchan, las imágenes (SSTV) y las fotos del tiempo.
+ * - Se lee con rtl_tcp.exe, el mismo que ya lleva el programa para la cascada, pero en otro puerto y con su propio proceso.
+ * - Se sintoniza a un lado de la frecuencia (en el centro, el RTL-SDR siempre tiene un pico suyo) y se corre aquí, con cuentas: así se puede
+ *   ir corrigiendo durante el pase sin que se note nada en la señal.
+ * - La ganancia se pone sola: toda la que se pueda sin que las señales fuertes lo saturen.
+ * - Da la señal (I y Q, una detrás de otra) a 288.000 muestras por segundo, con la frecuencia pedida en el centro.
+ */
+final class ReceptorRtl {
+    static final int CAPTURA = 1_152_000, DIEZMADO = 4, FS = CAPTURA / DIEZMADO;
+    private static final int FUERA = CAPTURA / 8, PUERTO = 1235, MUESTRAS = 18432;      // 16 ms de señal en cada vuelta
+    /** Ganancias de los RTL-SDR de ahora (R820T y R828D), en décimas de dB. */
+    private static final int[] GANANCIAS = {0, 9, 14, 27, 37, 77, 87, 125, 144, 157, 166, 197, 207, 229, 254, 280, 297, 328, 338, 364, 372, 386, 402, 421, 434, 439, 445, 480, 496};
+    static final String C_PPM = "RTL_PPM", C_GANANCIA = "RTL_GANANCIA", C_BIAS = "RTL_BIAS";
+
+    interface Oyente {
+        /** «n» parejas I, Q. En el hilo del receptor. */
+        void muestras(float[] iq, int n);
+        /** «mal»: se ha parado y no sigue. */
+        void estado(String texto, boolean mal);
+    }
+
+    private static ReceptorRtl actual;
+    private final Oyente oyente;
+    private volatile boolean activo = true;
+    private volatile double hz;
+    private volatile long centro;
+    private volatile Socket socket;
+    private volatile Process proceso;
+    private volatile OutputStream salida;
+    private int sintonizador, cuantas = GANANCIAS.length, ganancia = 20;
+    private volatile double nivel = 0, saturado = 0;
+
+    /** Para el que hubiera y empieza en esa frecuencia. */
+    static synchronized ReceptorRtl abrir(double hz, Oyente o) {
+        cerrar();
+        ReceptorRtl r = actual = new ReceptorRtl(hz, o);
+        Thread h = new Thread(r::bucle, "RTL-SDR");
+        h.setDaemon(true);
+        h.start();
+        return r;
+    }
+    static synchronized void cerrar() { if (actual != null) { actual.parar(); actual = null; } }
+    static { Runtime.getRuntime().addShutdownHook(new Thread(ReceptorRtl::cerrar)); }
+
+    private ReceptorRtl(double hz, Oyente o) { this.hz = hz; oyente = o; centro = Math.round(hz) + FUERA; }
+
+    boolean activo() { return activo; }
+    double frecuencia() { return hz; }
+    /** Cambia de frecuencia. Si cae cerca (la corrección de un pase), solo con cuentas: no se corta la señal. */
+    void frecuencia(double nueva) {
+        hz = nueva;
+        if (Math.abs(nueva + FUERA - centro) > 40_000) {
+            centro = Math.round(nueva) + FUERA;
+            sintonizar();
+        }
+    }
+    /** De 0 a 1: lo llena que va la entrada del RTL-SDR. */
+    double nivel() { return nivel; }
+    double gananciaDb() { return sintonizador == 5 || sintonizador == 6 ? GANANCIAS[Math.min(ganancia, GANANCIAS.length - 1)] / 10.0 : ganancia; }
+
+    void parar() {
+        activo = false;
+        try { if (socket != null) socket.close(); } catch (Exception ignored) { }
+        Process p = proceso;
+        proceso = null;
+        if (p != null) {
+            p.destroy();
+            try { if (!p.waitFor(2, TimeUnit.SECONDS)) p.destroyForcibly(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        }
+    }
+
+    private void orden(int cual, long valor) {
+        OutputStream o = salida;
+        if (o == null) return;
+        try {
+            synchronized (o) { o.write(new byte[]{(byte) cual, (byte) (valor >>> 24), (byte) (valor >>> 16), (byte) (valor >>> 8), (byte) valor}); o.flush(); }
+        } catch (IOException seHaIdo) { }
+    }
+    private void sintonizar() {
+        // por debajo de 24 MHz, los que no son el V4 solo oyen metiendo la antena directamente (la rama Q)
+        if (sintonizador != 6) orden(0x09, centro < 24_000_000 ? 2 : 0);
+        orden(0x01, centro);
+    }
+    private void ponerGanancia() { if (sintonizador == 5 || sintonizador == 6) orden(0x04, GANANCIAS[ganancia]); else orden(0x0d, ganancia); }
+
+    /** Solo para las pruebas: la dirección de un rtl_tcp de mentira. */
+    private static final String PRUEBA = "b26.rtl";
+    private static String[] donde() { String p = System.getProperty(PRUEBA, ""); return p.isEmpty() ? new String[]{"127.0.0.1", "" + PUERTO} : p.split(":"); }
+    private Socket conectar(int intentos) {
+        String[] d = donde();
+        for (int i = 0; i < intentos && activo; i++) {
+            try {
+                Socket s = new Socket();
+                s.setReceiveBufferSize(1 << 20);
+                s.connect(new InetSocketAddress(d[0], Integer.parseInt(d[1])), 800);
+                return s;
+            } catch (IOException e) {
+                if (proceso != null && !proceso.isAlive()) return null;
+                try { Thread.sleep(300); } catch (InterruptedException x) { return null; }
+            }
+        }
+        return null;
+    }
+    private void mal(String t) { if (activo) { activo = false; System.out.println("[RTL-SDR] " + t); oyente.estado(t, true); } }
+
+    private void bucle() {
+        File registro = null;
+        try {
+            oyente.estado("Conectando con el RTL-SDR…", false);
+            if (System.getProperty(PRUEBA, "").isEmpty()) {
+                File exe = LibroGuardiaUI.LectorRtlTcp.buscarRtlTcp();
+                if (exe == null) { mal("No encuentro rtl_tcp.exe: tiene que estar en la carpeta rtl-sdr, junto a Bitacora 26.exe"); return; }
+                registro = File.createTempFile("rtl_tcp", ".txt");
+                ProcessBuilder pb = new ProcessBuilder(exe.getAbsolutePath(), "-a", "127.0.0.1", "-p", "" + PUERTO, "-s", "" + CAPTURA, "-f", "" + centro);
+                pb.directory(exe.getParentFile());
+                pb.redirectErrorStream(true);
+                pb.redirectOutput(registro);
+                proceso = pb.start();
+            }
+            Socket s = socket = conectar(25);
+            if (s == null) {
+                String t = "";
+                try { t = Files.readString(registro.toPath(), StandardCharsets.ISO_8859_1).toLowerCase(); } catch (Exception ignored) { }
+                mal(t.contains("no supported devices") ? "No encuentro el RTL-SDR: ¿está enchufado?"
+                        : t.contains("usb_claim_interface") || t.contains("usb_open error") || t.contains("busy") ? "El RTL-SDR lo está usando otro programa: ciérralo y vuelve a probar" : "No se ha podido abrir el RTL-SDR");
+                return;
+            }
+            s.setSoTimeout(6000);
+            DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 1 << 17));
+            byte[] cab = new byte[12];
+            in.readFully(cab);      // «RTL0», qué sintonizador lleva y cuántas ganancias tiene
+            sintonizador = cab[7];
+            if (cab[11] > 0 && sintonizador != 5 && sintonizador != 6) cuantas = cab[11];
+            salida = s.getOutputStream();
+            orden(0x02, CAPTURA);
+            sintonizar();
+            orden(0x03, 1);
+            orden(0x08, 0);
+            ajustar();
+            oyente.estado("", false);
+            recibir(in);
+        } catch (SocketTimeoutException e) {
+            mal("El RTL-SDR ha dejado de mandar señal: desenchúfalo y vuelve a enchufarlo");
+        } catch (IOException e) {
+            mal("Se ha perdido la conexión con el RTL-SDR");
+        } catch (Exception e) {
+            mal("Error del RTL-SDR: " + e);
+        } finally {
+            if (activo) mal("Se ha parado el RTL-SDR");
+            parar();
+            if (registro != null) registro.delete();
+        }
+    }
+
+    static int[] ganancias() { return GANANCIAS.clone(); }
+    private volatile boolean sola = true;
+    private int ppmPuesto = 0;
+    private boolean biasPuesto = false;
+    /** Lo que se ha elegido en los ajustes. */
+    void ajustar() {
+        int fija = LibroGuardiaUI.ConfigApp.getInt(C_GANANCIA, -1), ppm = LibroGuardiaUI.ConfigApp.getInt(C_PPM, LibroGuardiaUI.ConfigApp.getInt("CASCADA_PPM", 0));
+        boolean bias = "SI".equals(LibroGuardiaUI.ConfigApp.get(C_BIAS, "NO"));
+        if (ppm != ppmPuesto) { orden(0x05, ppm); ppmPuesto = ppm; }
+        if (bias != biasPuesto) { orden(0x0e, bias ? 1 : 0); biasPuesto = bias; }
+        sola = fija < 0;
+        ganancia = Math.min(cuantas - 1, fija >= 0 ? fija : cuantas * 3 / 4);
+        ponerGanancia();
+    }
+
+    private void recibir(DataInputStream in) throws IOException {
+        final int T = 32, N = MUESTRAS;
+        float[] h = pasoBajo(T, 125_000.0 / CAPTURA), xi = new float[T + N], xq = new float[T + N], y = new float[2 * N / DIEZMADO], c = new float[8], s = new float[8];
+        for (int k = 0; k < 8; k++) { c[k] = (float) (Math.cos(Math.PI / 4 * k) / 127.5); s[k] = (float) (Math.sin(Math.PI / 4 * k) / 127.5); }
+        byte[] b = new byte[2 * N];
+        double fase = 0;
+        long vueltas = 0, desde = 0;
+        while (activo) {
+            in.readFully(b);
+            // correr un octavo hacia arriba: lo que estaba FUERA por debajo pasa al centro
+            long cuadrados = 0;
+            int topes = 0;
+            for (int i = 0, k = 0; i < N; i++, k = k + 1 & 7) {
+                int a = (b[2 * i] & 0xFF) * 2 - 255, q = (b[2 * i + 1] & 0xFF) * 2 - 255;
+                cuadrados += a * a + q * q;
+                if (a == 255 || a == -255 || q == 255 || q == -255) topes++;
+                xi[T + i] = (a * c[k] - q * s[k]) * 0.5f;
+                xq[T + i] = (a * s[k] + q * c[k]) * 0.5f;
+            }
+            nivel = Math.sqrt(cuadrados / (2.0 * N)) / 255;
+            saturado = topes / (double) N;
+            // filtrar, quedarse con una de cada cuatro y poner en el centro la frecuencia de ahora
+            double paso = -2 * Math.PI * (hz - (centro - FUERA)) / FS, cr = Math.cos(paso), ci = Math.sin(paso), r = Math.cos(fase), g = Math.sin(fase);
+            int n = N / DIEZMADO;
+            for (int m = 0; m < n; m++) {
+                float a = 0, q = 0;
+                int p = m * DIEZMADO + 1;
+                for (int k = 0; k < T; k++) { a += h[k] * xi[p + k]; q += h[k] * xq[p + k]; }
+                y[2 * m] = (float) (a * r - q * g);
+                y[2 * m + 1] = (float) (a * g + q * r);
+                double t = r * cr - g * ci;
+                g = r * ci + g * cr;
+                r = t;
+            }
+            fase = Math.IEEEremainder(fase + paso * n, 2 * Math.PI);
+            System.arraycopy(xi, N, xi, 0, T);
+            System.arraycopy(xq, N, xq, 0, T);
+            oyente.muestras(y, n);
+            // la ganancia: baja enseguida si se satura y sube despacio si va muy vacío
+            if (++vueltas < desde || !sola) continue;
+            if ((saturado > 0.002 || nivel > 0.33) && ganancia > 0) { ganancia = Math.max(0, ganancia - 2); ponerGanancia(); desde = vueltas + 12; }
+            else if (saturado < 0.0001 && nivel < 0.10 && ganancia < cuantas - 1) { ganancia++; ponerGanancia(); desde = vueltas + (vueltas < 600 ? 12 : 120); }
+        }
+    }
+
+    /** Filtro paso bajo; «corte», en partes de la velocidad de muestreo. */
+    static float[] pasoBajo(int n, double corte) {
+        float[] h = new float[n];
+        double suma = 0;
+        for (int k = 0; k < n; k++) {
+            double m = k - (n - 1) / 2.0, v = (m == 0 ? 2 * corte : Math.sin(2 * Math.PI * corte * m) / (Math.PI * m)) * (0.54 - 0.46 * Math.cos(2 * Math.PI * k / (n - 1)));
+            h[k] = (float) v;
+            suma += v;
+        }
+        for (int k = 0; k < n; k++) h[k] /= (float) suma;
+        return h;
+    }
+}
