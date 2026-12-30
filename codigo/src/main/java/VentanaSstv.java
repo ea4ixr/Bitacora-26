@@ -101,10 +101,11 @@ final class VentanaSstv extends JPanel {
     // ------------------------------------------------------------------ cómo está hecha
     /** 2.70: en Satélites: el sonido, las recibidas y sus botones. El modo, siempre automático. */
     private JComponent columna() {
-        JPanel p = new JPanel(new BorderLayout(0, 6)), n = new JPanel(new BorderLayout(0, 6)), s = new JPanel(new BorderLayout(6, 0));
+        JPanel p = new JPanel(new BorderLayout(0, 6)), n = new JPanel(new BorderLayout(0, 6)), s = new JPanel(new BorderLayout());
         for (JPanel x : new JPanel[]{p, n, s, filaSonido}) x.setOpaque(false);
         p.setPreferredSize(new Dimension(216, 100));
-        s.add(VentanaDigitales.lbl("Sonido", VentanaDigitales.f(Font.BOLD, 12), GRIS), BorderLayout.WEST);
+        JLabel so = VentanaDigitales.lbl("Sonido", VentanaDigitales.f(Font.BOLD, 12), GRIS); so.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 6));   // el hueco, en el letrero: con la letra al 125 % no se corta
+        s.add(so, BorderLayout.WEST);
         s.add(cbEntrada, BorderLayout.CENTER);
         filaSonido.add(s, "SONIDO");
         filaSonido.add(chkAltavoz, "RTL");

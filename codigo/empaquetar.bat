@@ -108,7 +108,7 @@ jpackage --type app-image ^
   --main-class Main ^
   --icon "icono.ico" ^
   --dest "%OUT_DIR%" ^
-  --add-modules java.desktop,java.sql,java.naming,java.logging,java.xml,java.net.http,jdk.unsupported ^
+  --add-modules java.desktop,java.sql,java.naming,java.logging,java.xml,java.net.http,jdk.unsupported,jdk.httpserver ^
   --java-options "--enable-native-access=ALL-UNNAMED" ^
   %CONSOLE_OPT%
 

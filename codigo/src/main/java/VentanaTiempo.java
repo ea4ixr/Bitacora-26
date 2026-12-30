@@ -67,10 +67,11 @@ final class VentanaTiempo extends JPanel {
         izq.add(pie, BorderLayout.SOUTH);
         add(izq, BorderLayout.CENTER);
 
-        JPanel der = new JPanel(new BorderLayout(0, 6)), n = new JPanel(new BorderLayout(0, 6)), v = new JPanel(new BorderLayout(6, 0)), b = new JPanel(new GridLayout(1, 2, 6, 0));
+        JPanel der = new JPanel(new BorderLayout(0, 6)), n = new JPanel(new BorderLayout(0, 6)), v = new JPanel(new BorderLayout()), b = new JPanel(new GridLayout(1, 2, 6, 0));
         for (JPanel x : new JPanel[]{der, n, v, b, elegir}) x.setOpaque(false);
         der.setPreferredSize(new Dimension(216, 100));
-        v.add(VentanaDigitales.lbl("Ver", VentanaDigitales.f(Font.BOLD, 12), VentanaDigitales.GRIS), BorderLayout.WEST);
+        JLabel ver = VentanaDigitales.lbl("Ver", VentanaDigitales.f(Font.BOLD, 12), VentanaDigitales.GRIS); ver.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 6));
+        v.add(ver, BorderLayout.WEST);
         v.add(vista, BorderLayout.CENTER);
         vista.setToolTipText("De día, en color; de noche, el infrarrojo. También cada canal por separado");
         vista.addActionListener(e -> { if (!poniendo) { pintadas = -1; latido(); } });
