@@ -29,6 +29,9 @@ final class VentanaTiempo extends JPanel {
     private final JButton bCarpeta = VentanaDigitales.boton("CARPETA"), bBorrar = VentanaDigitales.boton("BORRAR"), volver = VentanaDigitales.boton("VER LA QUE LLEGA");
     /** Mirando una guardada, en vez de «Ver» sale el botón para volver a la del pase. */
     private final JPanel elegir = new JPanel(new CardLayout());
+    /** 2.73: además de las fotos, los datos del satélite tal cual, para abrirlos con otros programas. */
+    private static final String C_CADU = "TIEMPO_CADU";
+    private final JCheckBox chkCadu = new JCheckBox("Guardar también el CADU", "SI".equals(LibroGuardiaUI.ConfigApp.get(C_CADU, "NO")));
     private final JLabel lblCuantas = VentanaDigitales.lbl("GUARDADAS", VentanaDigitales.f(Font.BOLD, 12), VentanaDigitales.AMBAR);
     private final DefaultListModel<File> modelo = new DefaultListModel<>();
     private final JList<File> lista = new JList<>(modelo);
@@ -99,7 +102,17 @@ final class VentanaTiempo extends JPanel {
         bBorrar.addActionListener(e -> borrar());
         b.add(bCarpeta);
         b.add(bBorrar);
-        der.add(b, BorderLayout.SOUTH);
+        chkCadu.setOpaque(false);
+        chkCadu.setFont(VentanaDigitales.f(Font.PLAIN, 12));
+        chkCadu.setForeground(CLARO);
+        chkCadu.setFocusable(false);
+        chkCadu.setToolTipText("Los datos del satélite tal cual llegan, para abrirlos con otros programas (SatDump). Se guarda con las fotos y ocupa unos 5 MB por pase");
+        chkCadu.addActionListener(e -> LibroGuardiaUI.ConfigApp.put(C_CADU, chkCadu.isSelected() ? "SI" : "NO"));
+        JPanel sur = new JPanel(new BorderLayout(0, 4));
+        sur.setOpaque(false);
+        sur.add(chkCadu, BorderLayout.NORTH);
+        sur.add(b, BorderLayout.CENTER);
+        der.add(sur, BorderLayout.SOUTH);
         add(der, BorderLayout.EAST);
         reloj.start();
     }
@@ -149,7 +162,8 @@ final class VentanaTiempo extends JPanel {
             return;
         }
         ultimoFin = de + "Guardando la foto…";
-        boolean girar = alNorte;
+        boolean girar = alNorte, conCadu = chkCadu.isSelected();
+        Meteor m = meteor;
         long cuandoMs = empezoMs;
         new Thread(() -> {
             String t;
@@ -158,7 +172,8 @@ final class VentanaTiempo extends JPanel {
                 List<String> v = f.vistas(), van = new ArrayList<>(v.subList(0, 1));
                 for (String x : new String[]{Foto.COLOR, Foto.CALOR}) if (v.contains(x) && !van.contains(x)) van.add(x);
                 for (String x : van) hechas.add(guardar(f.imagen(x, Foto.ANCHO, girar), cuandoMs, quien, mhz, x));
-                t = de + (hechas.size() == 1 ? "Foto guardada." : "Guardadas " + hechas.size() + " fotos del pase.");
+                if (conCadu) java.nio.file.Files.write(new File(carpeta(), nombre(cuandoMs, quien, mhz) + ".cadu").toPath(), m.cadu());
+                t = de + (hechas.size() == 1 ? "Foto guardada" : "Guardadas " + hechas.size() + " fotos del pase") + (conCadu ? " y su CADU." : ".");
             } catch (Exception | OutOfMemoryError e) { System.err.println("[Fotos del tiempo] " + e); t = de + "No se ha podido guardar la foto."; }
             String u = t;
             SwingUtilities.invokeLater(() -> { ultimoFin = u; for (File x : hechas) if (!modelo.contains(x)) modelo.add(0, x); contar(); latido(); });
@@ -169,8 +184,9 @@ final class VentanaTiempo extends JPanel {
         f.mkdirs();
         return f;
     }
+    private static String nombre(long ms, String quien, String mhz) { return CUANDO.format(Instant.ofEpochMilli(ms)) + "_" + quien.replaceAll("[^\\p{L}\\p{N} -]", "-") + "_" + mhz; }
     private static File guardar(BufferedImage b, long ms, String quien, String mhz, String vista) throws java.io.IOException {
-        File f = new File(carpeta(), CUANDO.format(Instant.ofEpochMilli(ms)) + "_" + quien.replaceAll("[^\\p{L}\\p{N} -]", "-") + "_" + mhz + "_" + vista + ".jpg");
+        File f = new File(carpeta(), nombre(ms, quien, mhz) + "_" + vista + ".jpg");
         ImageWriter w = ImageIO.getImageWritersByFormatName("jpg").next();
         try (var o = ImageIO.createImageOutputStream(f)) {
             ImageWriteParam p = w.getDefaultWriteParam();

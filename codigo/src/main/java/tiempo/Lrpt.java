@@ -14,10 +14,12 @@ final class Lrpt {
     private static final int MARCA = 0x1ACFFC1D, TROZO = 512, PRUEBA = 2048, RAMAS = 36, RETRASO = 2048, SALTO = RAMAS * RETRASO, TARDA = (RAMAS - 1) * SALTO;
 
     private final Salida salida;
+    /** 2.73: cada trama buena, ya sin mezclar y arreglada: 1020 bytes. */
+    private final java.util.function.Consumer<byte[]> alTrama;
     private volatile int buenas, malas, arreglados, trozos;
     private volatile boolean enganchado;
 
-    Lrpt(Salida s) { salida = s; }
+    Lrpt(Salida s, java.util.function.Consumer<byte[]> t) { salida = s; alTrama = t; }
     int tramasBuenas() { return buenas; }
     int tramasMalas() { return malas; }
     int trozos() { return trozos; }
@@ -167,6 +169,7 @@ final class Lrpt {
         buenas++;
         arreglados += total;
         enganchado = true;
+        alTrama.accept(trama);
         paquetes();
         return true;
     }
