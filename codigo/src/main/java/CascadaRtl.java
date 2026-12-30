@@ -26,7 +26,7 @@ final class CascadaRtl {
     private String fallo = "", modo = "", suena = "";
     private long dial = 0, emisora = 0;
     private int ajuste = 0;
-    private boolean oir = false;
+    private boolean oir = true;      // 2.74: suena nada más abrirla; el botón OÍR la calla
     private Fi fi;
     private volatile boolean alReves = false;
 

@@ -2897,7 +2897,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.73";
+    static final String VERSION_APP = "2.74";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -13386,7 +13386,7 @@ public class LibroGuardiaUI extends JFrame {
                 botonOir.setFont(new Font("Arial", Font.BOLD, 11));
                 botonOir.setMargin(new Insets(1, 8, 1, 8));
                 botonOir.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-                botonOir.setToolTipText("Oír por los altavoces la señal de la línea roja");
+                botonOir.setToolTipText("Por los altavoces suena la señal de la línea roja. Púlsalo para callarla o para que vuelva a sonar");
                 botonOir.addActionListener(e -> { if (alOir != null) alOir.accept(botonOir.isSelected()); });
                 add(botonOir);
             }

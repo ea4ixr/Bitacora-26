@@ -8090,6 +8090,7 @@ public class ControlEmisora {
             fuenteEnMarcha = null;
             lectorCascada.parar();
             cascadaRtl.parar();
+            cascadaRtl.oir(true);   // 2.74: aunque se haya callado, la próxima vez que se abra vuelve a sonar
             dejarDeMirar();   // 2.73
             panelCascada.setOir(null, null);
             pararEspectroEmisora();
