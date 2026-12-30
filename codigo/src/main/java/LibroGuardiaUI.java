@@ -2897,7 +2897,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.66";
+    static final String VERSION_APP = "2.67";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -4498,6 +4498,7 @@ public class LibroGuardiaUI extends JFrame {
                 cat.txDigitales = false;
                 try { rig.put("Tx", ControlEmisora.PM_RX); } catch (Throwable ignored) { }
             }
+            if (rig.enSatelite()) try { Thread.interrupted(); rig.satDejar(true); } catch (Throwable ignored) { }      // 2.67: sin SPLIT ni subtono, y como estaba
         } catch (InterruptedException ignored) {
         } catch (Throwable e) {
             cat.registroCat("CAT directo: no se pudo conectar por " + em.donde() + ": " + e);
@@ -4610,7 +4611,7 @@ public class LibroGuardiaUI extends JFrame {
         catConectado = false;
         if (h == null || !h.isAlive()) return;
         h.interrupt();
-        try { h.join(2000); } catch (InterruptedException ignored) { }
+        try { h.join(SeguirSatelite.actual() != null ? 5000 : 2000); } catch (InterruptedException ignored) { }      // 2.67: tiene que dejar la emisora como estaba
     }
 
     String convertirModoOmniRig(int modeInt) {
@@ -4998,16 +4999,16 @@ public class LibroGuardiaUI extends JFrame {
         });
     }
 
-    /** {indicativo, fecha, hora, banda, modo, freqTx, freqRx, rstS, rstR, nombre, qth, grid, operador, estacion} */
+    /** {indicativo, fecha, hora, banda, modo, freqTx, freqRx, rstS, rstR, nombre, qth, grid, operador, estacion, vía} */
     private String[] leerQsoParaSubir(String uuid) {
         try (Connection conn = DatabaseManager.conectar();
              PreparedStatement ps = conn.prepareStatement("SELECT indicativo, fecha, hora, banda, modo, freq_tx, freq_rx, "
-                     + "rst_sent, rst_rcvd, nombre, qth, grid, operador, estacion FROM qsos WHERE uuid = ?")) {
+                     + "rst_sent, rst_rcvd, nombre, qth, grid, operador, estacion, via FROM qsos WHERE uuid = ?")) {
             ps.setString(1, uuid);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) return null;
-                String[] q = new String[14];
-                for (int i = 0; i < 14; i++) q[i] = rs.getString(i + 1) == null ? "" : rs.getString(i + 1).trim();
+                String[] q = new String[15];
+                for (int i = 0; i < 15; i++) q[i] = rs.getString(i + 1) == null ? "" : rs.getString(i + 1).trim();
                 return q;
             }
         } catch (Exception ex) {
@@ -5057,6 +5058,13 @@ public class LibroGuardiaUI extends JFrame {
         else campo.accept("MODE", modo);
         campo.accept("FREQ", freqAdif(q[5]));
         if (!q[6].isEmpty() && !q[6].equals(q[5])) campo.accept("FREQ_RX", freqAdif(q[6]));
+        // 2.67: por un satélite hay que decirlo, o se toma por un contacto directo. Las demás vías, como el comentario, no se mandan
+        if (Via.tipo(q[14]).equals(Via.SATELITE) && !Via.nombre(q[14]).isEmpty()) {
+            campo.accept("PROP_MODE", "SAT");
+            campo.accept("SAT_NAME", Via.nombre(q[14]).equals("ISS") ? "ARISS" : Via.nombre(q[14]));
+            java.util.regex.Matcher br = java.util.regex.Pattern.compile("<BAND_RX:\\d+>(\\S+)").matcher(adiDeBajada(q[14], q[5], q[6], q[3]));
+            if (br.find()) campo.accept("BAND_RX", br.group(1).toLowerCase());
+        }
         campo.accept("RST_SENT", q[7]);
         campo.accept("RST_RCVD", q[8]);
         campo.accept("NAME", q[9]);
@@ -7550,6 +7558,46 @@ public class LibroGuardiaUI extends JFrame {
     private final Map<String, String> viaElegida = new HashMap<>();
     private boolean poniendoVia;
 
+    // ---- 2.67: por un satélite se sube en una banda y se baja en otra, y ninguna tiene por qué ser la que enseña la emisora
+    /** Lo que se va a apuntar: la vía, el modo y las dos frecuencias en Hz (la banda del contacto es la de subida), y hasta cuándo vale (el final del pase).
+     *  «siguiendo» = lo lleva la emisora; si no, es que se ha pulsado «Apuntar contacto». */
+    record PorSatelite(String via, String modo, long sube, long baja, boolean siguiendo, long hasta) {
+        String banda() { return ClustersDX.banda(sube > 0 ? sube : baja); }
+        private static String mhz(long hz) { return String.format(java.util.Locale.US, "%.6f", hz / 1e6).replaceAll("0+$", "").replaceAll("\\.$", ""); }
+        String decir() { return via + ": " + banda() + " " + modo + (sube > 0 ? ", sube " + String.format(java.util.Locale.US, "%.3f", sube / 1e6) : "") + ", baja " + String.format(java.util.Locale.US, "%.3f", baja / 1e6); }
+    }
+    private volatile PorSatelite porSatelite;
+    PorSatelite porSatelite() {
+        PorSatelite p = porSatelite;
+        if (p != null && System.currentTimeMillis() > p.hasta()) p = porSatelite = null;      // el satélite ya se ha puesto: que no se quede para los contactos de después
+        return p;
+    }
+    private javax.swing.Timer finDelPase;
+    /** null = se acabó. Desde cualquier hilo. */
+    void ponerPorSatelite(PorSatelite p) {
+        porSatelite = p;
+        SwingUtilities.invokeLater(() -> {
+            refrescarVia();
+            if (finDelPase != null) finDelPase.stop();
+            if (p == null) return;
+            finDelPase = new javax.swing.Timer((int) Math.max(1000, Math.min(Integer.MAX_VALUE / 2, p.hasta() - System.currentTimeMillis() + 500)), e -> refrescarVia());
+            finDelPase.setRepeats(false);
+            finDelPase.start();
+        });
+    }
+    /** «Apuntar contacto», de la ventana de los satélites, para quien no lo sigue con la emisora. Sin CAT, además, se rellena el formulario; con CAT, los campos son los de la emisora. */
+    void apuntarPorSatelite(PorSatelite p) {
+        if (!catConectado) {
+            porSatelite = null;
+            cbBanda.setSelectedItem(p.banda());
+            cbModo.setSelectedItem(p.modo());
+            txtFreqTx.setText(String.format(java.util.Locale.GERMANY, "%,d", p.sube() > 0 ? p.sube() : p.baja()));
+            txtFreqRx.setText(String.format(java.util.Locale.GERMANY, "%,d", p.baja()));
+        }
+        ponerPorSatelite(p);
+        if (lblEstado != null) lblEstado.setText("Se va a apuntar por " + p.decir());
+    }
+
     private String claveVia() { return cbBanda == null || cbModo == null ? "" : cbBanda.getSelectedItem() + "|" + cbModo.getSelectedItem(); }
 
     private JComboBox<String> crearCampoVia() {
@@ -7577,7 +7625,12 @@ public class LibroGuardiaUI extends JFrame {
                 if (v == null) refrescarVia(); else ponerVia(v);
             });
         });
-        java.awt.event.ItemListener otra = e -> { if (e.getStateChange() == java.awt.event.ItemEvent.SELECTED) refrescarVia(); };
+        java.awt.event.ItemListener otra = e -> {
+            if (e.getStateChange() != java.awt.event.ItemEvent.SELECTED) return;
+            PorSatelite p = porSatelite;
+            if (p != null && !p.siguiendo() && !catConectado) porSatelite = null;      // 2.67: ha cambiado de banda o de modo a mano: ya no es el del satélite
+            refrescarVia();
+        };
         cbBanda.addItemListener(otra);
         cbModo.addItemListener(otra);
         refrescarVia();
@@ -7586,6 +7639,8 @@ public class LibroGuardiaUI extends JFrame {
 
     private void ponerVia(String v) {
         String t = Via.paraVer(v);
+        PorSatelite p = porSatelite;
+        if (p != null && !p.via().equals(t)) porSatelite = null;      // 2.67: ha elegido otra a mano
         if (t.isEmpty()) viaElegida.remove(claveVia()); else { viaElegida.put(claveVia(), t); recordarVia(t); }
         refrescarVia();
     }
@@ -7593,7 +7648,8 @@ public class LibroGuardiaUI extends JFrame {
     /** Deja en la lista DIRECTO, las últimas usadas y las tres que preguntan el nombre, con la que toca elegida. */
     private void refrescarVia() {
         if (cbVia == null) return;
-        String v = viaElegida.getOrDefault(claveVia(), "");
+        PorSatelite sat = porSatelite();
+        String v = sat != null ? sat.via() : viaElegida.getOrDefault(claveVia(), "");
         List<String> l = new ArrayList<>(List.of(Via.DIRECTO));
         l.addAll(viasRecientes());
         if (!v.isEmpty() && !l.contains(v)) l.add(1, v);
@@ -7602,7 +7658,8 @@ public class LibroGuardiaUI extends JFrame {
         cbVia.setModel(new DefaultComboBoxModel<>(l.toArray(new String[0])));
         cbVia.setSelectedItem(v.isEmpty() ? Via.DIRECTO : v);
         poniendoVia = false;
-        cbVia.setToolTipText("<html>" + (v.isEmpty() ? "" : "<b>" + v + "</b><br>") + "Por dónde es el contacto: directo, por un repetidor, por WiRES-X o por un satélite.<br>"
+        if (sat != null) cbVia.setToolTipText("<html><b>Se va a apuntar así:</b><br>" + sat.decir() + "</html>");
+        else cbVia.setToolTipText("<html>" + (v.isEmpty() ? "" : "<b>" + v + "</b><br>") + "Por dónde es el contacto: directo, por un repetidor, por WiRES-X o por un satélite.<br>"
                 + "Se queda puesta mientras no cambies de banda ni de modo.</html>");
     }
 
@@ -7745,6 +7802,14 @@ public class LibroGuardiaUI extends JFrame {
     }
 
     /** Un contacto en formato ADIF: la fecha y la hora, tal como están guardadas (UTC), y con su operador. */
+    /** 2.67: por un satélite, la banda y la frecuencia en las que se ha escuchado (FREQ y BAND son las de subida). */
+    static String adiDeBajada(String via, String freqTx, String freqRx, String banda) {
+        String f = freqAdif(freqRx);
+        if (!Via.tipo(via).equals(Via.SATELITE) || f.isEmpty() || f.equals(freqAdif(freqTx)) || !f.matches("\\d+(\\.\\d+)?")) return "";
+        String b = ClustersDX.banda(Math.round(Double.parseDouble(f) * 1_000_000));
+        return "<FREQ_RX:" + f.length() + ">" + f + " " + (b.isEmpty() || b.equalsIgnoreCase(banda) ? "" : "<BAND_RX:" + b.length() + ">" + b + " ");
+    }
+
     private static void escribirQsoAdi(java.io.Writer writer, ResultSet rs) throws Exception {
         String call = rs.getString("indicativo");
         String fechaRaw = rs.getString("fecha");
@@ -7809,6 +7874,7 @@ public class LibroGuardiaUI extends JFrame {
         if (!comentarioRow.isEmpty())
             writer.write("<COMMENT:" + comentarioRow.length() + ">" + comentarioRow + " ");
         writer.write(Via.adi(rs.getString("via")));      // 2.66
+        writer.write(adiDeBajada(rs.getString("via"), freqTx, rs.getString("freq_rx"), banda));      // 2.67
         int qslRow = rs.getInt("b26_qsl");      // 2.58: en ADIF, QSL_SENT y QSL_RCVD son las de papel
         if ((qslRow & CuentaBitacora.PAPEL_ENV) != 0) writer.write("<QSL_SENT:1>Y ");
         if ((qslRow & CuentaBitacora.PAPEL_REC) != 0) writer.write("<QSL_RCVD:1>Y ");
@@ -7819,7 +7885,7 @@ public class LibroGuardiaUI extends JFrame {
     /** Un contacto leído de un fichero ADI, ya normalizado. */
     private record QsoImportado(String fecha, String hora, String indicativo, String banda, String modo,
                                 String freq, String rstSent, String rstRcvd, String nombre, String qth,
-                                String grid, String operador, String estacion, String comentario, int qslPapel, String via) {}
+                                String grid, String operador, String estacion, String comentario, int qslPapel, String via, String freqRx) {}
 
     /** Lo que el usuario elige al importar: actividad nueva o log principal de un operador. */
     private record OpcionesImportAdi(boolean comoActividad, String nombreActividad, String operador) {}
@@ -8018,7 +8084,8 @@ public class LibroGuardiaUI extends JFrame {
                         comentarioFichero == null ? "" : comentarioFichero.trim().toUpperCase(),
                         ("Y".equalsIgnoreCase(extraerCampoAdi(reg, "QSL_SENT")) ? CuentaBitacora.PAPEL_ENV : 0)      // 2.58
                                 | ("Y".equalsIgnoreCase(extraerCampoAdi(reg, "QSL_RCVD")) ? CuentaBitacora.PAPEL_REC : 0),
-                        Via.deAdi(extraerCampoAdi(reg, "APP_BITACORA26_VIA"), extraerCampoAdi(reg, "PROP_MODE"), extraerCampoAdi(reg, "SAT_NAME"))));      // 2.66
+                        Via.deAdi(extraerCampoAdi(reg, "APP_BITACORA26_VIA"), extraerCampoAdi(reg, "PROP_MODE"), extraerCampoAdi(reg, "SAT_NAME")),      // 2.66
+                        "SAT".equalsIgnoreCase(extraerCampoAdi(reg, "PROP_MODE")) && extraerCampoAdi(reg, "FREQ_RX") != null ? extraerCampoAdi(reg, "FREQ_RX") : freq));      // 2.67
             }
         } catch (IOException ex) {
             JOptionPane.showMessageDialog(this, "Error al leer el fichero ADIF: " + ex.getMessage(),
@@ -8135,7 +8202,7 @@ public class LibroGuardiaUI extends JFrame {
                         psIns.setString(6, q.banda());
                         psIns.setString(7, q.modo());
                         psIns.setString(8, q.freq());
-                        psIns.setString(9, q.freq());
+                        psIns.setString(9, q.freqRx());
                         psIns.setString(10, q.rstSent());
                         psIns.setString(11, q.rstRcvd());
                         psIns.setString(12, q.nombre());
@@ -10965,6 +11032,8 @@ public class LibroGuardiaUI extends JFrame {
         String hora = fechaHoraUtc[1];
         String banda = (String) cbBanda.getSelectedItem();
         String modo = (String) cbModo.getSelectedItem();
+        PorSatelite sat = porSatelite();
+        if (sat != null) { banda = sat.banda(); modo = sat.modo(); }      // 2.67
 
         if (banda == null || banda.trim().isEmpty()) {
             JOptionPane.showMessageDialog(this,
@@ -10984,13 +11053,14 @@ public class LibroGuardiaUI extends JFrame {
 
         String freqTx = convertirFreqFormularioAMHz(txtFreqTx.getText().trim());
         String freqRx = convertirFreqFormularioAMHz(txtFreqRx.getText().trim());
+        if (sat != null) { freqTx = PorSatelite.mhz(sat.sube() > 0 ? sat.sube() : sat.baja()); freqRx = PorSatelite.mhz(sat.baja()); }
         String rstSent = txtRstSent.getText().trim();
         String rstRcvd = txtRstRcvd.getText().trim();
         String nombre = txtNombre.getText().trim();
         String qth = txtQth.getText().trim();
         String grid = txtGrid.getText().trim();
         comentarioParaGuardar = txtComentario == null ? "" : txtComentario.getText().trim();
-        viaParaGuardar = viaElegida.getOrDefault(claveVia(), "");
+        viaParaGuardar = sat != null ? sat.via() : viaElegida.getOrDefault(claveVia(), "");
 
         int actividadNumeralSel = obtenerNumeralDeActividadDesdeSeleccion();
         String actividadInterna = "";

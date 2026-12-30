@@ -31,6 +31,7 @@ final class Utilidades {
                 {"Bandas de radioaficionado", "Las bandas de España con sus límites; con un clic el programa se pone en ella"},
                 {"Repetir la llamada CQ", "La emisora llama con tu voz grabada, escucha unos segundos y vuelve a llamar. Vale con cualquier emisora que tenga sonido con el ordenador"},   // 2.58
                 {"Propagación", "Qué bandas están abiertas ahora: señales en directo de PSK Reporter, clúster y previsión"},
+                {"Satélites", "Qué satélites de radioaficionado van a pasar, hacia dónde apuntar la antena y en qué frecuencias. Con una emisora de 2 m y 70 cm, también los sigue"},   // 2.67
                 null,
                 {"Código Q y RST", "Todo el código Q, cómo se usa, y cómo dar el RST"},
                 {"Alfabeto fonético", "Para deletrear indicativos"},
@@ -47,6 +48,7 @@ final class Utilidades {
             String nombre = (String) it[0];
             if (nombre.equals("Mapa de mis contactos")) mi.addActionListener(e -> MapaContactos.abrir(app));   // 2.42: su propia ventana
             else if (nombre.equals("Repetir la llamada CQ")) mi.addActionListener(e -> app.cat.abrirRepetirCq());
+            else if (nombre.equals("Satélites")) mi.addActionListener(e -> VentanaSatelites.abrir(app));
             else if (nombre.equals("Aprender CW")) mi.addActionListener(e -> AprenderCw.abrir(app));
             else mi.addActionListener(e -> abrir(app, nombre));
             m.add(mi);

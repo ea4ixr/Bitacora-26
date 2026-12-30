@@ -62,7 +62,7 @@ final class Via {
             case SATELITE -> n.isEmpty() ? "" : "SAT";   // sin el nombre del satélite, otros programas lo dan por malo
             default -> "";
         };
-        return campo("PROP_MODE", prop) + (prop.equals("SAT") ? campo("SAT_NAME", n) : "") + campo("APP_BITACORA26_VIA", t);
+        return campo("PROP_MODE", prop) + (prop.equals("SAT") ? campo("SAT_NAME", n.equals("ISS") ? "ARISS" : n) : "") + campo("APP_BITACORA26_VIA", t);      // 2.67: ARISS es el nombre de la ISS en los diplomas
     }
 
     private static String campo(String n, String v) { return v.isEmpty() ? "" : "<" + n + ":" + v.length() + ">" + v + " "; }
@@ -72,7 +72,7 @@ final class Via {
         if (!limpia(nuestra).isEmpty()) return paraVer(nuestra);
         return switch (limpia(prop)) {
             case "RPT" -> REPETIDOR;
-            case "SAT" -> limpia(SATELITE + " " + (satelite == null ? "" : satelite));
+            case "SAT" -> limpia(SATELITE + " " + (satelite == null ? "" : limpia(satelite).equals("ARISS") ? "ISS" : satelite));
             case "INTERNET" -> "INTERNET";
             case "ECH" -> "ECHOLINK";
             case "IRL" -> "IRLP";

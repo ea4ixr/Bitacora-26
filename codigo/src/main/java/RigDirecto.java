@@ -1635,6 +1635,280 @@ final class RigDirecto implements RigCat {
         } catch (RuntimeException ignored) { }
     }
 
+    // ------------------------------------------------------------------ 2.67: satélites: se escucha en una banda y se transmite en otra, corrigiendo las dos
+    /** Cómo lo hace cada emisora (EN PRUEBAS: con los manuales y Hamlib, sin una delante). Las que no salen aquí no tienen 2 m y 70 cm, o no se sabe hacer por el cable. */
+    enum DosBandas {
+        /** FTX-1: los dos receptores encendidos; se escucha en MAIN y se transmite por SUB. Su SPLIT no: con él puesto no deja mover SUB (Hamlib, ftx1_vfo.c). */
+        FTX1,
+        /** FT-991 y 991A: VFO A y B, con SPLIT. */
+        FT991,
+        /** FT-817, 818, 857 y 897: igual, pero para tocar el B hay que pasar un momento a él, y mientras no se oye: se toca lo menos posible. */
+        TODO_MODO,
+        /** IC-705, 7100, 7000 y 706MKIIG: VFO A y B, con SPLIT. */
+        ICOM,
+        /** IC-9700 y 9100: su modo satélite (MAIN escucha y SUB transmite). Recibe mientras transmite. */
+        ICOM_SAT
+    }
+    static DosBandas dosBandas(String m) {
+        if (m == null || !admite(m)) return null;
+        if (m.contains("FTX-1")) return DosBandas.FTX1;
+        if (m.contains("FT-991")) return DosBandas.FT991;
+        if (todoModo(m)) return DosBandas.TODO_MODO;
+        if (m.contains("IC-9700") || m.contains("IC-9100")) return DosBandas.ICOM_SAT;
+        for (String x : new String[]{"IC-705", "IC-7100", "IC-7000", "IC-706MKIIG"}) if (m.contains(x)) return DosBandas.ICOM;
+        return null;
+    }
+    /** Para cambiar la frecuencia de subida, ¿hay que dejar de escuchar un momento? */
+    static boolean subidaCorta(String m) { DosBandas d = dosBandas(m); return d == DosBandas.TODO_MODO || d == DosBandas.ICOM && !m.contains("IC-705"); }
+
+    /** Cómo estaba antes de seguir al satélite, para dejarla igual. */
+    private record AntesSat(DosBandas como, long hzA, String modoA, long hzB, String modoB, boolean enB, boolean split, boolean doble) {
+        AntesSat conOtro(long hz, int m) { return new AntesSat(como, hzA, modoA, hz, "" + m, enB, split, doble); }
+    }
+    private volatile AntesSat antesSat;
+    private boolean tonoPuesto = false, bandasCambiadas = false;
+    /** Mientras se sigue a un satélite: ¿ha mandado otra parte del programa (una banda, una memoria, A/B…) que se vaya a otra frecuencia o a otro VFO? */
+    private volatile boolean satAjeno = false, satPropio = false;
+    boolean satAjeno() { return satAjeno; }
+    /** Entonces se deja de seguir al satélite antes de hacerlo: así lo que ha pedido se hace en el VFO de siempre. */
+    private void miraSiEsAjeno(boolean mueve) {
+        if (!mueve || antesSat == null || satPropio) return;
+        satAjeno = true;
+        boolean ftx1 = antesSat.como == DosBandas.FTX1;
+        satPropio = true;
+        try { if (satDejar(false) && ftx1) vfoB = false; } finally { satPropio = false; }
+    }
+    boolean enSatelite() { return antesSat != null; }
+    /** El dial con el que se escucha. */
+    long satEscucha() { return freq; }
+
+    private static final int[] CTCSS = YaesuTodoModo.CTCSS;
+    private static int numeroDeTono(double hz) { return hz <= 0 ? -1 : java.util.Arrays.binarySearch(CTCSS, (int) Math.round(hz * 10)); }
+    private static void unRato(int ms) { try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } }
+
+    /** Deja la emisora lista: escucha en «rx» y transmite en «tx», cada una con su modo, y con el subtono (0 = sin él) solo al transmitir. En el hilo del CAT. */
+    void satPreparar(DosBandas d, long rx, int modoRx, long tx, int modoTx, double tono) {
+        satAjeno = false;
+        satPropio = true;
+        try { preparar(d, rx, modoRx, tx, modoTx, tono); } finally { satPropio = false; }
+    }
+    private void preparar(DosBandas d, long rx, int modoRx, long tx, int modoTx, double tono) {
+        int nt = numeroDeTono(tono);
+        boolean rxFm = modoRx == PM_FM, txFm = modoTx == PM_FM;
+        boolean primera = antesSat == null;
+        if (primera) antesSat = switch (d) {
+            case FTX1 -> new AntesSat(d, freq, "MD0" + letraA + ";", freqB, "MD1" + letraB + ";", vfoB, split, doble);
+            case FT991 -> new AntesSat(d, freq, "" + modo, otraHz, "" + otroModo, false, split, false);
+            default -> new AntesSat(d, freq, "" + modo, otraHz817(), "" + otroModo817(), vfoB, split, false);
+        };
+        tonoPuesto = nt >= 0 && txFm;
+        switch (d) {
+            case FTX1 -> {
+                salirDeMemoriaFtx1(false);
+                salirDeMemoriaFtx1(true);
+                escribir("ST0;FR00;");
+                escribir(ordenFrecuencia("FA", rx) + ordenModo(modoRx) + (rxFm ? "CT00;" : "") + ordenFrecuencia("FA", rx));
+                escribir(ordenFrecuencia("FB", tx) + "MD1" + ordenModo(modoTx).substring(3) + (txFm ? tonoPuesto ? String.format("CN10%03d;CT11;", nt) : "CT10;" : "") + ordenFrecuencia("FB", tx));
+                escribir("FT1;");
+                repasar = true;
+            }
+            case FT991 -> {      // lo de transmitir se pone en el A y se pasa al B con A↔B: es la única forma de darle su modo y su subtono
+                escribir("FT2;" + ordenFrecuencia("FA", tx) + ordenModo(modoTx) + (txFm ? tonoPuesto ? String.format("CN00%03d;CT02;", nt) : "CT00;" : "") + ordenFrecuencia("FA", tx));
+                unRato(120);
+                escribir("SV;");
+                unRato(120);
+                escribir(ordenFrecuencia("FA", rx) + ordenModo(modoRx) + (rxFm ? "CT00;" : "") + ordenFrecuencia("FA", rx));
+                escribir("FT3;");
+                freq = rx; otraHz = tx; modo = modoRx; otroModo = modoTx;
+            }
+            case TODO_MODO -> {
+                synchronized (cerrojoViejo) {      // que nadie le pregunte la frecuencia mientras está en el otro VFO
+                    put("Split", PM_SPLITOFF);
+                    if (primera && !antesSat.enB) {      // cómo está el otro VFO, para dejarlo luego igual: solo se sabe pasando a él
+                        long hz = freq;
+                        int m = modo;
+                        put("Vfo", PM_VFOB);
+                        freq = 0;
+                        try { preguntar817(false); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                        antesSat = antesSat.conOtro(freq, modo);
+                        freq = hz;
+                        modo = m;
+                    }
+                    put("Vfo", PM_VFOB);
+                    put("Freq", (int) tx);
+                    put("Mode", modoTx);
+                    if (txFm) {
+                        if (tonoPuesto) { int c = CTCSS[nt], a = dosCifras(c / 100), b = dosCifras(c % 100); ordenTodoModo(a, b, a, b, 0x0B); }
+                        ordenTodoModo(tonoPuesto ? 0x4A : 0x8A, 0, 0, 0, 0x0A);
+                    }
+                    put("Vfo", PM_VFOA);
+                    put("Freq", (int) rx);
+                    put("Mode", modoRx);
+                    if (rxFm) ordenTodoModo(0x8A, 0, 0, 0, 0x0A);
+                    put("Split", PM_SPLITON);
+                    freq = rx;
+                    modo = modoRx;
+                }
+            }
+            case ICOM, ICOM_SAT -> {
+                boolean sat = d == DosBandas.ICOM_SAT;
+                int uno = sat ? 0xD0 : 0x00, dosV = sat ? 0xD1 : 0x01;
+                if (sat) {
+                    if (primera) antesSat = civLeerOtro(antesSat, 0xD1, 0xD0);
+                    civ(0x16, 0x5A, 0x01);
+                    unRato(200);
+                    boolean cambia = ClustersDX.banda(freq).equals(ClustersDX.banda(tx));
+                    if (cambia) { civ(0x07, 0xB0); unRato(200); }      // MAIN y SUB no pueden estar en la misma banda: se cambian entre sí
+                    if (primera) bandasCambiadas = cambia;
+                } else {
+                    civ(0x0F, 0x00);
+                    unRato(60);
+                    if (primera) antesSat = civLeerOtro(antesSat, 0x01, 0x00);
+                }
+                unRato(60);
+                civIr(dosV, tx, modoTx, tonoPuesto ? CTCSS[nt] : 0);
+                civIr(uno, rx, modoRx, 0);
+                if (!sat) { civ(0x0F, 0x01); split = true; }
+                vfoB = false;
+                freq = rx;
+                modo = modoRx;
+            }
+        }
+    }
+    private void civFrecuencia(int[] delante, long hz) {
+        byte[] f = bcdLsb(hz, 5);
+        int[] d = java.util.Arrays.copyOf(delante, delante.length + 5);
+        for (int i = 0; i < 5; i++) d[delante.length + i] = f[i] & 0xFF;
+        civ(d);
+    }
+    /** Cómo está el otro VFO, para dejarlo luego igual: se pasa a él, se le pregunta y se vuelve. */
+    private AntesSat civLeerOtro(AntesSat a, int otro, int este) {
+        long hz = freq;
+        int m = modo;
+        civ(0x07, otro);
+        unRato(80);
+        freq = 0;
+        civ(0x03);
+        for (int i = 0; i < 12 && freq == 0; i++) unRato(40);
+        long h = freq;
+        civ(0x04);
+        unRato(160);
+        AntesSat b = a.conOtro(h == hz ? 0 : h, modo);
+        civ(0x07, este);
+        unRato(80);
+        freq = hz;
+        modo = m;
+        return b;
+    }
+    private void civIr(int vfo, long hz, int m, int tono) {
+        civ(0x07, vfo);
+        unRato(60);
+        civFrecuencia(new int[]{0x05}, hz);
+        unRato(60);
+        civ(0x06, modoIcomDe(m));
+        unRato(60);
+        if (m != PM_FM) return;
+        if (tono > 0) { civ(0x1B, 0x00, 0x00, dosCifras(tono / 100), dosCifras(tono % 100)); unRato(60); }
+        civ(0x16, 0x42, tono > 0 ? 0x01 : 0x00);
+        unRato(60);
+    }
+
+    /** Solo la frecuencia de subida, sin tocar lo que se escucha. En el hilo del CAT y nunca transmitiendo. */
+    void satSubida(long hz) {
+        AntesSat a = antesSat;
+        if (a == null || tx) return;
+        satPropio = true;
+        try { subida(a, hz); } finally { satPropio = false; }
+    }
+    private void subida(AntesSat a, long hz) {
+        switch (a.como) {
+            case FTX1, FT991 -> { escribir(ordenFrecuencia("FB", hz)); otraHz = a.como == DosBandas.FT991 ? hz : otraHz; }
+            case TODO_MODO -> { synchronized (cerrojoViejo) { put("FreqB", (int) hz); } }
+            case ICOM -> {
+                if (tipo.contains("IC-705")) civFrecuencia(new int[]{0x25, 0x01}, hz);      // la del VFO que no se usa
+                else { civ(0x07, 0x01); unRato(40); civFrecuencia(new int[]{0x05}, hz); unRato(40); civ(0x07, 0x00); }
+            }
+            case ICOM_SAT -> { civ(0x07, 0xD1); unRato(30); civFrecuencia(new int[]{0x05}, hz); unRato(30); civ(0x07, 0xD0); }
+        }
+    }
+    /** Solo la de bajada, la que se escucha. */
+    void satBajada(long hz) {
+        AntesSat a = antesSat;
+        if (a == null || tx && a.como != DosBandas.ICOM_SAT) return;
+        switch (a.como) {
+            case FTX1, FT991 -> escribir(ordenFrecuencia("FA", hz));
+            case TODO_MODO -> { satPropio = true; try { put("Freq", (int) hz); } finally { satPropio = false; } }
+            default -> civFrecuencia(new int[]{0x05}, hz);
+        }
+    }
+
+    /** Se acaba: sin SPLIT ni subtono, y con las frecuencias y los modos que tenía. «volver» = false: se queda donde está escuchando (es que se ha ido él a otra frecuencia). */
+    boolean satDejar(boolean volver) {
+        AntesSat a = antesSat;
+        if (a == null) return true;
+        if (tx) return false;      // transmitiendo no se le manda nada: se vuelve a probar luego
+        antesSat = null;
+        if (!volver) a = new AntesSat(a.como, 0, a.modoA, a.hzB, a.modoB, false, false, a.doble);
+        int ma = a.como == DosBandas.FTX1 ? 0 : Integer.parseInt(a.modoA), mb = a.como == DosBandas.FTX1 ? 0 : Integer.parseInt(a.modoB);
+        switch (a.como) {
+            case FTX1 -> {
+                boolean sabeA = a.modoA.charAt(3) > ' ', sabeB = a.modoB.charAt(3) > ' ';
+                if (tonoPuesto) escribir("CT10;");
+                escribir(a.enB ? "FT1;" : "FT0;");
+                if (a.hzA > 0) escribir(ordenFrecuencia("FA", a.hzA) + (sabeA ? a.modoA + ordenFrecuencia("FA", a.hzA) : ""));
+                if (a.hzB > 0) escribir(ordenFrecuencia("FB", a.hzB) + (sabeB ? a.modoB + ordenFrecuencia("FB", a.hzB) : ""));
+                escribir((a.doble ? "FR00;" : "FR01;") + (a.split ? "ST1;" : ""));
+                repasar = true;
+            }
+            case FT991 -> {
+                escribir("FT2;SV;" + (tonoPuesto ? "CT00;" : ""));
+                unRato(120);
+                if (a.hzB > 0) escribir(ordenFrecuencia("FA", a.hzB) + (mb != 0 ? ordenModo(mb) + ordenFrecuencia("FA", a.hzB) : ""));
+                unRato(120);
+                escribir("SV;");
+                unRato(120);
+                if (a.hzA > 0) escribir(ordenFrecuencia("FA", a.hzA) + (ma != 0 ? ordenModo(ma) + ordenFrecuencia("FA", a.hzA) : ""));
+                if (a.split) escribir("FT3;");
+            }
+            case TODO_MODO -> {
+                synchronized (cerrojoViejo) {
+                    put("Split", PM_SPLITOFF);
+                    put("Vfo", PM_VFOB);
+                    if (tonoPuesto) ordenTodoModo(0x8A, 0, 0, 0, 0x0A);
+                    if (a.hzB > 0 && !a.enB || a.enB && a.hzA > 0) { put("Freq", (int) (a.enB ? a.hzA : a.hzB)); int m = a.enB ? ma : mb; if (m != 0) put("Mode", m); }
+                    put("Vfo", PM_VFOA);
+                    long h = a.enB ? a.hzB : a.hzA;
+                    int m = a.enB ? mb : ma;
+                    if (h > 0) { put("Freq", (int) h); if (m != 0) put("Mode", m); }
+                    if (a.enB) put("Vfo", PM_VFOB);
+                    if (a.split) put("Split", PM_SPLITON);
+                }
+            }
+            case ICOM, ICOM_SAT -> {
+                boolean sat = a.como == DosBandas.ICOM_SAT;
+                int uno = sat ? 0xD0 : 0x00, dosV = sat ? 0xD1 : 0x01;
+                civ(0x07, dosV);
+                unRato(60);
+                if (tonoPuesto) { civ(0x16, 0x42, 0x00); unRato(60); }
+                if (sat) {
+                    civ(0x16, 0x5A, 0x00);
+                    unRato(200);
+                    if (bandasCambiadas && a.hzA > 0) { civ(0x07, 0xB0); unRato(200); }      // cada una a su banda de antes
+                    civ(0x07, dosV);
+                    unRato(60);
+                }
+                if (a.hzB > 0 && (!sat || a.hzA > 0)) { civFrecuencia(new int[]{0x05}, a.hzB); unRato(60); if (mb != 0 && modoIcomDe(mb) >= 0) { civ(0x06, modoIcomDe(mb)); unRato(60); } }
+                civ(0x07, uno);
+                unRato(60);
+                if (a.hzA > 0) { civFrecuencia(new int[]{0x05}, a.hzA); unRato(60); if (ma != 0 && modoIcomDe(ma) >= 0) { civ(0x06, modoIcomDe(ma)); unRato(60); } }
+                if (!sat) { civ(0x0F, a.split ? 0x01 : 0x00); split = a.split; }
+                bandasCambiadas = false;
+            }
+        }
+        tonoPuesto = false;
+        return true;
+    }
+
     // ------------------------------------------------------------------ 2.58: DIGITALES con los dos VFO a la vez (FTX-1 y FTDX101)
     /** La ventana DIGITALES está escuchando los dos: se pregunta de más quién transmite y qué receptores están encendidos. */
     volatile boolean vigilaDos = false;
@@ -2042,6 +2316,7 @@ final class RigDirecto implements RigCat {
     }
 
     @Override public void put(String p, int v) {
+        miraSiEsAjeno(p.startsWith("Freq") || p.equals("Vfo") || p.equals("Split"));      // 2.67
         if (pf.dosReceptores && !p.startsWith("Freq")) repasar = true;   // 2.48: que se vea enseguida
         switch (fam) {
             case ICOM -> putIcom(p, v);
@@ -2291,6 +2566,7 @@ final class RigDirecto implements RigCat {
     /** Órdenes de texto («NB1;»…): solo para las que hablan en texto. A las de bytes no se les manda nada. */
     @Override public void orden(String comando) {
         if (binario) { ControlEmisora.registroCat("CAT directo: la " + tipo + " no entiende órdenes de texto (" + comando + "): no se manda"); return; }
+        miraSiEsAjeno(comando.matches("(?:FA\\d|FB\\d|VS\\d|FT\\d|ST\\d|FR\\d|SV|AB|BA|MC\\d|BU\\d|BD\\d|BS\\d|VM\\d|CH\\d).*"));      // 2.67
         escribir(comando);
         if (pf.dosReceptores) repasar = true;   // 2.48: DOBLE ESCUCHA, A↔B… que se vea enseguida
         // 2.46: al cambiar de VFO la pantalla lo enseña ya, sin esperar a que la emisora vuelva a contestar (enseguida lo confirma ella)
