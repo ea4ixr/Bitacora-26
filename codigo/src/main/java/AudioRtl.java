@@ -212,6 +212,7 @@ final class AudioRtl implements MotorDigitales.Fuente {
                 SourceDataLine l = altavoces(f);
                 l.open(f, FS);      // medio segundo de margen
                 l.start();
+                l.write(new byte[FS * 3 / 10], 0, FS * 3 / 10);      // 2.72: 150 ms de silencio por delante: el RTL-SDR lo manda a golpes, y así no se oyen cortes
                 linea = l;
             }
             if (linea.available() >= b.length) linea.write(b, 0, b.length);      // si no cabe, se tira: el receptor no espera a nadie
