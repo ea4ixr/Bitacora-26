@@ -124,6 +124,7 @@ public final class Foto {
             int y0 = (int) (y * escala), y1 = Math.max(y0 + 1, Math.min(lin, (int) ((y + 1) * escala)));
             for (int x = 0; x < ancho; x++) {
                 int c = 0;
+                boolean falta = false;      // en color hacen falta los tres: si no, saldrían manchas de colores
                 for (int k = 0; k < (gris ? 1 : 3); k++) {
                     int suma = 0, n = 0;
                     int x1 = Math.max(de[x] + 1, de[x + 1]);
@@ -134,8 +135,10 @@ public final class Foto {
                         for (int i = de[x]; i < x1 && i < PUNTOS; i++) { int v = f[(j & 7) * PUNTOS + i] & 0xFF; if (v > 0) { suma += v; n++; } }
                     }
                     int v = n == 0 ? 0 : tono[k][suma / n];
+                    falta |= n == 0;
                     c = c << 8 | v;
                 }
+                if (falta) c = 0;
                 if (gris) c = c << 16 | c << 8 | c;
                 px[girar ? px.length - 1 - (y * ancho + x) : y * ancho + x] = c;
             }

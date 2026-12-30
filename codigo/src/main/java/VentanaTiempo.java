@@ -29,6 +29,9 @@ final class VentanaTiempo extends JDialog {
     private final JLabel estado = new JLabel(" ") { @Override public Dimension getPreferredSize() { return new Dimension(300, super.getPreferredSize().height); } };
     private final JComboBox<String> vista = new JComboBox<>();
     private final JButton parar = new JButton("PARAR Y GUARDAR"), carpeta = new JButton("Abrir la carpeta"), borrar = new JButton("Borrar"), ajustes = new JButton("Ajustes del RTL-SDR");
+    /** Mirando una guardada, en vez de «Ver» sale el botón para volver a la del pase. */
+    private final JPanel elegir = new JPanel(new CardLayout());
+    private final JButton volver = new JButton("Ver la que está llegando");
     private final DefaultListModel<File> modelo = new DefaultListModel<>();
     private final JList<File> lista = new JList<>(modelo);
     private final Lienzo lienzo = new Lienzo();
@@ -100,7 +103,12 @@ final class VentanaTiempo extends JDialog {
         v.add(vista, BorderLayout.CENTER);
         vista.setToolTipText("De día, en color; de noche, el infrarrojo. También cada canal por separado");
         vista.addActionListener(e -> { if (!poniendo) { pintadas = -1; latido(); } });
-        der.add(v, BorderLayout.NORTH);
+        volver.setToolTipText("Deja de mirar la guardada");
+        volver.addActionListener(e -> lista.clearSelection());
+        elegir.setOpaque(false);
+        elegir.add(v, "ver");
+        elegir.add(volver, "volver");
+        der.add(elegir, BorderLayout.NORTH);
         lista.setFixedCellHeight(86);
         lista.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         lista.setCellRenderer(new Pinta());
@@ -248,6 +256,8 @@ final class VentanaTiempo extends JDialog {
         parar.setEnabled(r);
         borrar.setEnabled(lista.getSelectedValue() != null);
         File mirada = lista.getSelectedValue();
+        volver.setText(r ? "Ver la que está llegando" : "Ver la del último pase");
+        ((CardLayout) elegir.getLayout()).show(elegir, mirada != null && f != null && (r || f.lineas() > 0) ? "volver" : "ver");
         nombre.setText(mirada != null ? VentanaSstv.datos(mirada)[1] : sat != null ? sat.nombre() : "Fotos del tiempo");
         if (mirada != null) cuando.setText(VentanaSstv.datos(mirada)[0] + " · " + VentanaSstv.datos(mirada)[3]);
         else if (r) cuando.setText(ahora < pase.sale() ? "Empieza en " + dura(pase.sale() - ahora) : "Pasando ahora: quedan " + dura(pase.pone() - ahora));
