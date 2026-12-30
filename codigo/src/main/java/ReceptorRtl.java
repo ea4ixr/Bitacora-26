@@ -34,7 +34,7 @@ final class ReceptorRtl {
     private volatile Socket socket;
     private volatile Process proceso;
     private volatile OutputStream salida;
-    private int sintonizador, cuantas = GANANCIAS.length, ganancia = 20;
+    private int sintonizador, cuantas = GANANCIAS.length, ganancia = 20, directo = 0;
     private volatile double nivel = 0, saturado = 0;
 
     /** Para el que hubiera y empieza en esa frecuencia. */
@@ -66,10 +66,9 @@ final class ReceptorRtl {
     double gananciaDb() { return sintonizador == 5 || sintonizador == 6 ? GANANCIAS[Math.min(ganancia, GANANCIAS.length - 1)] / 10.0 : ganancia; }
 
     void parar() {
-        activo = false;
+        Process p;
+        synchronized (this) { activo = false; p = proceso; proceso = null; }      // si estaba arrancando, que no se quede un rtl_tcp suelto
         try { if (socket != null) socket.close(); } catch (Exception ignored) { }
-        Process p = proceso;
-        proceso = null;
         if (p != null) {
             p.destroy();
             try { if (!p.waitFor(2, TimeUnit.SECONDS)) p.destroyForcibly(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
@@ -85,8 +84,11 @@ final class ReceptorRtl {
     }
     private void sintonizar() {
         // por debajo de 24 MHz, los que no son el V4 solo oyen metiendo la antena directamente (la rama Q)
-        if (sintonizador != 6) orden(0x09, centro < 24_000_000 ? 2 : 0);
+        int d = sintonizador != 6 && centro < 24_000_000 ? 2 : 0;
+        boolean cambia = d != directo;
+        if (cambia) orden(0x09, directo = d);
         orden(0x01, centro);
+        if (cambia) { orden(0x03, 1); ponerGanancia(); }      // al pasar de una manera a la otra, el RTL-SDR se olvida de la ganancia
     }
     private void ponerGanancia() { if (sintonizador == 5 || sintonizador == 6) orden(0x04, GANANCIAS[ganancia]); else orden(0x0d, ganancia); }
 
@@ -114,20 +116,29 @@ final class ReceptorRtl {
         File registro = null;
         try {
             oyente.estado("Conectando con el RTL-SDR…", false);
-            if (System.getProperty(PRUEBA, "").isEmpty()) {
-                File exe = LibroGuardiaUI.LectorRtlTcp.buscarRtlTcp();
-                if (exe == null) { mal("No encuentro rtl_tcp.exe: tiene que estar en la carpeta rtl-sdr, junto a Bitacora 26.exe"); return; }
-                registro = File.createTempFile("rtl_tcp", ".txt");
-                ProcessBuilder pb = new ProcessBuilder(exe.getAbsolutePath(), "-a", "127.0.0.1", "-p", "" + PUERTO, "-s", "" + CAPTURA, "-f", "" + centro);
-                pb.directory(exe.getParentFile());
-                pb.redirectErrorStream(true);
-                pb.redirectOutput(registro);
-                proceso = pb.start();
+            boolean prueba = !System.getProperty(PRUEBA, "").isEmpty();
+            File exe = prueba ? null : LibroGuardiaUI.LectorRtlTcp.buscarRtlTcp();
+            if (exe == null && !prueba) { mal("No encuentro rtl_tcp.exe: tiene que estar en la carpeta rtl-sdr, junto a Bitacora 26.exe"); return; }
+            Socket s = null;
+            String t = "";
+            for (int vez = 0; vez < 4 && activo && s == null; vez++) {      // recién cerrado (la cascada, el satélite de antes), el RTL-SDR tarda un poco en soltarse
+                if (vez > 0) {
+                    boolean ocupado = t.contains("usb_claim_interface") || t.contains("usb_open error") || t.contains("busy");
+                    if (!ocupado) break;
+                    Thread.sleep(1000);
+                }
+                if (!prueba) {
+                    if (registro == null) registro = File.createTempFile("rtl_tcp", ".txt");
+                    ProcessBuilder pb = new ProcessBuilder(exe.getAbsolutePath(), "-a", "127.0.0.1", "-p", "" + PUERTO, "-s", "" + CAPTURA, "-f", "" + centro);
+                    pb.directory(exe.getParentFile());
+                    pb.redirectErrorStream(true);
+                    pb.redirectOutput(registro);
+                    synchronized (this) { if (!activo) return; proceso = pb.start(); }
+                }
+                s = socket = conectar(25);
+                if (s == null && !prueba) try { t = Files.readString(registro.toPath(), StandardCharsets.ISO_8859_1).toLowerCase(); } catch (IOException sinRegistro) { t = ""; }
             }
-            Socket s = socket = conectar(25);
             if (s == null) {
-                String t = "";
-                try { t = Files.readString(registro.toPath(), StandardCharsets.ISO_8859_1).toLowerCase(); } catch (Exception ignored) { }
                 mal(t.contains("no supported devices") ? "No encuentro el RTL-SDR: ¿está enchufado?"
                         : t.contains("usb_claim_interface") || t.contains("usb_open error") || t.contains("busy") ? "El RTL-SDR lo está usando otro programa: ciérralo y vuelve a probar" : "No se ha podido abrir el RTL-SDR");
                 return;

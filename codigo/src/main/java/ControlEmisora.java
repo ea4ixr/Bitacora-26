@@ -7605,6 +7605,14 @@ public class ControlEmisora {
             panelCascada.setAviso(cascadaAudio.activo() ? "Esperando sonido de la emisora…" : "Abriendo la entrada de sonido…");
             if (!cascadaAudio.activo()) audioAbierto = null;   // si estaba en pausa por un fallo, se vuelve a probar ya
             vigilarAudio();
+        } else if (EscuchaRtl.actual() != null) {   // 2.69: lo está usando Satélites o SSTV
+            panelCascada.reiniciar();
+            panelCascada.setAviso("El RTL-SDR está recibiendo " + (EscuchaRtl.actual().sat == null ? "en SSTV" : "a " + EscuchaRtl.actual().sat.nombre()));
+            panelCascada.setBotonAviso("Pararlo y ver la cascada", () -> {
+                EscuchaRtl.parar("");
+                ultimaParadaRtlMs = System.currentTimeMillis();
+                if (panelCascada.isVisible()) arrancarFuenteCascada();
+            });
         } else {
             panelCascada.reiniciar();
             panelCascada.setAviso("Conectando con el RTL-SDR…");
