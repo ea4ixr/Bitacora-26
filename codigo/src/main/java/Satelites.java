@@ -101,7 +101,7 @@ final class Satelites {
                 } catch (Exception e) { mal.add("las frecuencias (" + porque(e) + ")"); }
                 if (nuevas) { leerGuardado(); alCambiar.run(); }
                 if (System.currentTimeMillis() - oidosMs > CADA_OIDOS) try { bajar(OIDOS, "oidos", "oidos.json", "{"); leerOidos(); } catch (Exception e) { mal.add("quién se oye (" + porque(e) + ")"); }
-                fallo = mal.isEmpty() ? "" : "No se han podido bajar " + String.join(" ni ", mal);
+                fallo = mal.isEmpty() ? "" : mal.stream().allMatch(x -> x.endsWith("(sin conexión)")) ? "Sin internet: no se han podido bajar los datos" : "No se han podido bajar " + String.join(" ni ", mal);
             } catch (RuntimeException e) {
                 fallo = "Los datos de los satélites no se entienden: " + e.getMessage();
             } finally {
@@ -149,8 +149,8 @@ final class Satelites {
         List<Satelite> l = new ArrayList<>();
         Set<Integer> ya = new HashSet<>();
         for (Object o : (List<?>) leeJson(json)) {
-            if (!(o instanceof Map<?, ?> m) || !(m.get("NORAD_CAT_ID") instanceof Double d)) continue;
-            int n = d.intValue();
+            if (!(o instanceof Map<?, ?> m) || numero(m, "NORAD_CAT_ID") <= 0) continue;
+            int n = numero(m, "NORAD_CAT_ID");
             List<Canal> c = canales.get(n);
             String nombre = txt(m, "AMSAT_NAME").isEmpty() ? txt(m, "OBJECT_NAME") : txt(m, "AMSAT_NAME");
             if (c == null || nombre.isEmpty() || !ya.add(n)) continue;
@@ -175,8 +175,8 @@ final class Satelites {
     static List<Canal> canales(String json) {
         List<Canal> l = new ArrayList<>();
         for (Object o : (List<?>) leeJson(json)) {
-            if (!(o instanceof Map<?, ?> m) || Boolean.FALSE.equals(m.get("alive")) || !(m.get("norad_cat_id") instanceof Double id)) continue;
-            int n = id.intValue();
+            if (!(o instanceof Map<?, ?> m) || Boolean.FALSE.equals(m.get("alive")) ) continue;
+            int n = numero(m, "norad_cat_id");
             long s1 = hz(m, "uplink_low"), s2 = hz(m, "uplink_high"), b1 = hz(m, "downlink_low"), b2 = hz(m, "downlink_high");
             if (n <= 0 || !sirve(s1) || !sirve(b1)) continue;
             if (s2 < s1) s2 = s1;
@@ -217,6 +217,8 @@ final class Satelites {
         if (o == null) throw new IllegalArgumentException("falta " + k);
         return Double.parseDouble(o.toString().trim());
     }
+    /** El número de catálogo, venga como número o como texto; 0 = no viene. */
+    private static int numero(Map<?, ?> m, String k) { try { return (int) Double.parseDouble(txt(m, k)); } catch (NumberFormatException e) { return 0; } }
     private static long hz(Map<?, ?> m, String k) { return Math.round(num(m, k)); }
 
     /** Lector de JSON: objetos (Map), listas (List), textos, números (Double), true, false y null. */

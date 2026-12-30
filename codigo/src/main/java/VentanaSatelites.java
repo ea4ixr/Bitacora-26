@@ -35,12 +35,19 @@ final class VentanaSatelites extends JDialog {
     private final JComboBox<String> tipo = new JComboBox<>(new String[]{"FM y banda lateral", "Solo FM", "Solo banda lateral"});
     private final JCheckBox soloOidos = new JCheckBox("Solo los que se están oyendo");
     private final JLabel deCuando = new JLabel(" "), nombre = new JLabel(" "), cuando = new JLabel(" "), rumbo = new JLabel("—"), alto = new JLabel("—");
-    private final JLabel sube = new JLabel("—"), bajaTxt = new JLabel("—"), subeNota = new JLabel(" "), bajaNota = new JLabel(" "), subeAhora = new JLabel("—"), bajaAhora = new JLabel("—"), estado = new JLabel(" ");
+    private final JLabel sube = new JLabel("—"), bajaTxt = new JLabel("—"), subeNota = new JLabel(" "), bajaNota = new JLabel(" "), subeAhora = new JLabel("—"), bajaAhora = new JLabel("—");
+    /** Un aviso largo no ensancha la ventana: lo que no quepa sale entero al poner el ratón encima. */
+    private final JLabel estado = new JLabel(" ") { @Override public Dimension getPreferredSize() { return new Dimension(300, super.getPreferredSize().height); } };
     private final JComboBox<String> canales = new JComboBox<>();
     private final JSlider donde = new JSlider(0, 100, 50);
     private final JLabel desdeB = nota(""), hastaB = nota(""), ajusteT = nota("Ajuste de la subida (Hz)");
     private final JSpinner ajuste = new JSpinner(new SpinnerNumberModel(0, -9000, 9000, 50));
-    private final JPanel filaBanda = new JPanel(new BorderLayout(10, 0));
+    /** Siempre ocupa lo mismo, haya o no haya algo dentro: así la ventana no da saltos al pasar de un satélite a otro. */
+    private final JPanel filaBanda = new JPanel() {
+        @Override public Dimension getPreferredSize() { return new Dimension(super.getPreferredSize().width, 30); }
+        @Override public Dimension getMinimumSize() { return new Dimension(0, 30); }
+        @Override public Dimension getMaximumSize() { return new Dimension(Short.MAX_VALUE, 30); }
+    };
     private final JButton seguir = new JButton("SEGUIR CON LA EMISORA"), apuntar = new JButton("Apuntar contacto");
     private final Cielo cielo = new Cielo();
     private final JTable tabla;
@@ -86,7 +93,7 @@ final class VentanaSatelites extends JDialog {
             }
         };
         for (int i = 0; i < an.length; i++) { tabla.getColumnModel().getColumn(i).setPreferredWidth(an[i]); tabla.getColumnModel().getColumn(i).setCellRenderer(pinta); }
-        tabla.getSelectionModel().addListSelectionListener(e -> { if (!poniendo && !e.getValueIsAdjusting() && tabla.getSelectedRow() >= 0) elegir(filas.get(tabla.getSelectedRow())); });
+        tabla.getSelectionModel().addListSelectionListener(e -> { if (poniendo || e.getValueIsAdjusting() || tabla.getSelectedRow() < 0) return; ultimoFin = ""; elegir(filas.get(tabla.getSelectedRow())); });
 
         JPanel todo = new JPanel(new BorderLayout(0, 10));
         todo.setBackground(EstiloB26.FONDO);
@@ -108,7 +115,7 @@ final class VentanaSatelites extends JDialog {
         if (sitio != null) datos.ponerAlDia(false, () -> SwingUtilities.invokeLater(this::calcular));
         calcular();
         pack();
-        setMinimumSize(new Dimension(900, 560));
+        setMinimumSize(new Dimension(940, Math.min(620, EstiloB26.altoPantalla() - 60)));
         setSize(Math.min(getWidth(), GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds().width - 20), Math.min(getHeight(), EstiloB26.altoPantalla() - 60));
         setLocationRelativeTo(app);
         reloj.start();
@@ -212,11 +219,7 @@ final class VentanaSatelites extends JDialog {
         bajaAhora.setToolTipText(mov);
 
         filaBanda.setOpaque(false);
-        JPanel iz = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0)), de = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        iz.setOpaque(false);
-        de.setOpaque(false);
-        iz.add(canales);
-        iz.add(desdeB);
+        filaBanda.setLayout(new BoxLayout(filaBanda, BoxLayout.X_AXIS));
         canales.addActionListener(e -> { if (!poniendo && canales.getSelectedIndex() >= 0 && elegida != null) ponerCanal(elegida.sat().canales().get(canales.getSelectedIndex())); });
         donde.setOpaque(false);
         donde.setToolTipText("En qué sitio de la banda del satélite quieres hablar. Siguiéndolo con la emisora, también con su dial.");
@@ -237,13 +240,15 @@ final class VentanaSatelites extends JDialog {
             if (s != null) s.ajustar(v);
             pintar();
         });
-        de.add(hastaB);
-        de.add(Box.createHorizontalStrut(6));
-        de.add(ajusteT);
-        de.add(ajuste);
-        filaBanda.add(iz, BorderLayout.WEST);
-        filaBanda.add(donde, BorderLayout.CENTER);
-        filaBanda.add(de, BorderLayout.EAST);
+        ajuste.setMaximumSize(new Dimension(96, 30));
+        EstiloB26.numero(ajuste);
+        for (JComponent c : new JComponent[]{canales, desdeB, donde, hastaB, ajusteT, ajuste}) {
+            c.setAlignmentY(CENTER_ALIGNMENT);
+            if (c == ajusteT) filaBanda.add(Box.createHorizontalStrut(14));
+            else if (filaBanda.getComponentCount() > 0) filaBanda.add(Box.createHorizontalStrut(8));
+            filaBanda.add(c);
+        }
+        filaBanda.add(Box.createHorizontalGlue());
 
         estado.setFont(new Font("Arial", Font.BOLD, 13));
         estado.setForeground(CLARO);
@@ -306,7 +311,9 @@ final class VentanaSatelites extends JDialog {
         decirDeCuando();
     }
 
+    private boolean local = false;
     private void cabecera() {
+        local = app.horaLocal();
         TableColumn c = tabla.getColumnModel().getColumn(1);
         String t = app.horaLocal() ? "Empieza (local)" : "Empieza (UTC)";
         if (!t.equals(c.getHeaderValue())) { c.setHeaderValue(t); tabla.getTableHeader().repaint(); }
@@ -350,6 +357,7 @@ final class VentanaSatelites extends JDialog {
             canales.removeAllItems();
             for (Satelites.Canal c : f.sat().canales()) canales.addItem(resumen(c));
             canales.setVisible(canales.getItemCount() > 1);
+            canales.setMaximumSize(canales.getPreferredSize());
             SeguirSatelite s = suyo();
             int cual = s == null ? 0 : Math.max(0, f.sat().canales().indexOf(s.canal));
             canales.setSelectedIndex(cual);
@@ -368,15 +376,12 @@ final class VentanaSatelites extends JDialog {
         SeguirSatelite s = suyo();
         baja = s != null && s.canal.equals(c) ? s.baja() : c.centro();
         poniendo = true;
-        donde.setVisible(c.ancho());
-        ajuste.getParent().setVisible(c.ancho());
-        desdeB.setVisible(c.ancho());
+        for (JComponent x : new JComponent[]{desdeB, donde, hastaB, ajusteT, ajuste}) x.setVisible(c.ancho());
         desdeB.setText(mhz(c.bajaDe(), 3));
         hastaB.setText(mhz(c.bajaA(), 3));
         donde.setValue(c.ancho() ? (int) Math.round((baja - c.bajaDe()) * 100.0 / (c.bajaA() - c.bajaDe())) : 50);
         ajuste.setValue(Math.max(-9000, Math.min(9000, LibroGuardiaUI.ConfigApp.getInt(C_AJUSTE + c.norad(), 0))));
         poniendo = false;
-        filaBanda.setVisible(canales.isVisible() || c.ancho());
         pintar();
     }
 
@@ -389,7 +394,7 @@ final class VentanaSatelites extends JDialog {
             calcular();
             return;
         }
-        if (!filas.isEmpty() && filas.get(0).pase().pone() < ahora) { calcular(); return; }
+        if (!filas.isEmpty() && filas.get(0).pase().pone() < ahora || local != app.horaLocal()) { calcular(); return; }
         pintar();
     }
 
@@ -404,7 +409,7 @@ final class VentanaSatelites extends JDialog {
             for (JLabel l : new JLabel[]{rumbo, alto, sube, bajaTxt, subeAhora, bajaAhora}) l.setText("—");
             subeNota.setText(" ");
             bajaNota.setText(" ");
-            filaBanda.setVisible(false);
+            for (JComponent x : new JComponent[]{canales, desdeB, donde, hastaB, ajusteT, ajuste}) x.setVisible(false);
             seguir.setEnabled(false);
             apuntar.setEnabled(false);
             cielo.pon(null, null);
@@ -441,7 +446,7 @@ final class VentanaSatelites extends JDialog {
         sube.setText(u <= 0 ? " " : "La del satélite: " + mhz(u, 3) + (aj == 0 ? "" : aj > 0 ? " + " + aj + " Hz" : " − " + -aj + " Hz"));
         bajaNota.setText(canal.modoBaja() + (canal.nota().isEmpty() ? "" : " · " + canal.nota()));
         subeNota.setText(u <= 0 ? " " : canal.modoSube() + (canal.fm() ? canal.tono() > 0 ? " · subtono " + String.format(Locale.GERMANY, "%.1f", canal.tono()) + " Hz" : " · sin subtono" : canal.alReves() ? " · va al revés que la bajada" : ""));
-        apuntar.setEnabled(true);
+        apuntar.setEnabled(u > 0);
         String pega = SeguirSatelite.pega(app, canal);
         if (s != null) {
             seguir.setText("DEJAR DE SEGUIRLO");
@@ -450,10 +455,12 @@ final class VentanaSatelites extends JDialog {
             decir("Siguiendo a " + s.sat.nombre() + " con la emisora. EN PRUEBAS. Transmite tú con el micro.", VERDE);
         } else {
             boolean pronto = p.sale() - ahora < 15 * 60_000L;
+            SeguirSatelite otro = SeguirSatelite.actual();
             seguir.setText("SEGUIR CON LA EMISORA");
             seguir.setEnabled(pega == null && pronto);
             seguir.setToolTipText(pega != null ? pega : pronto ? "Pone las dos frecuencias, los modos y el subtono, y los va corrigiendo durante el pase. No transmite" : "Se puede desde 15 minutos antes del pase");
-            decir(!ultimoFin.isEmpty() ? ultimoFin : pega != null ? pega : pronto ? " " : "Se podrá seguir con la emisora desde 15 minutos antes.", ultimoFin.isEmpty() ? EstiloB26.NOTA : NARANJA);
+            if (otro != null && otro.enMarcha()) decir("La emisora está siguiendo a " + otro.sat.nombre() + ".", VERDE);
+            else decir(!ultimoFin.isEmpty() ? ultimoFin : pega != null ? pega : pronto ? " " : "Se podrá seguir con la emisora desde 15 minutos antes.", ultimoFin.isEmpty() ? EstiloB26.NOTA : NARANJA);
         }
     }
     private String ultimoFin = "";
@@ -520,10 +527,11 @@ final class VentanaSatelites extends JDialog {
             return new Point2D.Double(cx + d * Math.sin(a), cy - d * Math.cos(a));
         }
         @Override protected void paintComponent(Graphics g0) {
+            double r = Math.min(getWidth(), getHeight()) / 2.0 - 24, cx = getWidth() / 2.0, cy = getHeight() / 2.0;
+            if (r < 24) return;      // en una pantalla muy baja no cabe: quedan los números
             Graphics2D g = (Graphics2D) g0.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            double r = Math.min(getWidth(), getHeight()) / 2.0 - 20, cx = getWidth() / 2.0, cy = getHeight() / 2.0;
             g.setColor(TABLA);
             g.fill(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
             g.setColor(EstiloB26.LINEA);
@@ -534,7 +542,7 @@ final class VentanaSatelites extends JDialog {
             g.setColor(EstiloB26.NOTA);
             FontMetrics fm = g.getFontMetrics();
             String[] l = {"N", "E", "S", "O"};
-            for (int k = 0; k < 4; k++) { double a = Math.PI / 2 * k, x = cx + (r + 11) * Math.sin(a), y = cy - (r + 11) * Math.cos(a); g.drawString(l[k], (float) (x - fm.stringWidth(l[k]) / 2.0), (float) (y + fm.getAscent() / 2.0 - 2)); }
+            for (int k = 0; k < 4; k++) { double a = Math.PI / 2 * k, x = cx + (r + 15) * Math.sin(a), y = cy - (r + 15) * Math.cos(a); g.drawString(l[k], (float) (x - fm.stringWidth(l[k]) / 2.0), (float) (y + fm.getAscent() / 2.0 - 2)); }
             g.setFont(new Font("Arial", Font.PLAIN, 10));
             g.drawString("30°", (float) cx + 3, (float) (cy - r * 2 / 3 + 11));
             g.drawString("60°", (float) cx + 3, (float) (cy - r / 3 + 11));
