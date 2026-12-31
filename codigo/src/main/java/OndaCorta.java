@@ -59,7 +59,7 @@ final class OndaCorta {
         return false;
     }
     /** Marinas, partes del tiempo por fax, balizas…: están en la lista, pero no hay nada que oír. */
-    private static final java.util.regex.Pattern NO_ES_RADIO = java.util.regex.Pattern.compile("STANAG|RTTY|\\bFax\\b|\\bNavy\\b|Marker|[Jj]ammer|Propag\\.|MRCC|MRSC|V[Oo][Ll][Mm][Ee][Tt]|\\bAero\\b|Coast ?Guard|\\bUSCG\\b");
+    private static final java.util.regex.Pattern NO_ES_RADIO = java.util.regex.Pattern.compile("STANAG|RTTY|\\bFax\\b|\\bNavy\\b|Marker|[Jj]ammer|Propag\\.|MRCC|MRSC|V[Oo][Ll][Mm][Ee][Tt]|\\bAero\\b|Coast ?[Gg]uard|\\bUSCG\\b");
 
     // ------------------------------------------------------------------ la lista
     private static volatile List<Emision> lista = List.of();
