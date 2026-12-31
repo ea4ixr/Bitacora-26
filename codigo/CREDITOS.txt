@@ -110,6 +110,24 @@ CRÉDITOS DE PIEZAS AJENAS
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 
+* RADIO:
+  - Las emisoras por internet salen de radio-browser.info, un directorio que hacen
+    los propios oyentes y es de dominio público. https://www.radio-browser.info
+  - El sonido MP3 se pasa con JLayer (JavaZOOM), licencia LGPL 2.1
+    (licencias/LGPL-2.1.txt). http://www.javazoom.net
+  - Quién emite en onda corta y media: lista EiBi, de Eike Bierwirth, libre de
+    copiar, repartir y usar en otros programas. http://www.eibispace.de
+  - Los nombres de los países: Unicode CLDR.
+
+* AVIONES:
+  - Los aviones por internet: adsb.lol (licencia ODbL, https://adsb.lol) y, si no
+    contesta, adsb.fi (https://adsb.fi).
+  - Las rutas y los datos de cada avión: adsbdb (https://www.adsbdb.com). Las fotos:
+    airport-data.com, cada una con el nombre de su autor.
+  - Compañías, tipos de avión y países de los códigos: Virtual Radar Server
+    (standing-data), licencia CC0. Aeropuertos y sus frecuencias: OurAirports,
+    dominio público. https://ourairports.com
+
 * JACOB (Java COM Bridge), para hablar con OmniRig: licencia LGPL.
 * Apache PDFBox, para los diplomas en PDF: licencia Apache 2.0.
 * SQLite JDBC (Xerial), para la base de datos: licencia Apache 2.0.

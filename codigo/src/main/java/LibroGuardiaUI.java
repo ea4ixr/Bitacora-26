@@ -14048,6 +14048,8 @@ public class LibroGuardiaUI extends JFrame {
         });
         private static final HttpClient http = HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(6)).build();
 
+        /** 2.75: solo si ya está. */
+        static BufferedImage guardada(int z, int x, int y) { synchronized (cache) { return cache.get(z + "/" + x + "/" + y); } }
         /** La tesela si ya está; si no, se pide y, cuando llega, se vuelve a pintar "quien". */
         static BufferedImage tesela(int z, int x, int y, Component quien) {
             String clave = z + "/" + x + "/" + y;
@@ -14372,6 +14374,8 @@ public class LibroGuardiaUI extends JFrame {
         }
 
         /** Carga los contornos del mundo (recurso mapa_mundo.dat.gz) una sola vez. */
+        /** 2.75: el contorno del mundo, en grados (x = lon, y = -lat), para el mapa de los aviones. */
+        static java.awt.geom.Path2D.Float contorno() { cargarMapaSiHaceFalta(); return tierra; }
         private static synchronized void cargarMapaSiHaceFalta() {
             if (mapaCargado) return;
             mapaCargado = true;

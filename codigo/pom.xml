@@ -35,6 +35,19 @@
             <version>2.1.0</version>
         </dependency>
 
+        <!-- 2.75: el sonido MP3 de las emisoras por internet -->
+        <dependency>
+            <groupId>javazoom</groupId>
+            <artifactId>jlayer</artifactId>
+            <version>1.0.1</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>junit</groupId>
+                    <artifactId>junit</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+
         <!-- JACOB: puente COM para controlar OmniRig desde Java.
              Se incluye con system scope porque no está publicado en Maven Central.
              El JAR está en la raíz del proyecto (jacob.jar). -->

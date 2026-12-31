@@ -94,6 +94,16 @@ mantiene su propia licencia, cuyo texto está en esta carpeta:
     las tablas de meteor_decode y meteor_demod, de dbdexter-dev (licencia
     MIT, texto en CREDITOS.txt). https://github.com/dbdexter-dev
 
+19) JLayer, de JavaZOOM - el sonido MP3 de las emisoras por internet (RADIO)
+    Licencia: GNU Lesser General Public License 2.1 (LGPL-2.1.txt).
+    Código fuente: http://www.javazoom.net/javalayer/javalayer.html y, en Maven
+    Central, javazoom:jlayer:1.0.1
+
+20) Aviones: compañías, tipos de avión y países de los códigos, de Virtual
+    Radar Server (standing-data), licencia CC0; aeropuertos y frecuencias, de
+    OurAirports (dominio público, https://ourairports.com). Nombres de los
+    países: Unicode CLDR (licencia Unicode).
+
 CÓDIGO FUENTE DE BITÁCORA 26
 - Bitácora 26 es software libre, licencia GNU GPL v3 (LICENSE.txt), con los
   términos adicionales de TERMINOS-ADICIONALES.txt.
@@ -106,6 +116,12 @@ SERVICIOS QUE SE USAN POR INTERNET (no se incluyen en el programa)
 - Satélites: órbitas y avisos de quién se oye, de AMSAT
   (https://www.amsat.org); frecuencias y alguna órbita, de SatNOGS DB
   (CC BY-SA 4.0).
+- Radio: el directorio de emisoras es radio-browser.info (dominio público) y
+  la lista de onda corta y media, EiBi (http://www.eibispace.de). El sonido
+  es de cada emisora.
+- Aviones: adsb.lol (licencia ODbL) y adsb.fi (https://adsb.fi); rutas, de
+  adsbdb (https://www.adsbdb.com); fotos, de airport-data.com, cada una con el
+  nombre de su autor.
 - QRZ.com, eQSL, Club Log, HRDLog y HamQTH: cada usuario usa su propia
   cuenta y debe aceptar las condiciones de cada servicio.
 

@@ -5,7 +5,7 @@ import java.util.List;
 final class Avion {
     static final int NO_SE = Integer.MIN_VALUE;
     final int hex;
-    String vuelo = "", matricula = "", tipo = "", modelo = "", squawk = "", categoria = "", emergencia = "";
+    String vuelo = "", matricula = "", tipo = "", modelo = "", fabricado = "", squawk = "", categoria = "", emergencia = "";
     double lat = Double.NaN, lon = Double.NaN, velocidad = Double.NaN, rumbo = Double.NaN, senal = Double.NaN;
     int altura = NO_SE, sube = NO_SE;
     boolean suelo = false, militar = false;
@@ -17,7 +17,7 @@ final class Avion {
     final List<double[]> rastro = new ArrayList<>();
 
     Avion(int hex) { this.hex = hex; }
-    String codigo() { return String.format("%06X", hex); }
+    String codigo() { return String.format("%06X", hex & 0xFFFFFF); }
     boolean hayPosicion() { return !Double.isNaN(lat); }
     boolean porAntena(long ahora) { return ahora - antenaMs < 60_000; }
     /** Cómo se le llama en el mapa: su vuelo; si no lo dice, su matrícula; si no, su número. */

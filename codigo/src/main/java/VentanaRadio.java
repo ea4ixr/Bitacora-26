@@ -773,6 +773,5 @@ final class VentanaRadio extends JFrame {
         abierta = null;
         dispose();
     }
-    /** Al cerrar el programa. */
-    static void alCerrar() { if (abierta != null) abierta.cerrar(); }
+
 }
