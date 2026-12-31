@@ -5,13 +5,12 @@ import java.util.*;
  * se para un momento en cada una para leer cómo se llama.
  */
 final class BuscaFm {
-    private static final int N = 2048, ESPERA = 16, CUENTA = 10;      // ESPERA: un cuarto de segundo, para que lo que llegue sea ya de la parada nueva
+    private static final int N = 2048, CUENTA = 10;
     private static final long DE = 87_500_000, A = 108_000_000, PASO = 1_700_000, RAYA = 100_000;
     record Emisora(long hz, double db) { }
 
     private final double[] re = new double[N], im = new double[N], suma = new double[N];
     private final double[] db = new double[(int) ((A - DE) / RAYA) + 1];
-    private volatile int salta = ESPERA * 2;
     private int van = 0;
     volatile long parada = DE + 850_000;
     volatile boolean acabada = false, pasar = false;
@@ -19,13 +18,13 @@ final class BuscaFm {
     BuscaFm() { Arrays.fill(db, -99); }
     /** Cuánto lleva, de 0 a 100. */
     int lleva() { return (int) Math.min(100, 100 * (parada - DE) / (A - DE)); }
-    /** El receptor ya está en la parada nueva (o casi). */
-    void seguir() { salta = ESPERA; pasar = false; }
+    /** Ya se le ha dicho al receptor que vaya a la parada nueva. */
+    void seguir() { pasar = false; }
 
-    /** En el hilo del receptor, con la señal ancha. */
-    void mirar(float[] i, float[] q, int desde, int n, int fs, double corrido) {
-        if (acabada || pasar || fs <= ReceptorRtl.CAPTURA || salta-- > 0) return;
-        for (int b = 0; b + N <= n; b += N) {
+    /** En el hilo del receptor, con la señal ancha. «alDia»: lo que llega es ya de esta parada. */
+    void mirar(float[] i, float[] q, int desde, int n, int fs, double corrido, boolean alDia) {
+        if (acabada || pasar || fs <= ReceptorRtl.CAPTURA || !alDia) return;
+        for (int b = 0; b + N <= n; b += 4 * N) {      // con uno de cada cuatro trozos sobra
             for (int k = 0; k < N; k++) { double v = 0.5 - 0.5 * Math.cos(2 * Math.PI * k / (N - 1)); re[k] = i[desde + b + k] * v; im[k] = q[desde + b + k] * v; }
             LibroGuardiaUI.LectorRtlTcp.fft(re, im);
             for (int k = 0; k < N; k++) suma[k] += re[k] * re[k] + im[k] * im[k];

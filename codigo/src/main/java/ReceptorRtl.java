@@ -76,10 +76,15 @@ final class ReceptorRtl {
             hz = nueva;
             if (Math.abs(nueva + (sinTocar > 0 ? 0 : fuera()) - centro) <= (sinTocar > 0 ? 0 : 40_000)) return;
             centro = Math.round(nueva) + (sinTocar > 0 ? 0 : fuera());
+            cambiada = true;
         }
         sintonizar();
     }
     private final Object sitio = new Object();
+    /** 2.75: después de cambiar de frecuencia, lo que ya venía de camino es todavía de la de antes: en un ordenador justo, hasta medio segundo. */
+    private volatile boolean cambiada = false;
+    private volatile long viejas = 0;
+    boolean alDia() { return !cambiada && viejas <= 0; }
 
     // ---- 2.75: recoger el doble de ancho (2,3 MHz de una vez), para la cascada que enseña muchas frecuencias. Gasta más: solo mientras se ve así.
     private volatile boolean quiereAncha = false, ancha = false;
@@ -94,7 +99,21 @@ final class ReceptorRtl {
         synchronized (sitio) { ancha = quiereAncha; centro = Math.round(hz) + fuera(); }
         orden(0x02, captura());
         sintonizar();
+        vaciar(in);
         in.skipNBytes(DE_CAMINO);
+        cambiada = false;
+        viejas = 0;
+    }
+    /** Al cambiar de frecuencia, tirar lo que quede de la de antes: para RADIO, donde se salta de una emisora a otra. */
+    volatile boolean alMomento = false;
+    /** Tira todo lo que esté esperando: lo que llega después es ya de ahora mismo. */
+    private void vaciar(DataInputStream in) throws IOException {
+        long tope = System.nanoTime() + 1_500_000_000L;
+        for (int seguidas = 0; seguidas < 3 && activo && System.nanoTime() < tope; ) {
+            int v = in.available();
+            if (v > 60_000) { in.skipNBytes(v - v % 2); seguidas = 0; } else seguidas++;
+            try { Thread.sleep(3); } catch (InterruptedException e) { return; }
+        }
     }
     /** De 0 a 1: lo llena que va la entrada del RTL-SDR. */
     double nivel() { return nivel; }
@@ -267,7 +286,10 @@ final class ReceptorRtl {
                 s = new float[P];
                 for (int k = 0; k < P; k++) { c[k] = (float) (Math.cos(2 * Math.PI * k / P) / 127.5); s[k] = (float) (Math.sin(2 * Math.PI * k / P) / 127.5); }
             }
+            if (cambiada) { cambiada = false; if (alMomento) vaciar(in); viejas = in.available() + DE_CAMINO; }
+            else if (ancha && in.available() > 700_000) vaciar(in);      // el ordenador no da abasto: se tira lo viejo, para oír y ver lo de ahora
             in.readFully(b);
+            if (viejas > 0) viejas -= b.length;
             // correr un poco hacia arriba: lo que estaba FUERA por debajo pasa al centro
             long cuadrados = 0, si = 0, sq = 0;
             int topes = 0;

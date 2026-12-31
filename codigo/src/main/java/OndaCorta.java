@@ -50,7 +50,7 @@ final class OndaCorta {
 
     /** Las bandas de radiodifusión, en kHz. */
     record Banda(String nombre, int de, int a) { }
-    static final List<Banda> BANDAS = List.of(new Banda("Onda media", 520, 1710), new Banda("120 y 90 m", 2300, 3400), new Banda("75 y 60 m", 3900, 5060), new Banda("49 m", 5800, 6300), new Banda("41 m", 7200, 7600),
+    static final List<Banda> BANDAS = List.of(new Banda("Onda media", 520, 1620), new Banda("120 y 90 m", 2300, 3400), new Banda("75 y 60 m", 3900, 5060), new Banda("49 m", 5800, 6300), new Banda("41 m", 7200, 7600),
             new Banda("31 m", 9250, 9990), new Banda("25 m", 11500, 12160), new Banda("22 m", 13570, 13870), new Banda("19 m", 15030, 15830), new Banda("16 m", 17480, 17900), new Banda("15 y 13 m", 18900, 21950), new Banda("11 m", 25600, 26100));
     /** ¿Es una emisora de radio? En la lista hay también barcos, aviones, señales horarias y Morse. */
     static boolean deRadio(Emision e) {

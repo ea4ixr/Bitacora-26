@@ -66,7 +66,7 @@ final class RadioInternet {
 
     private final String url;
     private final Runnable alCambiar;
-    private volatile boolean activa = true;
+    private volatile boolean activa = true, sono = false;
     private volatile Socket socket;
     private volatile String estado = "Conectando…", suena = "", fin = null;
     volatile float volumen;
@@ -107,7 +107,7 @@ final class RadioInternet {
             catch (Exception e) { porque = e.getMessage() == null ? "se ha cortado" : e.getMessage(); }
             if (!activa) return;
             fallos = System.currentTimeMillis() - empieza > 60_000 ? 1 : fallos + 1;
-            if (fallos < 5) { decir("Se ha cortado. Volviendo a conectar…"); try { Thread.sleep(1500); } catch (InterruptedException e) { return; } }
+            if (fallos < 5) { decir(sono ? "Se ha cortado. Volviendo a conectar…" : "No contesta. Probando otra vez…"); try { Thread.sleep(1500); } catch (InterruptedException e) { return; } }
         }
         activa = false;
         fin = "No se puede oír: " + porque;
@@ -252,7 +252,7 @@ final class RadioInternet {
                 for (int i = 0; i < n; i++) { int e = (int) (x[i] * v); b[2 * i] = (byte) e; b[2 * i + 1] = (byte) (e >> 8); }
                 linea.write(b, 0, b.length);
                 escrito += b.length;
-                if (!empezada && escrito >= fs * ch) { empezada = true; linea.start(); decir(""); }      // con medio segundo guardado, ya se puede
+                if (!empezada && escrito >= fs * ch) { empezada = sono = true; linea.start(); decir(""); }      // con medio segundo guardado, ya se puede
                 bs.closeFrame();
             }
         } finally { if (linea != null) { linea.stop(); linea.close(); } }

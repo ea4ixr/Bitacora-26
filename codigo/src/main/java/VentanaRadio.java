@@ -93,7 +93,7 @@ final class VentanaRadio extends JFrame {
         tOc = tabla(mOc, new int[]{62, 190, 100, 100, 110, 96}, f -> { OndaCorta.Emision e = enOc.get(f); oirOc(Math.round(e.khz() * 1000), e.nombre()); }, f -> MisRadios.OC.equals(tipo) && Math.round(enOc.get(f).khz() * 1000) == hz && enOc.get(f).nombre().equals(nombre));
         mNet = modelo(new String[]{"Emisora", "País", "Estilo", "Calidad"}, () -> enNet.size(), (f, c) -> { RadioInternet.Estacion e = enNet.get(f); return switch (c) { case 0 -> e.nombre(); case 1 -> OndaCorta.pais(e.iso()); case 2 -> e.estilo(); default -> e.seToca() ? e.calidad() : "en el navegador"; }; });
         tNet = tabla(mNet, new int[]{250, 100, 170, 100}, f -> oirNet(enNet.get(f)), f -> MisRadios.NET.equals(tipo) && enNet.get(f).url().equals(url));
-        mMias = modelo(new String[]{"Emisora", "Dónde"}, mias::size, (f, c) -> { MisRadios.Radio r = mias.get(f); return c == 0 ? r.nombre() : switch (r.tipo()) { case MisRadios.FM -> "FM · " + mhz(r.hz()) + " MHz"; case MisRadios.OC -> (r.hz() < 1_710_000 ? "Onda media · " : "Onda corta · ") + khz(r.hz()) + " kHz"; default -> "Internet" + (r.iso().isEmpty() ? "" : " · " + OndaCorta.pais(r.iso())); }; });
+        mMias = modelo(new String[]{"Emisora", "Dónde"}, mias::size, (f, c) -> { MisRadios.Radio r = mias.get(f); return c == 0 ? r.nombre() : switch (r.tipo()) { case MisRadios.FM -> "FM · " + mhz(r.hz()) + " MHz"; case MisRadios.OC -> (r.hz() < 1_620_000 ? "Onda media · " : "Onda corta · ") + khz(r.hz()) + " kHz"; default -> "Internet" + (r.iso().isEmpty() ? "" : " · " + OndaCorta.pais(r.iso())); }; });
         tMias = tabla(mMias, new int[]{280, 220}, f -> oirMia(mias.get(f)), f -> mias.get(f).tipo().equals(tipo) && (MisRadios.NET.equals(tipo) ? mias.get(f).donde().equals(url) : mias.get(f).hz() == hz));
 
         LibroGuardiaUI.estiloPestanas(pestanas);
@@ -451,7 +451,7 @@ final class VentanaRadio extends JFrame {
             EscuchaRtl[] x = {null};
             rtl = x[0] = EscuchaRtl.propia(EscuchaRtl.RADIO, hz, modo, new EscuchaRtl.Senal() {
                 @Override public void iq(float[] iq, int n) { ve.iq(iq, n); }
-                @Override public void ancha(float[] i, float[] q, int desde, int n, int muestras, double corrido) { BuscaFm b = busca; if (b != null) b.mirar(i, q, desde, n, muestras, corrido); ve.ancha(i, q, desde, n, muestras, corrido); }
+                @Override public void ancha(float[] i, float[] q, int desde, int n, int muestras, double corrido) { BuscaFm b = busca; if (b != null && x[0] != null) b.mirar(i, q, desde, n, muestras, corrido, x[0].alDia()); ve.ancha(i, q, desde, n, muestras, corrido); }
             }, () -> { if (x[0] != null && !x[0].activa() && x[0] == rtl) { fallo = x[0].fin(); rtl = null; busca = null; leyendo = -1; cascada.de(null); latido(); } });
             modoRtl = modo;
             rtl.audio.altavoz(true);
@@ -473,8 +473,8 @@ final class VentanaRadio extends JFrame {
     }
 
     /** Las emisoras de onda corta van de 5 en 5 kHz, y las de onda media, de 9 en 9. */
-    private static long paso(long f) { return f < 1_710_000 ? 9_000 : 5_000; }
-    private static long raya(long f) { return f < 1_710_000 ? 531_000 + Math.round((f - 531_000) / 9_000.0) * 9_000 : Math.round(f / 5_000.0) * 5_000; }
+    private static long paso(long f) { return f < 1_620_000 ? 9_000 : 5_000; }
+    private static long raya(long f) { return f < 1_620_000 ? 531_000 + Math.round((f - 531_000) / 9_000.0) * 9_000 : Math.round(f / 5_000.0) * 5_000; }
     /** Pinchar en la cascada. */
     private void pinchar(long f) {
         if (MisRadios.FM.equals(tipo)) { long r = Math.round(f / 100_000.0) * 100_000; if (r >= 87_500_000 && r <= 108_000_000) oirFm(r, nombreFm(r)); }
@@ -562,6 +562,7 @@ final class VentanaRadio extends JFrame {
             if (b.pasar) { hz = b.parada; rtl.baja(hz); cascada.centro(hz); b.seguir(); }
             return;
         }
+        if (!rtl.alDia()) { leyendoMs = System.currentTimeMillis(); return; }
         MisRadios.EnFm e = fm.get(leyendo);
         String n = rtl.audio.rds.nombre();
         long van = System.currentTimeMillis() - leyendoMs;
@@ -570,7 +571,7 @@ final class VentanaRadio extends JFrame {
     }
     private void siguiente() {
         leyendo++;
-        if (leyendo >= fm.size()) { int n = fm.size(); pararBusqueda(); decir(n == 0 ? "No llega ninguna emisora de FM: mira la antena" : "Se oyen " + n + " emisoras de FM", n == 0 ? NARANJA : VERDE); return; }
+        if (leyendo >= fm.size()) { int n = fm.size(); pararBusqueda(); decir(n == 0 ? "No llega ninguna emisora de FM: mira la antena" : n == 1 ? "Se oye una emisora de FM" : "Se oyen " + n + " emisoras de FM", n == 0 ? NARANJA : VERDE); return; }
         leyendoMs = System.currentTimeMillis();
         hz = fm.get(leyendo).hz;
         nombre = "";
@@ -597,13 +598,13 @@ final class VentanaRadio extends JFrame {
     private void filtrarOc() {
         filtradoMs = System.currentTimeMillis();
         ZonedDateTime ya = ZonedDateTime.now(ZoneOffset.UTC);
-        String i = idioma.getSelectedIndex() <= 0 ? "" : String.valueOf(idioma.getSelectedItem()), b = buscaOc.getText().trim().toLowerCase(Locale.ROOT), num = b.replaceAll("[.,]", "");
+        String i = idioma.getSelectedIndex() <= 0 ? "" : String.valueOf(idioma.getSelectedItem()), b = llano(buscaOc.getText().trim()), num = b.replaceAll("[.,]", "");
         OndaCorta.Banda ba = banda.getSelectedIndex() <= 0 ? null : OndaCorta.BANDAS.get(banda.getSelectedIndex() - 1);
         List<OndaCorta.Emision> l = new ArrayList<>();
         for (OndaCorta.Emision e : OndaCorta.lista()) {
             if (!OndaCorta.deRadio(e) || ahora.isSelected() && OndaCorta.emite(e, ya) != OndaCorta.SI || cerca.isSelected() && OndaCorta.cerca(e) < 2) continue;
             if (!i.isEmpty() && !Arrays.asList(e.enQue().split(", ")).contains(i) || ba != null && (e.khz() < ba.de() || e.khz() > ba.a())) continue;
-            if (!b.isEmpty() && !e.nombre().toLowerCase(Locale.ROOT).contains(b) && !e.pais().toLowerCase(Locale.ROOT).contains(b) && !(num.matches("\\d{3,5}") && String.valueOf((long) e.khz()).startsWith(num))) continue;
+            if (!b.isEmpty() && !llano(e.nombre()).contains(b) && !llano(e.pais()).contains(b) && !(num.matches("\\d{2,5}") && String.valueOf((long) e.khz()).startsWith(num))) continue;
             l.add(e);
         }
         l.sort(Comparator.comparingDouble(OndaCorta.Emision::khz).thenComparingInt(OndaCorta.Emision::de));
@@ -616,10 +617,13 @@ final class VentanaRadio extends JFrame {
         if (era != null && enOc.contains(era)) tOc.setRowSelectionInterval(enOc.indexOf(era), enOc.indexOf(era));
         notasOc();
     }
+    /** Para buscar igual con tildes que sin ellas. */
+    private static String llano(String s) { return java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT); }
+    private static String cuantas(int n) { return n + (n == 1 ? " emisora" : " emisoras"); }
     private void notasOc() {
         String e = OndaCorta.estado();
         long d = OndaCorta.deCuando();
-        notaOc.setText(!e.isEmpty() ? e : enOc.isEmpty() ? OndaCorta.lista().isEmpty() ? "" : "Ninguna con esos filtros" : enOc.size() + " emisoras · lista EiBi del " + java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy").format(Instant.ofEpochMilli(d).atZone(ZoneId.systemDefault())));
+        notaOc.setText(!e.isEmpty() ? e : enOc.isEmpty() ? OndaCorta.lista().isEmpty() ? "" : "Ninguna con esos filtros" : cuantas(enOc.size()) + " · lista EiBi, bajada el " + java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy").format(Instant.ofEpochMilli(d).atZone(ZoneId.systemDefault())));
         notaOc.setForeground(e.startsWith("No se") ? NARANJA : EstiloB26.NOTA);
     }
     /** En la hora que tenga puesta la ventana principal. */
@@ -659,11 +663,12 @@ final class VentanaRadio extends JFrame {
         enNet = l;
         mNet.fireTableDataChanged();
         notaNet.setForeground(EstiloB26.NOTA);
-        notaNet.setText(encontradas.isEmpty() ? "No hay ninguna con eso" : l.size() + " emisoras" + (no > 0 && !todas.isSelected() ? " · y " + no + " que se oyen en el navegador" : ""));
+        notaNet.setText(encontradas.isEmpty() ? "No hay ninguna con eso" : cuantas(l.size()) + (no > 0 && !todas.isSelected() ? " · y " + no + " que se oyen en el navegador" : ""));
     }
 
     // ------------------------------------------------------------------ cada décima de segundo
     private long dichoMs = 0;
+    private boolean eraFallo = false;      // lo que se lee abajo era un fallo: al arreglarse, se quita
     private void decir(String t, Color c) { estado.setText(t); estado.setToolTipText(t); estado.setForeground(c); dichoMs = System.currentTimeMillis(); }
 
     private void latido() {
@@ -673,7 +678,7 @@ final class VentanaRadio extends JFrame {
         boolean s = sonando(), esFm = MisRadios.FM.equals(tipo), esOc = MisRadios.OC.equals(tipo), esNet = MisRadios.NET.equals(tipo), b = buscando();
         RadioInternet net = RadioInternet.actual();
         if (esNet && net == null && fallo.isEmpty() || esNet && net != null && !net.activa() && net.fin() != null) { if (net != null) fallo = net.fin(); }
-        String suyo = rtl != null && rtl.audio != null ? rtl.audio.rds.nombre() : "", letras = "", det = "";
+        String suyo = rtl != null && rtl.audio != null && rtl.alDia() ? rtl.audio.rds.nombre() : "", letras = "", det = "";
         if (esFm && !b && !suyo.isEmpty() && !suyo.equals(nombre)) {      // el nombre que manda ella
             nombre = suyo;
             for (int k = 0; k < fm.size(); k++) if (fm.get(k).hz == hz && !fm.get(k).nombre.equals(suyo)) { fm.get(k).nombre = suyo; mFm.fireTableRowsUpdated(k, k); MisRadios.fm(fm); }
@@ -688,7 +693,7 @@ final class VentanaRadio extends JFrame {
             if (rtl != null && !b) { letras = rtl.audio.rds.texto(); det = Rds.clase(rtl.audio.rds.tipo()); }
         } else if (esOc) {
             num = khz(hz);
-            uni = "kHz · " + (hz < 1_710_000 ? "onda media" : "onda corta" + metros(hz));
+            uni = "kHz · " + (hz < 1_620_000 ? "onda media" : "onda corta" + metros(hz));
             List<OndaCorta.Emision> l = OndaCorta.en(hz, ZonedDateTime.now());
             if (tit.isEmpty()) tit = l.isEmpty() ? "No está en la lista" : l.get(0).nombre();
             StringJoiner j = new StringJoiner("\n");
@@ -714,7 +719,7 @@ final class VentanaRadio extends JFrame {
         volumen.setEnabled(!conEmisora);
         // la fila de FM
         buscarFm.setText(b ? "PARAR DE BUSCAR" : "BUSCAR EMISORAS");
-        poner(notaFm, busca != null ? "Mirando toda la FM: " + busca.lleva() + " %" : leyendo >= 0 ? "Leyendo los nombres: " + (leyendo + 1) + " de " + fm.size() : fm.isEmpty() ? "Pulsa para encontrar las que llegan a tu antena" : fm.size() + " emisoras");
+        poner(notaFm, busca != null ? "Mirando toda la FM: " + busca.lleva() + " %" : leyendo >= 0 ? "Leyendo los nombres: " + (leyendo + 1) + " de " + fm.size() : fm.isEmpty() ? "Pulsa para encontrar las que llegan a tu antena" : cuantas(fm.size()));
         // la cascada
         if (rtl != null) {
             cascada.centro(hz);
@@ -722,14 +727,15 @@ final class VentanaRadio extends JFrame {
             cascada.panel.setPie("RTL-SDR · " + cascada.panel.mitad() + (rtl.audio.sinAltavoces() ? " · no se pueden abrir los altavoces: elige otros en «RTL-SDR…»" : ""));
             if (System.currentTimeMillis() - marcadoMs > 1000) marcar();
         } else {
+            if (!cascada.panel.marcas.isEmpty()) cascada.marcas(List.of());
             cascada.panel.setPie("");
             cascada.panel.setAviso(!fallo.isEmpty() && !esNet ? "Sin cascada" : conEmisora ? "La cascada de la emisora se ve en la ventana principal" : esNet ? "Por internet no hay cascada" : "Pulsa OÍR para ver la cascada");
         }
         boolean malRtl = rtl == null && !fallo.isEmpty() && (esFm || esOc && con.getSelectedIndex() == 0);
         otraVez.setVisible(malRtl);
         ajustes.setVisible(!esNet);
-        if (!fallo.isEmpty()) decir(fallo, NARANJA);
-        else if (System.currentTimeMillis() - dichoMs > 6000) poner(estado, " ");
+        if (!fallo.isEmpty()) { decir(fallo, NARANJA); eraFallo = true; }
+        else if (eraFallo && NARANJA.equals(estado.getForeground()) || System.currentTimeMillis() - dichoMs > 6000) { poner(estado, " "); eraFallo = false; }
         if (pestanas.getSelectedIndex() == P_OC && System.currentTimeMillis() - filtradoMs > 30_000) filtrarOc();      // van empezando y acabando
         String q = tipo + hz + url + nombre;
         if (!q.equals(pintado)) { pintado = q; for (JTable t : new JTable[]{tFm, tOc, tNet, tMias}) t.repaint(); }

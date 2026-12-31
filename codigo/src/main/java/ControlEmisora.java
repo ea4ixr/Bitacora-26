@@ -6934,6 +6934,18 @@ public class ControlEmisora {
         btnSatelites.setToolTipText("Qué satélites pasan por aquí, hacia dónde apuntar y en qué frecuencia, sus imágenes y las fotos del tiempo");
         btnSatelites.addActionListener(e -> VentanaSatelites.abrir(app));
         gModos.add(btnSatelites);
+        // 2.75: RADIO y AVIONES. En las pantallas pequeñas no caben en esta fila: están en Utilidades
+        JButton btnRadio = new JButton("RADIO"), btnAviones = new JButton("AVIONES");
+        btnRadio.setToolTipText("Las emisoras de radio: la FM, la onda corta y media de otros países y las de internet");
+        btnAviones.setToolTipText("Los aviones que tienes cerca, en el mapa, con los datos de cada uno; y oír a las torres y a los pilotos");
+        btnRadio.addActionListener(e -> VentanaRadio.abrir(app));
+        btnAviones.addActionListener(e -> VentanaAviones.abrir(app));
+        for (JButton b : new JButton[]{btnRadio, btnAviones}) {
+            estiloCtrl(b);
+            b.setFont(new Font("Arial", Font.BOLD, 12));
+            b.setMargin(new Insets(3, 1, 3, 1));
+            gModos.add(b);
+        }
 
         JButton bA = botonCtrl("VFO A"), bB = botonCtrl("VFO B"), bIg = botonCtrl("A=B"), bInt = botonCtrl("A↔B");
         btnVfoA = bA;

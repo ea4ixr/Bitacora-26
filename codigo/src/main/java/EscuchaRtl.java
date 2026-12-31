@@ -72,6 +72,8 @@ final class EscuchaRtl {
     }
     private BiConsumer<byte[], Integer> sinTocar;
     private int muestras;
+    /** 2.75: lo que llega es ya de la frecuencia elegida (justo después de cambiar, no). */
+    boolean alDia() { ReceptorRtl r = receptor; return r != null && r.alDia(); }
     /** 2.75: recoger más ancho, para verlo en la cascada. */
     void ancha(boolean si) { if (receptor != null) receptor.ancha(si); }
     /** 2.72: otro modo, sin cortar la señal. */
@@ -86,8 +88,11 @@ final class EscuchaRtl {
         soltar.run();
         actual = e;
         ReceptorRtl.Oyente o = new ReceptorRtl.Oyente() {
+            private boolean atrasada = false;
             @Override public void muestras(float[] iq, int n) {
                 BiConsumer<float[], Integer> m = e.mira;
+                if (!e.alDia()) atrasada = true;
+                else if (atrasada) { atrasada = false; if (e.audio != null) e.audio.rds.olvidar(); }      // 2.75: lo que haya entendido era de la emisora de antes
                 if (m != null) m.accept(iq, n);
                 if (e.senalPropia != null) e.senalPropia.iq(iq, n);
                 if (e.datos != null) e.datos.accept(iq, n); else e.audio.muestras(iq, n);
@@ -102,6 +107,7 @@ final class EscuchaRtl {
             @Override public void estado(String t, boolean mal) { SwingUtilities.invokeLater(() -> { e.texto = t; if (mal) e.acabar(t); else e.alCambiar.run(); }); }
         };
         e.receptor = e.sinTocar != null ? ReceptorRtl.abrirBytes(e.baja, e.muestras, o) : ReceptorRtl.abrir(e.ahora(), o);
+        e.receptor.alMomento = RADIO.equals(e.para) || AVIONES.equals(e.para);
         e.reloj.start();
         System.out.println("[RTL-SDR] " + (e.sat == null ? e.para.toLowerCase(java.util.Locale.ROOT) + ", " : e.sat.nombre() + ", ") + e.baja + " Hz" + (e.modo.isEmpty() ? "" : ", " + e.modo));
         return e;
