@@ -196,7 +196,7 @@ final class VentanaTiempo extends JPanel {
         Meteor m = meteor;
         long cuandoMs = empezoMs;
         new Thread(() -> {
-            String t;
+            String t, q = "";
             List<File> hechas = new ArrayList<>();
             try {
                 List<String> v = f.vistas(), van = new ArrayList<>(v.subList(0, 1));
@@ -214,10 +214,11 @@ final class VentanaTiempo extends JPanel {
                     if (sitio && conMapa) { ln.pintar(im, girar); hechas.add(guardar(im, cuandoMs, quien, mhz, x + CON_MAPA, d)); }
                 }
                 if (conCadu) java.nio.file.Files.write(new File(carpeta(), nombre(cuandoMs, quien, mhz) + ".cadu").toPath(), m.cadu());
-                t = de + (hechas.size() == 1 ? "Foto guardada" : "Guardadas " + hechas.size() + " fotos del pase") + (conCadu ? " y su CADU." : ".") + (conMapa && !sitio ? " Sin mapa: el satélite no manda bien la hora." : "");
+                t = de + (hechas.size() == 1 ? "Foto guardada" : "Guardadas " + hechas.size() + " fotos del pase") + (conCadu ? " y su CADU." : ".");
+                if (conMapa && !sitio) q = "Sin mapa: el satélite no manda bien la hora.";
             } catch (Exception | OutOfMemoryError e) { System.err.println("[Fotos del tiempo] " + e); t = de + "No se ha podido guardar la foto."; }
-            String u = t;
-            SwingUtilities.invokeLater(() -> { ultimoFin = u; for (File x : hechas) if (!modelo.contains(x)) modelo.add(0, x); contar(); latido(); });
+            String u = t, w = q;
+            SwingUtilities.invokeLater(() -> { ultimoFin = u; if (!recibiendo()) consejo = w; for (File x : hechas) if (!modelo.contains(x)) modelo.add(0, x); contar(); latido(); });
         }, "Fotos del tiempo").start();
     }
     static File carpeta() {
