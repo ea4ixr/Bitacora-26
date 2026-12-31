@@ -162,6 +162,13 @@ final class Rds {
         if (gastadas > 0) { System.arraycopy(mi, gastadas, mi, 0, queda); System.arraycopy(mq, gastadas, mq, 0, queda); System.arraycopy(ri, gastadas, ri, 0, queda); System.arraycopy(rq, gastadas, rq, 0, queda); hay -= gastadas; }
         if (nuevas >= (oido < 5 ? 600 : 1200)) repasar();      // cada medio segundo; después, cada segundo
     }
+    /** Aquí faltan «n» muestras: se dejan en blanco, para no perder la cuenta de los bits. */
+    void hueco(long n) {
+        if (yi == null || n <= 0) return;
+        if (n > 2L * FS) { quiereOlvidar = true; return; }
+        float[] nada = new float[4608];
+        for (; n > 0; n -= nada.length) mpx(nada, 0, (int) Math.min(n, nada.length));
+    }
     /** Descifra ya lo que haya. */
     void repasar() { nuevas = 0; if (np > 0) descifrar(); }
 

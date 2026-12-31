@@ -28,6 +28,8 @@ final class ReceptorRtl {
         default void crudo(float[] i, float[] q, int desde, int n) { }
         /** 2.75: con abrirBytes, lo que manda el RTL-SDR sin tocar: «n» bytes, I y Q de 0 a 255. */
         default void bytes(byte[] b, int n) { }
+        /** 2.76: aquí faltan «n» parejas, de las de captura(): el ordenador no daba abasto y se han tirado. */
+        default void hueco(long n) { }
     }
 
     private static ReceptorRtl actual;
@@ -107,13 +109,14 @@ final class ReceptorRtl {
     /** Al cambiar de frecuencia, tirar lo que quede de la de antes: para RADIO, donde se salta de una emisora a otra. */
     volatile boolean alMomento = false;
     /** Tira todo lo que esté esperando: lo que llega después es ya de ahora mismo. */
-    private void vaciar(DataInputStream in) throws IOException {
-        long tope = System.nanoTime() + 1_500_000_000L;
+    private long vaciar(DataInputStream in) throws IOException {
+        long tope = System.nanoTime() + 1_500_000_000L, tiradas = 0;
         for (int seguidas = 0; seguidas < 3 && activo && System.nanoTime() < tope; ) {
             int v = in.available();
-            if (v > 60_000) { in.skipNBytes(v - v % 2); seguidas = 0; } else seguidas++;
-            try { Thread.sleep(3); } catch (InterruptedException e) { return; }
+            if (v > 60_000) { in.skipNBytes(v - v % 2); tiradas += v / 2; seguidas = 0; } else seguidas++;
+            try { Thread.sleep(3); } catch (InterruptedException e) { return tiradas; }
         }
+        return tiradas;
     }
     /** De 0 a 1: lo llena que va la entrada del RTL-SDR. */
     double nivel() { return nivel; }
@@ -287,7 +290,7 @@ final class ReceptorRtl {
                 for (int k = 0; k < P; k++) { c[k] = (float) (Math.cos(2 * Math.PI * k / P) / 127.5); s[k] = (float) (Math.sin(2 * Math.PI * k / P) / 127.5); }
             }
             if (cambiada) { cambiada = false; if (alMomento) vaciar(in); viejas = in.available() + DE_CAMINO; }
-            else if (ancha && in.available() > 700_000) vaciar(in);      // el ordenador no da abasto: se tira lo viejo, para oír y ver lo de ahora
+            else if (ancha && in.available() > 700_000) oyente.hueco(vaciar(in));      // el ordenador no da abasto: se tira lo viejo, para oír y ver lo de ahora
             in.readFully(b);
             if (viejas > 0) viejas -= b.length;
             // correr un poco hacia arriba: lo que estaba FUERA por debajo pasa al centro

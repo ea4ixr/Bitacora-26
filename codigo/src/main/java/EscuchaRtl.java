@@ -33,6 +33,8 @@ final class EscuchaRtl {
         default void crudo(float[] i, float[] q, int desde, int n) { }
         /** 2.75: lo mismo que «crudo», sabiendo cuántas muestras por segundo son y a cuánto del centro está la frecuencia elegida: para la cascada ancha. */
         default void ancha(float[] i, float[] q, int desde, int n, int muestras, double corrido) { }
+        /** 2.76: aquí faltan «n» parejas de las de «ancha». */
+        default void hueco(long n) { }
     }
     private Senal senalPropia;
     private final Orbita.Sitio sitio;
@@ -104,6 +106,12 @@ final class EscuchaRtl {
                 if (r != null) e.senalPropia.ancha(i, q, desde, n, r.captura(), r.corrido());
             }
             @Override public void bytes(byte[] b, int n) { e.sinTocar.accept(b, n); }
+            @Override public void hueco(long n) {
+                AudioRtl a = e.audio;
+                ReceptorRtl r = e.receptor;
+                if (a != null && r != null) a.rds.hueco(n * ReceptorRtl.FS / r.captura());
+                if (e.senalPropia != null) e.senalPropia.hueco(n);
+            }
             @Override public void estado(String t, boolean mal) { SwingUtilities.invokeLater(() -> { e.texto = t; if (mal) e.acabar(t); else e.alCambiar.run(); }); }
         };
         e.receptor = e.sinTocar != null ? ReceptorRtl.abrirBytes(e.baja, e.muestras, o) : ReceptorRtl.abrir(e.ahora(), o);

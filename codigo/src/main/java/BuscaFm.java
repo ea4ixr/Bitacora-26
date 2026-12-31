@@ -74,8 +74,17 @@ final class BuscaFm {
 
     /** En el hilo del receptor, con la señal ancha. «alDia»: lo que llega es ya de esta parada. */
     void mirar(float[] i, float[] q, int desde, int n, int fs, double corrido, boolean alDia) {
-        if (acabada || pasar || quieto || !alDia || fs != FS || Math.abs(corrido) > 1) { lleno = 0; return; }
-        for (int va = 0; va < n; ) {
+        if (acabada || pasar || quieto || !alDia || fs != FS || Math.abs(corrido) > 1) { lleno = 0; falta = 0; return; }
+        for (; falta > 0 && !pasar && !quieto; falta -= LOTE) meter(null, null, 0, (int) Math.min(falta, LOTE));
+        falta = 0;
+        meter(i, q, desde, n);
+    }
+    /** Lo mismo, si el ordenador no ha dado abasto y faltan «n» muestras: van en blanco, para no perder la cuenta de los bits. */
+    void hueco(long n) { falta += Math.min(n, 10L * LOTE); }
+    private long falta = 0;
+    /** «i» a null: en blanco. */
+    private void meter(float[] i, float[] q, int desde, int n) {
+        for (int va = 0; va < n && !pasar && !quieto; ) {
             if (lleno == 0) {
                 if (ahora == null) { ahora = libres.poll(); if (ahora == null) ahora = new Lote(); }
                 if (ahora.vez != vez || orden == 0) { orden = 0; huecos = 0; }
@@ -83,8 +92,8 @@ final class BuscaFm {
                 ahora.centro = parada;
             }
             int k = Math.min(n - va, LOTE - lleno);
-            System.arraycopy(i, desde + va, ahora.i, lleno, k);
-            System.arraycopy(q, desde + va, ahora.q, lleno, k);
+            if (i == null) { Arrays.fill(ahora.i, lleno, lleno + k, 0); Arrays.fill(ahora.q, lleno, lleno + k, 0); }
+            else { System.arraycopy(i, desde + va, ahora.i, lleno, k); System.arraycopy(q, desde + va, ahora.q, lleno, k); }
             va += k;
             lleno += k;
             if (lleno < LOTE) return;
@@ -92,9 +101,9 @@ final class BuscaFm {
             ahora.orden = orden++;
             ahora.huecos = huecos;
             ahora.ultimo = !nombres && orden >= LOTES;
-            boolean cabe = false;
+            boolean cabe;
             try { cabe = ahora.ultimo ? cola.offer(ahora, 5, TimeUnit.SECONDS) : cola.offer(ahora); } catch (InterruptedException e) { return; }
-            if (cabe) { huecos = 0; boolean u = ahora.ultimo; ahora = null; if (!u) continue; } else { huecos++; if (orden < LOTES || nombres) continue; }      // el ordenador no da abasto: se salta un lote, sabiendo cuánto falta
+            if (cabe) { huecos = 0; boolean u = ahora.ultimo; ahora = null; if (!u) continue; } else { huecos++; if (orden < LOTES || nombres) continue; }      // las cuentas no dan abasto: se salta un lote, sabiendo cuánto falta
             orden = 0;
             if (parada + LADO >= A) { quieto = true; return; }      // la última: a esperar las cuentas
             parada += PASO;

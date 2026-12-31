@@ -499,6 +499,7 @@ final class VentanaRadio extends JFrame {
             EscuchaRtl[] x = {null};
             rtl = x[0] = EscuchaRtl.propia(EscuchaRtl.RADIO, hz, modo, new EscuchaRtl.Senal() {
                 @Override public void iq(float[] iq, int n) { ve.iq(iq, n); }
+                @Override public void hueco(long n) { BuscaFm b = busca; if (b != null) b.hueco(n); }
                 @Override public void ancha(float[] i, float[] q, int desde, int n, int muestras, double corrido) { BuscaFm b = busca; if (b != null && x[0] != null) b.mirar(i, q, desde, n, muestras, corrido, x[0].alDia()); ve.ancha(i, q, desde, n, muestras, corrido); }
             }, () -> { if (x[0] != null && !x[0].activa() && x[0] == rtl) { fallo = x[0].fin(); rtl = null; dejarDeBuscar(); cascada.de(null); latido(); } });
             modoRtl = modo;
