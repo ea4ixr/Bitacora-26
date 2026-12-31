@@ -55,9 +55,11 @@ final class OndaCorta {
     /** ¿Es una emisora de radio? En la lista hay también barcos, aviones, señales horarias y Morse. */
     static boolean deRadio(Emision e) {
         if (e.idioma().startsWith("-") && !e.idioma().equals("-MX")) return false;
-        for (Banda b : BANDAS) if (e.khz() >= b.de() && e.khz() <= b.a()) return true;
+        for (Banda b : BANDAS) if (e.khz() >= b.de() && e.khz() <= b.a()) return !NO_ES_RADIO.matcher(e.nombre()).find();
         return false;
     }
+    /** Marinas, partes del tiempo por fax, balizas…: están en la lista, pero no hay nada que oír. */
+    private static final java.util.regex.Pattern NO_ES_RADIO = java.util.regex.Pattern.compile("STANAG|RTTY|\\bFax\\b|\\bNavy\\b|Marker|[Jj]ammer|Propag\\.|MRCC|MRSC|V[Oo][Ll][Mm][Ee][Tt]|\\bAero\\b|Coast ?Guard|\\bUSCG\\b");
 
     // ------------------------------------------------------------------ la lista
     private static volatile List<Emision> lista = List.of();

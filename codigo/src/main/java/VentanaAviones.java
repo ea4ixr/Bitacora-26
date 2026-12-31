@@ -180,6 +180,7 @@ final class VentanaAviones extends JFrame {
         panelFicha.setPreferredSize(new Dimension(296, 300));
         JPanel dentro = new Ancha();
         dentro.setBackground(EstiloB26.FONDO);
+        dentro.setBorder(BorderFactory.createEmptyBorder(0, 2, 0, 5));
         GridBagConstraints g = new GridBagConstraints();
         g.gridx = 0;
         g.weightx = 1;
@@ -220,7 +221,7 @@ final class VentanaAviones extends JFrame {
         dentro.add(fRuta, g);
         dentro.add(fLlega, g);
         fDatos.setOpaque(false);
-        for (String n : new String[]{"Avión", "Matrícula", "Fabricado", "Nº de serie", "Dueño", "Altura", "Velocidad", "Va hacia", "Sube o baja", "Transpondedor", "De ti", "Tu antena"}) fila(n);
+        for (String n : new String[]{"Avión", "Matrícula", "Fabricado", "Nº de serie", "Dueño", "Altura", "Velocidad", "Va hacia", "Sube o baja", "Código radar", "Está", "Tu antena"}) fila(n);
         g.insets = new Insets(4, 0, 4, 0);
         dentro.add(fDatos, g);
         seguir.setOpaque(false);
@@ -250,8 +251,9 @@ final class VentanaAviones extends JFrame {
         GridBagConstraints g = new GridBagConstraints();
         g.gridy = filas.size();
         g.anchor = GridBagConstraints.WEST;
-        g.insets = new Insets(2, 0, 2, 10);
+        g.insets = new Insets(2, 0, 2, 5);
         JLabel a = nota(n), b = letra(new Cabe(), Font.BOLD, 13, CLARO);
+        a.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 5));      // con la pantalla de Windows ampliada, las letras salen un poco más anchas
         fDatos.add(a, g);
         g.gridx = 1;
         g.weightx = 1;
@@ -645,8 +647,8 @@ final class VentanaAviones extends JFrame {
         dato("Va hacia", Double.isNaN(a.rumbo) ? "" : "el " + viento(a.rumbo) + " (" + Math.round(a.rumbo) % 360 + "°)");
         dato("Sube o baja", a.sube == Avion.NO_SE || a.suelo ? "" : Math.abs(a.sube) < 200 ? "va nivelado" : (a.sube > 0 ? "sube " : "baja ") + Math.round(Math.abs(a.sube) * 0.00508) + " m/s");
         String sq = a.squawk.equals("7700") ? " · EMERGENCIA" : a.squawk.equals("7600") ? " · SIN RADIO" : a.squawk.equals("7500") ? " · SECUESTRO" : a.emergencia.isEmpty() ? "" : " · " + a.emergencia;
-        dato("Transpondedor", a.squawk.isEmpty() && sq.isEmpty() ? "" : a.squawk + sq, sq.isEmpty() ? CLARO : ROJO);
-        dato("De ti", mapa.yo == null || !a.hayPosicion() ? "" : "a " + MapaAviones.miles(Math.round(Avion.distancia(mapa.yo[0], mapa.yo[1], a.lat, a.lon))) + " km, al " + viento(Avion.hacia(mapa.yo[0], mapa.yo[1], a.lat, a.lon)));
+        dato("Código radar", a.squawk.isEmpty() && sq.isEmpty() ? "" : a.squawk + sq, sq.isEmpty() ? CLARO : ROJO);
+        dato("Está", mapa.yo == null || !a.hayPosicion() ? "" : "a " + MapaAviones.miles(Math.round(Avion.distancia(mapa.yo[0], mapa.yo[1], a.lat, a.lon))) + " km de ti, al " + viento(Avion.hacia(mapa.yo[0], mapa.yo[1], a.lat, a.lon)));
         dato("Tu antena", trafico.fuente().equals(Trafico.ANTENA) ? Math.round(a.senal) + " dB · " + a.mensajes + " mensajes" : "");
     }
     private static String codigo(FichaAvion.Lugar l) { return l.iata().isEmpty() ? l.oaci() : l.iata(); }
@@ -741,7 +743,7 @@ final class VentanaAviones extends JFrame {
         poner(cuenta, trafico.fuente().isEmpty() ? " " : c);
         mapa.datos = ant ? "aviones: tu antena" : trafico.deQuien().isEmpty() ? "" : "aviones: " + trafico.deQuien() + (trafico.deQuien().equals("adsb.lol") ? " (ODbL)" : "");
         mapa.aviso = ant ? !trafico.antenaDice().isEmpty() ? trafico.antenaDice() : n == 0 && sin == 0 && trafico.antenaEnMarcha() ? "Esperando a que llegue algún avión a tu antena…" : "" : trafico.fuente().equals(Trafico.INTERNET) && trafico.cuando() == 0 && trafico.fallo().isEmpty() ? "Buscando aviones…" : "";
-        if (mal != null && mientras.isEmpty() && estado.getText().isBlank() && avisados.add(mal.hex + mal.squawk)) decir(mal.nombre() + " avisa con su transpondedor: " + (mal.squawk.equals("7700") ? "emergencia" : mal.squawk.equals("7600") ? "se ha quedado sin radio" : "secuestro") + " (" + mal.squawk + ")", ROJO);
+        if (mal != null && mientras.isEmpty() && estado.getText().isBlank() && avisados.add(mal.hex + mal.squawk)) decir(mal.nombre() + " avisa por su código de radar: " + (mal.squawk.equals("7700") ? "emergencia" : mal.squawk.equals("7600") ? "se ha quedado sin radio" : "secuestro") + " (" + mal.squawk + ")", ROJO);
         pintarFicha();
     }
 
