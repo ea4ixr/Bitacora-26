@@ -61,6 +61,15 @@ final class AudioRtl implements MotorDigitales.Fuente {
     /** 2.72: se ha querido oír y no se han podido abrir los altavoces. */
     boolean sinAltavoces() { return sinAltavoces; }
     private volatile boolean sinAltavoces = false;
+    /** 2.75: en RADIO y en AVIONES, de 0 a 1. */
+    volatile float volumen = 1;
+    /** 2.75: en AM y FM, callado mientras la señal no sobresalga estos dB del ruido (0 = siempre se oye): en la banda aérea se habla a ratos. */
+    volatile double silencio = 0;
+    private volatile boolean abierto = false;
+    /** Se está oyendo a alguien (con el silenciador puesto). */
+    boolean abierto() { return abierto; }
+    /** 2.75: el nombre de la emisora de radio (solo en la radio comercial). */
+    final Rds rds = new Rds();
 
     /** En el hilo del receptor: «n» parejas a 288 kHz. */
     void muestras(float[] iq, int n) {
@@ -130,7 +139,42 @@ final class AudioRtl implements MotorDigitales.Fuente {
         System.arraycopy(ca, 4 * o.length, ca, 0, T3 + nc - 4 * o.length);
         nc -= 4 * o.length;
         if (!cola.offer(o)) { cola.poll(); cola.offer(o); }
+        if (silencio > 0) callar(iq, n, alto);
         sonar(alto);
+    }
+
+    // ---- 2.75: el silenciador: cada 16 ms compara lo que hay en el canal con lo que hay a los lados
+    private final double[] sr = new double[512], sm = new double[512];
+    private double pisoS = -1;
+    private float puerta = 0;
+    private int cuelga = 0;
+    private void callar(float[] iq, int n, byte[] alto) {
+        double dentro = 0;
+        double[] f = new double[512];
+        int veces = 0;
+        for (int d = 0; d + 512 <= n; d += 512, veces++) {
+            for (int k = 0; k < 512; k++) { double v = 0.5 - 0.5 * Math.cos(2 * Math.PI * k / 511); sr[k] = iq[2 * (d + k)] * v; sm[k] = iq[2 * (d + k) + 1] * v; }
+            LibroGuardiaUI.LectorRtlTcp.fft(sr, sm);
+            for (int k = 0; k < 512; k++) f[k] += sr[k] * sr[k] + sm[k] * sm[k];
+        }
+        if (veces == 0) return;
+        int lado = fm ? 10 : 7, c = (int) Math.round(corrido * 512 / ReceptorRtl.FS);      // cada casilla, 562 Hz
+        for (int k = -lado; k <= lado; k++) dentro += f[k + c & 511];
+        double[] fuera = new double[2 * 130];
+        for (int k = 0; k < 130; k++) { fuera[2 * k] = f[25 + k]; fuera[2 * k + 1] = f[512 - 25 - k]; }
+        java.util.Arrays.sort(fuera);
+        double piso = fuera[fuera.length * 2 / 5];
+        pisoS = pisoS < 0 ? piso : pisoS + (piso - pisoS) * 0.1;
+        double db = 10 * Math.log10(dentro / ((2 * lado + 1) * pisoS) + 1e-9);
+        if (db > silencio) cuelga = 22; else if (db < silencio - 2 && cuelga > 0) cuelga--;      // un tercio de segundo de margen al callarse
+        abierto = cuelga > 0;
+        if (alto == null) return;
+        for (int i = 0; i + 1 < alto.length; i += 2) {      // sin chasquidos
+            puerta += ((abierto ? 1 : 0) - puerta) * 0.01f;
+            int e = (int) ((short) (alto[i] & 0xFF | alto[i + 1] << 8) * puerta);
+            alto[i] = (byte) e;
+            alto[i + 1] = (byte) (e >> 8);
+        }
     }
 
     // ---- 2.72: la radio comercial (88-108 MHz)
@@ -143,6 +187,7 @@ final class AudioRtl implements MotorDigitales.Fuente {
             pi = a;
             pq = q;
         }
+        rds.mpx(ai, T1 + na - n, n);      // 2.75
         int m = na / 6;
         byte[] alto = altavoz ? new byte[2 * m] : null;
         float[] o = new float[m / 4];
@@ -203,6 +248,8 @@ final class AudioRtl implements MotorDigitales.Fuente {
         }
     }
 
+    /** Solo para las pruebas: unos altavoces de mentira. */
+    static RadioInternet.Salida prueba = null;
     /** 2.72: se han elegido otros altavoces. */
     void otrosAltavoces() { cambian = true; if (sinAltavoces) altavoz(true); }
     private volatile boolean cambian = false;
@@ -218,12 +265,19 @@ final class AudioRtl implements MotorDigitales.Fuente {
                 l.write(new byte[FS * 3 / 10], 0, FS * 3 / 10);      // 2.72: 150 ms de silencio por delante: el RTL-SDR lo manda a golpes, y así no se oyen cortes
                 linea = l;
             }
+            float vol = volumen;
+            if (vol != 1) for (int i = 0; i + 1 < b.length; i += 2) {      // 2.75
+                int e = (int) ((short) (b[i] & 0xFF | b[i + 1] << 8) * vol);
+                b[i] = (byte) e;
+                b[i + 1] = (byte) (e >> 8);
+            }
             if (linea.available() >= b.length) linea.write(b, 0, b.length);      // si no cabe, se tira: el receptor no espera a nadie
         } catch (Exception e) { altavoz = false; linea = null; sinAltavoces = true; }
     }
 
     /** 2.72: los altavoces elegidos en Mi Estación → RTL-SDR; si no están, los de Windows. */
-    private static SourceDataLine altavoces(AudioFormat f) throws LineUnavailableException {
+    static SourceDataLine altavoces(AudioFormat f) throws LineUnavailableException {
+        if (prueba != null) return prueba.abre(f);
         String n = LibroGuardiaUI.ConfigApp.get(C_SALIDA, "");
         if (!n.isBlank()) for (Mixer.Info mi : AudioSystem.getMixerInfo()) if (mi.getName().equals(n))
             try { return (SourceDataLine) AudioSystem.getMixer(mi).getLine(new DataLine.Info(SourceDataLine.class, f)); } catch (Exception sinEsa) { }

@@ -7,6 +7,7 @@ import java.util.function.BiConsumer;
  * Solo hay uno a la vez, como el propio RTL-SDR. Lo que llega va a quien lo haya pedido: al sonido (voz, balizas, imágenes) o a las fotos del tiempo.
  * 2.72: también a la cascada principal, sin emisora, y a la prueba de Mi Estación → RTL-SDR: la señal va a los dos sitios, al dibujo y al sonido.
  * 2.73: si lo tenía la cascada de la emisora, lo suelta ella sola; mientras se recibe, la cascada enseña esta señal, y al terminar vuelve la suya.
+ * 2.75: también para RADIO y AVIONES. Los aviones reciben la señal sin tocar.
  */
 final class EscuchaRtl {
     static final String C_ALTAVOZ = "RTL_ALTAVOZ";
@@ -20,15 +21,24 @@ final class EscuchaRtl {
     /** El sonido; null con las fotos del tiempo. */
     volatile AudioRtl audio;
     /** 2.72: para quién es. */
-    static final String SATELITE = "SATELITE", SSTV = "SSTV", CASCADA = "CASCADA", PRUEBA = "PRUEBA";
+    static final String SATELITE = "SATELITE", SSTV = "SSTV", CASCADA = "CASCADA", PRUEBA = "PRUEBA", RADIO = "RADIO", AVIONES = "AVIONES";
     final String para;
+    /** 2.75: quién lo está usando, para decirlo en las demás ventanas. */
+    String quien() {
+        return sat != null ? "Satélites" : switch (para) { case SSTV -> "DIGITALES → SSTV"; case CASCADA -> "la cascada"; case RADIO -> "RADIO"; case AVIONES -> "AVIONES"; default -> "la prueba del RTL-SDR"; };
+    }
     /** 2.72: la señal tal cual (I y Q, ReceptorRtl.FS por segundo) y, si hace falta, todo lo que se recoge de una vez. En el hilo del receptor. */
-    interface Senal { void iq(float[] iq, int n); default void crudo(float[] i, float[] q, int desde, int n) { } }
+    interface Senal {
+        void iq(float[] iq, int n);
+        default void crudo(float[] i, float[] q, int desde, int n) { }
+        /** 2.75: lo mismo que «crudo», sabiendo cuántas muestras por segundo son y a cuánto del centro está la frecuencia elegida: para la cascada ancha. */
+        default void ancha(float[] i, float[] q, int desde, int n, int muestras, double corrido) { }
+    }
     private Senal senalPropia;
     private final Orbita.Sitio sitio;
     private final Runnable alCambiar;
     private final javax.swing.Timer reloj;
-    private ReceptorRtl receptor;
+    private volatile ReceptorRtl receptor;
     private volatile long baja;
     private volatile String texto = "", fin = null;
 
@@ -53,6 +63,17 @@ final class EscuchaRtl {
         e.senalPropia = s;
         return empezar(e);
     }
+    /** 2.75: la señal sin tocar, I y Q de 0 a 255, a «muestras» por segundo. */
+    static EscuchaRtl bytes(String para, long hz, int muestras, BiConsumer<byte[], Integer> s, Runnable alCambiar) {
+        EscuchaRtl e = new EscuchaRtl(para, null, null, null, null, hz, "", (iq, n) -> { }, alCambiar);
+        e.sinTocar = s;
+        e.muestras = muestras;
+        return empezar(e);
+    }
+    private BiConsumer<byte[], Integer> sinTocar;
+    private int muestras;
+    /** 2.75: recoger más ancho, para verlo en la cascada. */
+    void ancha(boolean si) { if (receptor != null) receptor.ancha(si); }
     /** 2.72: otro modo, sin cortar la señal. */
     void otroModo(String m) {
         AudioRtl antes = audio, n = new AudioRtl(m);
@@ -64,18 +85,25 @@ final class EscuchaRtl {
         parar("");
         soltar.run();
         actual = e;
-        e.receptor = ReceptorRtl.abrir(e.ahora(), new ReceptorRtl.Oyente() {
+        ReceptorRtl.Oyente o = new ReceptorRtl.Oyente() {
             @Override public void muestras(float[] iq, int n) {
                 BiConsumer<float[], Integer> m = e.mira;
                 if (m != null) m.accept(iq, n);
                 if (e.senalPropia != null) e.senalPropia.iq(iq, n);
                 if (e.datos != null) e.datos.accept(iq, n); else e.audio.muestras(iq, n);
             }
-            @Override public void crudo(float[] i, float[] q, int desde, int n) { if (e.senalPropia != null) e.senalPropia.crudo(i, q, desde, n); }
+            @Override public void crudo(float[] i, float[] q, int desde, int n) {
+                if (e.senalPropia == null) return;
+                e.senalPropia.crudo(i, q, desde, n);
+                ReceptorRtl r = e.receptor;
+                if (r != null) e.senalPropia.ancha(i, q, desde, n, r.captura(), r.corrido());
+            }
+            @Override public void bytes(byte[] b, int n) { e.sinTocar.accept(b, n); }
             @Override public void estado(String t, boolean mal) { SwingUtilities.invokeLater(() -> { e.texto = t; if (mal) e.acabar(t); else e.alCambiar.run(); }); }
-        });
+        };
+        e.receptor = e.sinTocar != null ? ReceptorRtl.abrirBytes(e.baja, e.muestras, o) : ReceptorRtl.abrir(e.ahora(), o);
         e.reloj.start();
-        System.out.println("[RTL-SDR] " + (e.sat == null ? e.para.toLowerCase(java.util.Locale.ROOT) + ", " : e.sat.nombre() + ", ") + e.baja + " Hz, " + e.modo);
+        System.out.println("[RTL-SDR] " + (e.sat == null ? e.para.toLowerCase(java.util.Locale.ROOT) + ", " : e.sat.nombre() + ", ") + e.baja + " Hz" + (e.modo.isEmpty() ? "" : ", " + e.modo));
         return e;
     }
     static void parar(String motivo) { EscuchaRtl e = actual; actual = null; if (e != null) e.acabar(motivo); }

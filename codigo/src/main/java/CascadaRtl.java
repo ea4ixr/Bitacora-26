@@ -64,15 +64,22 @@ final class CascadaRtl {
         this.ajuste = ajuste;
         suena = sonido(modo, hz);
         Lineas l = new Lineas(puntos, ancho, () -> LibroGuardiaUI.PanelCascada.vistaHz, sale);
+        Anchas la = new Anchas(puntos, ancho, () -> LibroGuardiaUI.PanelCascada.vistaHz, sale);
         EscuchaRtl[] x = {null};
         x[0] = mia = EscuchaRtl.propia(EscuchaRtl.CASCADA, sitio(), suena, new EscuchaRtl.Senal() {
             @Override public void iq(float[] iq, int n) {
                 if (alReves) for (int i = 1; i < 2 * n; i += 2) iq[i] = -iq[i];      // la FI sale al revés: se le da la vuelta
-                l.muestras(iq, n);
+                if (ancho.getAsDouble() <= Anchas.DESDE) l.muestras(iq, n);
+            }
+            @Override public void ancha(float[] i, float[] q, int desde, int n, int muestras, double corrido) {      // 2.75
+                if (muestras > ReceptorRtl.CAPTURA && ancho.getAsDouble() > Anchas.DESDE) la.muestras(i, q, desde, n, muestras, corrido, alReves);
             }
         }, () -> { if (x[0] != null && !x[0].activa() && x[0] == mia) fallo = x[0].fin(); });
+        mia.ancha(ancho.getAsDouble() > Anchas.DESDE);
         mia.audio.altavoz(oir());
     }
+    /** 2.75: se ha acercado o alejado la cascada. */
+    void otroAncho() { if (activa()) mia.ancha(ancho.getAsDouble() > Anchas.DESDE); }
     /** Devuelve si estaba en marcha. */
     boolean parar() {
         boolean estaba = activa();
@@ -162,6 +169,73 @@ final class CascadaRtl {
             }
             java.util.Arrays.fill(suma, 0);
             sumadas = 0;
+            sale.accept(db);
+        }
+    }
+
+    /**
+     * 2.75: lo mismo, viendo de una vez hasta 2 MHz: sale de todo lo que recoge el RTL-SDR, sin filtrar. Con tanto ancho cada punto son más de
+     * mil hercios, así que basta con mirar trozos cortos; se juntan varios en cada línea para que el ruido salga liso.
+     */
+    static final class Anchas {
+        /** A partir de este ancho se usa esta; por debajo, la otra, que tiene más detalle. */
+        static final double DESDE = 200_000, TOPE = 2_000_000;
+        private static final int N = 4096, TROZOS = 8;
+        private static final double POR_SEGUNDO = LibroGuardiaUI.LectorRtlTcp.MUESTREO / (double) LibroGuardiaUI.LectorRtlTcp.SALTO;
+        private final IntSupplier puntos;
+        private final DoubleSupplier ancho, vista;
+        private final Consumer<float[]> sale;
+        private final float[] ventana = new float[N];
+        private final double[] re = new double[N], im = new double[N], suma = new double[N];
+        private int llenas = 0, trozos = 0;
+        private long van = 0;
+
+        Anchas(IntSupplier puntos, DoubleSupplier ancho, DoubleSupplier vista, Consumer<float[]> sale) {
+            this.puntos = puntos; this.ancho = ancho; this.vista = vista; this.sale = sale;
+            for (int i = 0; i < N; i++) ventana[i] = (float) (0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1)));
+        }
+
+        /** En el hilo del receptor. «corrido»: a cuántos hercios del centro de la señal está la frecuencia elegida. */
+        void muestras(float[] i, float[] q, int desde, int n, int fs, double corrido, boolean alReves) {
+            long cada = Math.round(fs / POR_SEGUNDO * Math.max(1, LibroGuardiaUI.LectorRtlTcp.mediaCascada));
+            for (int k = 0; k < n; ) {
+                if (trozos == TROZOS) {      // ya hay bastante para esta línea: el resto se salta
+                    long faltan = Math.min(cada - van, n - k);
+                    if (faltan > 0) { van += faltan; k += (int) faltan; }
+                } else {
+                    int m = Math.min(N - llenas, n - k);
+                    for (int j = 0; j < m; j++) {
+                        re[llenas] = i[desde + k + j] * ventana[llenas];
+                        im[llenas] = q[desde + k + j] * ventana[llenas];
+                        llenas++;
+                    }
+                    k += m;
+                    van += m;
+                    if (llenas == N) {
+                        llenas = 0;
+                        LibroGuardiaUI.LectorRtlTcp.fft(re, im);
+                        for (int j = 0; j < N; j++) suma[j] += re[j] * re[j] + im[j] * im[j];
+                        trozos++;
+                    }
+                }
+                if (van >= cada && trozos > 0) linea(fs, corrido, alReves);
+            }
+        }
+        private void linea(int fs, double corrido, boolean alReves) {
+            int w = Math.max(10, puntos.getAsInt());
+            double a = ancho.getAsDouble(), v = vista.getAsDouble(), hz = fs / (double) N;
+            float[] db = new float[w];
+            for (int x = 0; x < w; x++) {
+                double d0 = -a / 2 + a * x / w + v, d1 = d0 + a / w;
+                if (alReves) { double t = -d0; d0 = -d1; d1 = t; }
+                int k0 = (int) Math.floor((d0 + corrido) / hz), k1 = (int) Math.ceil((d1 + corrido) / hz);
+                double maximo = 1e-20;
+                for (int k = k0; k <= Math.max(k0, k1 - 1); k++) maximo = Math.max(maximo, suma[(k % N + N) % N]);
+                db[x] = (float) (10 * Math.log10(maximo / trozos));
+            }
+            java.util.Arrays.fill(suma, 0);
+            trozos = 0;
+            van = 0;
             sale.accept(db);
         }
     }

@@ -24,8 +24,10 @@ final class ReceptorRtl {
         void muestras(float[] iq, int n);
         /** «mal»: se ha parado y no sigue. */
         void estado(String texto, boolean mal);
-        /** 2.72: todo lo que recoge de una vez (CAPTURA muestras por segundo, «n» desde «desde»), con frecuencia() en el centro: para buscar. */
+        /** 2.72: todo lo que recoge de una vez (captura() muestras por segundo, «n» desde «desde»), con frecuencia() en el centro, a falta de corrido(): para buscar. */
         default void crudo(float[] i, float[] q, int desde, int n) { }
+        /** 2.75: con abrirBytes, lo que manda el RTL-SDR sin tocar: «n» bytes, I y Q de 0 a 255. */
+        default void bytes(byte[] b, int n) { }
     }
 
     private static ReceptorRtl actual;
@@ -51,17 +53,48 @@ final class ReceptorRtl {
     static synchronized void cerrar() { if (actual != null) { actual.parar(); actual = null; } }
     static { Runtime.getRuntime().addShutdownHook(new Thread(ReceptorRtl::cerrar)); }
 
+    /** 2.75: la señal tal como sale, sin filtrar ni correr nada: para los aviones, que van a golpes de una millonésima de segundo. */
+    static synchronized ReceptorRtl abrirBytes(long hz, int muestras, Oyente o) {
+        cerrar();
+        ReceptorRtl r = actual = new ReceptorRtl(hz, o);
+        r.sinTocar = muestras;
+        r.centro = hz;
+        Thread h = new Thread(r::bucle, "RTL-SDR");
+        h.setDaemon(true);
+        h.start();
+        return r;
+    }
+    private int sinTocar = 0;
+
     private ReceptorRtl(double hz, Oyente o) { this.hz = hz; oyente = o; centro = Math.round(hz) + FUERA; }
 
     boolean activo() { return activo; }
     double frecuencia() { return hz; }
     /** Cambia de frecuencia. Si cae cerca (la corrección de un pase), solo con cuentas: no se corta la señal. */
     void frecuencia(double nueva) {
-        hz = nueva;
-        if (Math.abs(nueva + FUERA - centro) > 40_000) {
-            centro = Math.round(nueva) + FUERA;
-            sintonizar();
+        synchronized (sitio) {
+            hz = nueva;
+            if (Math.abs(nueva + (sinTocar > 0 ? 0 : fuera()) - centro) <= (sinTocar > 0 ? 0 : 40_000)) return;
+            centro = Math.round(nueva) + (sinTocar > 0 ? 0 : fuera());
         }
+        sintonizar();
+    }
+    private final Object sitio = new Object();
+
+    // ---- 2.75: recoger el doble de ancho (2,3 MHz de una vez), para la cascada que enseña muchas frecuencias. Gasta más: solo mientras se ve así.
+    private volatile boolean quiereAncha = false, ancha = false;
+    void ancha(boolean si) { quiereAncha = si; }
+    int captura() { return ancha ? 2 * CAPTURA : CAPTURA; }
+    private int fuera() { return ancha ? FUERA / 2 : FUERA; }
+    /** Lo que le falta a lo recogido (crudo) para tener justo en el centro la frecuencia pedida. */
+    double corrido() { return hz - (centro - fuera()); }
+    /** Lo que ya venía de camino está a la velocidad de antes: se tira (unas dos décimas de segundo). */
+    private static final int DE_CAMINO = 2 * 262_144;
+    private void cambiarAncho(DataInputStream in) throws IOException {
+        synchronized (sitio) { ancha = quiereAncha; centro = Math.round(hz) + fuera(); }
+        orden(0x02, captura());
+        sintonizar();
+        in.skipNBytes(DE_CAMINO);
     }
     /** De 0 a 1: lo llena que va la entrada del RTL-SDR. */
     double nivel() { return nivel; }
@@ -138,7 +171,7 @@ final class ReceptorRtl {
                 }
                 if (!prueba) {
                     if (registro == null) registro = File.createTempFile("rtl_tcp", ".txt");
-                    ProcessBuilder pb = new ProcessBuilder(exe.getAbsolutePath(), "-a", "127.0.0.1", "-p", "" + PUERTO, "-s", "" + CAPTURA, "-f", "" + centro);
+                    ProcessBuilder pb = new ProcessBuilder(exe.getAbsolutePath(), "-a", "127.0.0.1", "-p", "" + PUERTO, "-s", "" + (sinTocar > 0 ? sinTocar : CAPTURA), "-f", "" + centro);
                     pb.directory(exe.getParentFile());
                     pb.redirectErrorStream(true);
                     pb.redirectOutput(registro);
@@ -158,13 +191,13 @@ final class ReceptorRtl {
             sintonizador = cab[7];
             if (cab[11] > 0 && sintonizador != 5 && sintonizador != 6) cuantas = cab[11];
             salida = s.getOutputStream();
-            orden(0x02, CAPTURA);
+            orden(0x02, sinTocar > 0 ? sinTocar : CAPTURA);
             sintonizar();
             orden(0x03, 1);
             orden(0x08, 0);
             ajustar();
             oyente.estado("", false);
-            recibir(in);
+            if (sinTocar > 0) recibirBytes(in); else recibir(in);
         } catch (SocketTimeoutException e) {
             mal("El RTL-SDR ha dejado de mandar señal: desenchúfalo y vuelve a enchufarlo");
         } catch (IOException e) {
@@ -189,38 +222,78 @@ final class ReceptorRtl {
         if (ppm != ppmPuesto) { orden(0x05, ppm); ppmPuesto = ppm; }
         if (bias != biasPuesto) { orden(0x0e, bias ? 1 : 0); biasPuesto = bias; }
         sola = fija < 0;
-        ganancia = Math.min(cuantas - 1, fija >= 0 ? fija : cuantas * 3 / 4);
+        ganancia = Math.min(cuantas - 1, fija >= 0 ? fija : sinTocar > 0 ? cuantas - 1 : cuantas * 3 / 4);      // 2.75: los aviones mandan flojito y muy corto: toda la que haya
         ponerGanancia();
     }
 
-    private void recibir(DataInputStream in) throws IOException {
-        final int T = 32, N = MUESTRAS;
-        float[] h = pasoBajo(T, 125_000.0 / CAPTURA), xi = new float[T + N], xq = new float[T + N], y = new float[2 * N / DIEZMADO], c = new float[8], s = new float[8];
-        for (int k = 0; k < 8; k++) { c[k] = (float) (Math.cos(Math.PI / 4 * k) / 127.5); s[k] = (float) (Math.sin(Math.PI / 4 * k) / 127.5); }
-        byte[] b = new byte[2 * N];
-        double fase = 0;
-        long vueltas = 0, desde = 0;
+    /** 2.75: tal como llega. La ganancia solo baja si el ruido o las antenas de móvil de al lado lo llenan. */
+    private void recibirBytes(DataInputStream in) throws IOException {
+        byte[] b = new byte[1 << 16];
+        long cuadrados = 0;
+        int van = 0;
         while (activo) {
             in.readFully(b);
-            // correr un octavo hacia arriba: lo que estaba FUERA por debajo pasa al centro
-            long cuadrados = 0;
+            for (int i = 0; i < b.length; i += 16) { int a = (b[i] & 0xFF) * 2 - 255; cuadrados += (long) a * a; }
+            oyente.bytes(b, b.length);
+            if (++van < 64) continue;      // cada segundo, poco más o menos
+            nivel = Math.sqrt(cuadrados / (64.0 * b.length / 16)) / 255;
+            cuadrados = 0;
+            van = 0;
+            if (sola && nivel > 0.30 && ganancia > cuantas / 2) { ganancia -= 2; ponerGanancia(); }
+        }
+    }
+
+    private void recibir(DataInputStream in) throws IOException {
+        int cap = 0, D = 0, T = 0, N = 0, P = 0;
+        float[] h = null, xi = null, xq = null, y = null, c = null, s = null;
+        byte[] b = null;
+        double fase = 0, fi = 0, fq = 0;
+        long vueltas = 0, desde = 0, ensanchado = 0;
+        while (activo) {
+            if (quiereAncha != ancha) cambiarAncho(in);
+            if (cap != captura()) {      // la primera vez y al cambiar de ancho
+                cap = captura();
+                ensanchado = vueltas;
+                D = cap / FS;
+                T = 8 * D;
+                N = MUESTRAS / DIEZMADO * D;
+                P = cap / fuera();
+                h = pasoBajo(T, 125_000.0 / cap);
+                xi = new float[T + N];
+                xq = new float[T + N];
+                y = new float[2 * N / D];
+                b = new byte[2 * N];
+                c = new float[P];
+                s = new float[P];
+                for (int k = 0; k < P; k++) { c[k] = (float) (Math.cos(2 * Math.PI * k / P) / 127.5); s[k] = (float) (Math.sin(2 * Math.PI * k / P) / 127.5); }
+            }
+            in.readFully(b);
+            // correr un poco hacia arriba: lo que estaba FUERA por debajo pasa al centro
+            long cuadrados = 0, si = 0, sq = 0;
             int topes = 0;
-            for (int i = 0, k = 0; i < N; i++, k = k + 1 & 7) {
+            float qi = ancha ? (float) fi : 0, qq = ancha ? (float) fq : 0;      // viéndolo ancho, sin la raya que tiene siempre el RTL-SDR en su centro
+            for (int i = 0, k = 0; i < N; i++) {
                 int a = (b[2 * i] & 0xFF) * 2 - 255, q = (b[2 * i + 1] & 0xFF) * 2 - 255;
                 cuadrados += a * a + q * q;
+                si += a;
+                sq += q;
                 if (a == 255 || a == -255 || q == 255 || q == -255) topes++;
-                xi[T + i] = (a * c[k] - q * s[k]) * 0.5f;
-                xq[T + i] = (a * s[k] + q * c[k]) * 0.5f;
+                xi[T + i] = ((a - qi) * c[k] - (q - qq) * s[k]) * 0.5f;
+                xq[T + i] = ((a - qi) * s[k] + (q - qq) * c[k]) * 0.5f;
+                if (++k == P) k = 0;
             }
+            double pr = Math.max(0.01, 1.0 / (vueltas - ensanchado + 1));      // al principio, deprisa; después, casi quieto, para no comerse nada de la señal
+            fi += ((double) si / N - fi) * pr;
+            fq += ((double) sq / N - fq) * pr;
             nivel = Math.sqrt(cuadrados / (2.0 * N)) / 255;
             oyente.crudo(xi, xq, T, N);
             saturado = topes / (double) N;
-            // filtrar, quedarse con una de cada cuatro y poner en el centro la frecuencia de ahora
-            double paso = -2 * Math.PI * (hz - (centro - FUERA)) / FS, cr = Math.cos(paso), ci = Math.sin(paso), r = Math.cos(fase), g = Math.sin(fase);
-            int n = N / DIEZMADO;
+            // filtrar, quedarse con una de cada cuatro (u ocho) y poner en el centro la frecuencia de ahora
+            double paso = -2 * Math.PI * corrido() / FS, cr = Math.cos(paso), ci = Math.sin(paso), r = Math.cos(fase), g = Math.sin(fase);
+            int n = N / D;
             for (int m = 0; m < n; m++) {
                 float a = 0, q = 0;
-                int p = m * DIEZMADO + 1;
+                int p = m * D + 1;
                 for (int k = 0; k < T; k++) { a += h[k] * xi[p + k]; q += h[k] * xq[p + k]; }
                 y[2 * m] = (float) (a * r - q * g);
                 y[2 * m + 1] = (float) (a * g + q * r);
@@ -233,7 +306,7 @@ final class ReceptorRtl {
             System.arraycopy(xq, N, xq, 0, T);
             oyente.muestras(y, n);
             // la ganancia: baja enseguida si se satura y sube despacio si va muy vacío
-            if (++vueltas < desde || !sola) continue;
+            if (++vueltas < desde || !sola) continue;      // «vueltas» sube siempre
             if ((saturado > 0.002 || nivel > 0.33) && ganancia > 0) { ganancia = Math.max(0, ganancia - 2); ponerGanancia(); desde = vueltas + 12; }
             else if (saturado < 0.0001 && nivel < 0.10 && ganancia < cuantas - 1) { ganancia++; ponerGanancia(); desde = vueltas + (vueltas < 600 ? 12 : 120); }
         }

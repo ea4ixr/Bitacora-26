@@ -2897,7 +2897,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.74";
+    static final String VERSION_APP = "2.75";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -13197,11 +13197,21 @@ public class LibroGuardiaUI extends JFrame {
         private int yInicioArrastre, altoInicioArrastre;
         // Vista desplazada: arrastrando con el botón izquierdo se ve otra zona SIN cambiar la frecuencia de la emisora
         static volatile double vistaHz = 0;
+        /** 2.75: la cascada de RADIO y la de AVIONES: con su propia vista, y sin cambiar de alto con el ratón. */
+        private final boolean aparte;
+        private volatile double vistaSuya = 0;
+        double vistaAhora() { return aparte ? vistaSuya : vistaHz; }
+        private void verDesde(double v) { if (aparte) vistaSuya = v; else vistaHz = v; }
+        void centrar() { verDesde(0); repaint(); }
+        /** Lo que se dice a la derecha del pie; null = lo de siempre. */
+        String ayudaPie;
+        /** Rayas con su nombre encima de la cascada (emisoras, frecuencias de torre): {hercios, texto}. */
+        volatile java.util.List<Object[]> marcas = java.util.List.of();
         private boolean arrastrandoVista = false, seMovioVista = false;
         private int xInicioVista;
         private double vistaInicio;
-        /** Lo más que se puede desplazar la vista (el RTL-SDR recoge ±100 kHz alrededor de la FI). */
-        double vistaMaxima() { return Math.max(0, 95_000 - anchoHz / 2); }
+        /** Lo más que se puede desplazar la vista (el RTL-SDR recoge ±100 kHz alrededor de la FI; 2.75: viéndolo ancho, ±1 MHz). */
+        double vistaMaxima() { return Math.max(0, (anchoHz > CascadaRtl.Anchas.DESDE ? CascadaRtl.Anchas.TOPE / 2 : 95_000) - anchoHz / 2); }
         private BufferedImage cascada;           // historia (una fila por línea)
         private float[] espectro;                 // última línea suavizada (dB)
         private volatile long centroHz = 0;       // frecuencia de la emisora (0 = desconocida)
@@ -13220,7 +13230,7 @@ public class LibroGuardiaUI extends JFrame {
             if (antes != anchoHz()) reiniciar();
         }
         /** Hz que hay del dial al centro de lo que se ve. */
-        double vista() { double[] v = ventanaAudio; return v == null ? vistaHz : (v[0] + v[1]) / 2; }
+        double vista() { double[] v = ventanaAudio; return v == null ? vistaAhora() : (v[0] + v[1]) / 2; }
         /**
          * 2.73: lo que recibe el RTL-SDR de un satélite o en SSTV: se mira, pero pinchar, la rueda y el botón derecho no hacen nada, porque no es la
          * emisora.
@@ -13238,7 +13248,9 @@ public class LibroGuardiaUI extends JFrame {
         java.util.function.IntConsumer alRueda;     // rueda: mover la frecuencia (como el dial)
         java.util.function.IntConsumer alZoom;      // Ctrl + rueda: acercar / alejar
 
-        PanelCascada() {
+        PanelCascada() { this(false); }
+        PanelCascada(boolean aparte) {
+            this.aparte = aparte;
             setOpaque(true);
             setBackground(new Color(8, 14, 26));
             setBorder(BorderFactory.createLineBorder(new Color(58, 74, 100)));
@@ -13248,17 +13260,17 @@ public class LibroGuardiaUI extends JFrame {
             MouseAdapter m = new MouseAdapter() {
                 @Override public void mouseMoved(MouseEvent e) {
                     raton = e.getPoint();
-                    setCursor(Cursor.getPredefinedCursor(e.getY() >= getHeight() - 6 ? Cursor.S_RESIZE_CURSOR : Cursor.CROSSHAIR_CURSOR));
+                    setCursor(Cursor.getPredefinedCursor(!aparte && e.getY() >= getHeight() - 6 ? Cursor.S_RESIZE_CURSOR : Cursor.CROSSHAIR_CURSOR));
                     repaint();
                 }
                 @Override public void mousePressed(MouseEvent e) {
-                    if (e.getY() < getHeight() - 6) {
+                    if (aparte || e.getY() < getHeight() - 6) {
                         if (barrido != null && barrido.seVe()) return;
                         if (SwingUtilities.isLeftMouseButton(e) && ventanaAudio == null) {   // con el audio no hay nada más que ver a los lados
                             arrastrandoVista = true;
                             seMovioVista = false;
                             xInicioVista = e.getX();
-                            vistaInicio = vistaHz;
+                            vistaInicio = vistaAhora();
                         }
                         return;
                     }
@@ -13273,7 +13285,7 @@ public class LibroGuardiaUI extends JFrame {
                         if (!seMovioVista) return;
                         setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
                         double lim = vistaMaxima();
-                        vistaHz = Math.max(-lim, Math.min(lim, vistaInicio - dx * anchoHz / anchoUtil()));
+                        verDesde(Math.max(-lim, Math.min(lim, vistaInicio - dx * anchoHz / anchoUtil())));
                         raton = e.getPoint();
                         repaint();
                         return;
@@ -13305,7 +13317,7 @@ public class LibroGuardiaUI extends JFrame {
                     if (!SwingUtilities.isLeftMouseButton(e) || centroHz <= 0 || alPinchar == null) return;
                     if (seMovioVista) { seMovioVista = false; return; }   // ha sido un arrastre, no un clic
                     long hz = hzEnX(e.getX());
-                    vistaHz = 0;   // al elegir una señal, la cascada se vuelve a centrar en la emisora
+                    verDesde(0);   // al elegir una señal, la cascada se vuelve a centrar en la emisora
                     alPinchar.accept(Math.round(hz / 10.0) * 10);   // a 10 Hz
                 }
             };
@@ -13327,14 +13339,15 @@ public class LibroGuardiaUI extends JFrame {
         void setCentro(long hz) {
             // Solo en un salto grande (cambio de banda, pinchar lejos) se saltan las líneas viejas. Al mover el dial
             // poco a poco se sigue pintando: si no, la cascada se quedaba parada mientras se giraba (iba a saltos).
-            if (hz > 0 && centroHz > 0 && Math.abs(hz - centroHz) > anchoHz() * 0.10) cambioCentroNs = System.nanoTime();
+            double salto = Math.abs(hz - centroHz);
+            if (hz > 0 && centroHz > 0 && (salto > anchoHz() * 0.10 || anchoHz > CascadaRtl.Anchas.DESDE && salto > 40_000)) cambioCentroNs = System.nanoTime();   // 2.75: viéndolo ancho, siempre que el RTL-SDR se mueve
             centroHz = hz;
             repaint();
         }
         void setAncho(double hz) {
             anchoHz = hz;
             double lim = vistaMaxima();
-            vistaHz = Math.max(-lim, Math.min(lim, vistaHz));   // al acercar/alejar, la vista no se sale de lo que se recibe
+            verDesde(Math.max(-lim, Math.min(lim, vistaAhora())));   // al acercar/alejar, la vista no se sale de lo que se recibe
         }
         /** Al cambiar el ancho, lo pintado antes ya no vale: se empieza de nuevo. */
         void reiniciar() { cascada = null; espectro = null; sueloSuave = Float.NaN; repaint(); }   // el nivel del ruido se vuelve a medir
@@ -13417,6 +13430,8 @@ public class LibroGuardiaUI extends JFrame {
         }
         void setPie(String t) { pie = t == null ? "" : t; }
         double anchoHz() { double[] v = ventanaAudio; return v == null ? anchoHz : v[1] - v[0]; }
+        /** 2.75: «±10 kHz», «±1 MHz». */
+        String mitad() { double m = anchoHz() / 2; return "±" + (m >= 1_000_000 ? "" + (int) (m / 1_000_000) + " MHz" : (int) (m / 1000) + " kHz"); }
         int anchoUtil() { return Math.max(10, getWidth() - 2); }
 
         private long hzEnX(int x) {
@@ -13553,7 +13568,8 @@ public class LibroGuardiaUI extends JFrame {
             FontMetrics fm = g.getFontMetrics();
             final double anchoHz = anchoHz(), pxPorHz = w / anchoHz;
             final boolean audio = ventanaAudio != null;
-            double paso = anchoHz > 80_000 ? 10_000 : anchoHz > 30_000 ? 5_000 : anchoHz > 12_000 ? 2_000 : anchoHz > 7_000 ? 1_000 : 500;
+            double paso = anchoHz > 1_500_000 ? 200_000 : anchoHz > 700_000 ? 100_000 : anchoHz > 300_000 ? 50_000 : anchoHz > 200_000 ? 20_000      // 2.75
+                    : anchoHz > 80_000 ? 10_000 : anchoHz > 30_000 ? 5_000 : anchoHz > 12_000 ? 2_000 : anchoHz > 7_000 ? 1_000 : 500;
             double vista = vista();
             long c = centroHz > 0 ? centroHz + Math.round(vista) : 0;
             double ini = c > 0 ? Math.ceil((c - anchoHz / 2) / paso) * paso : Math.ceil(-anchoHz / 2 / paso) * paso;
@@ -13594,6 +13610,25 @@ public class LibroGuardiaUI extends JFrame {
             g.setColor(new Color(230, 40, 40));
             g.drawLine(xc, ySp, xc, ySp + altoEsp());
             g.drawLine(xc, yCas, xc, yCas + altoCas);
+            if (c > 0 && !marcas.isEmpty()) {   // 2.75: cada nombre, encima de su raya; los que no caben, sin nombre
+                g.setFont(new Font("Arial", Font.PLAIN, 11));
+                FontMetrics fn = g.getFontMetrics();
+                int libre = x0;
+                for (Object[] m : marcas) {
+                    int x = (int) Math.round(x0 + w / 2.0 + ((Long) m[0] - c) * pxPorHz);
+                    if (x < x0 || x > x0 + w) continue;
+                    g.setColor(new Color(255, 200, 90, 90));
+                    g.drawLine(x, ySp, x, ySp + altoEsp());
+                    String t = (String) m[1];
+                    int tw = fn.stringWidth(t), tx = Math.max(x0 + 2, Math.min(x0 + w - tw - 2, x - tw / 2));
+                    if (t.isEmpty() || tx < libre) continue;
+                    g.setColor(new Color(8, 14, 26, 190));
+                    g.fillRect(tx - 2, ySp + 1, tw + 4, 13);
+                    g.setColor(new Color(255, 208, 120));
+                    g.drawString(t, tx, ySp + 12);
+                    libre = tx + tw + 8;
+                }
+            }
             g.setClip(recorteAntes);
             // Si la frecuencia de la emisora queda fuera de la vista, una flecha indica hacia dónde está
             if (Math.abs(vista) >= 1 && (xc < x0 || xc > x0 + w)) {
@@ -13601,6 +13636,7 @@ public class LibroGuardiaUI extends JFrame {
                 String t = izq ? "◄ emisora" : "emisora ►";
                 if (botonOir.isVisible()) t = izq ? "◄ tu frecuencia" : "tu frecuencia ►";   // 2.72: no hay emisora
                 if (soloVer) t = izq ? "◄ la señal" : "la señal ►";   // 2.73
+                if (aparte) t = izq ? "◄ lo que oyes" : "lo que oyes ►";   // 2.75
                 g.setFont(new Font("Dialog", Font.BOLD, 11));
                 int tw = g.getFontMetrics().stringWidth(t);
                 int tx = izq ? x0 + 6 : x0 + w - tw - 6;
@@ -13631,8 +13667,10 @@ public class LibroGuardiaUI extends JFrame {
             String der = soloVer ? "Ctrl + rueda: acercar/alejar · Arrastra el borde de abajo: más alta" : audio ? "Pincha en una señal para ir a ella · Rueda: mover el dial · Arrastra el borde de abajo: más alta"
                     : "Pincha en una señal para ir a ella · Arrastra: mover la vista · Rueda: mover · Ctrl + rueda: acercar/alejar"
                     + " · Botón derecho: calibrar o centrar · Arrastra el borde de abajo: más alta";
+            if (ayudaPie != null) der = ayudaPie;   // 2.75
             int libre = w - g.getFontMetrics().stringWidth(pie) - 30;
-            if (!audio && !soloVer && g.getFontMetrics().stringWidth(der) > libre)
+            if (ayudaPie != null) { if (g.getFontMetrics().stringWidth(der) > libre) der = ""; }
+            else if (!audio && !soloVer && g.getFontMetrics().stringWidth(der) > libre)
                 der = "Pincha: ir a la señal · Arrastra: mover · Rueda: mover · Ctrl+rueda: zoom · Botón dcho.: calibrar · Borde de abajo: más alta";
             g.drawString(der, x0 + w - g.getFontMetrics().stringWidth(der) - 6, yPie + ALTO_PIE - 3);
             // Aviso (sin datos)
@@ -13856,7 +13894,38 @@ public class LibroGuardiaUI extends JFrame {
                 byte[] bloque = new byte[2 * DIEZMADO * 512];
                 double[] re = new double[N], im = new double[N], acum = new double[N];
                 int sumadas = 0;
+                // 2.75: alejando la cascada se ve casi todo lo que recoge el RTL-SDR
+                CascadaRtl.Anchas anchas = new CascadaRtl.Anchas(anchoPx, anchoHz, () -> PanelCascada.vistaHz, receptor::linea);
+                float[] ai = new float[bloque.length / 2], aq = new float[bloque.length / 2];
+                double medioI = 0, medioQ = 0;
                 while (activo) {
+                    if (anchoHz.getAsDouble() > CascadaRtl.Anchas.DESDE) {
+                        int pendiente = in.available();
+                        if (pendiente > 512 * 1024) {      // va con retraso: se tira lo viejo, como abajo
+                            long tirar = pendiente - bloque.length;
+                            tirar -= tirar % 2;
+                            while (tirar > 0) { long t = in.skip(tirar); if (t <= 0) break; tirar -= t; }
+                            retrasosRecuperados++;
+                        }
+                        in.readFully(bloque);
+                        double si = 0, sq = 0;
+                        for (int k = 0; k < ai.length; k++) {
+                            double a = ((bloque[2 * k] & 0xFF) - 127.5) / 127.5, b = ((bloque[2 * k + 1] & 0xFF) - 127.5) / 127.5;
+                            si += a;
+                            sq += b;
+                            a -= medioI;      // sin la raya que tiene siempre el RTL-SDR en su centro
+                            b -= medioQ;
+                            if (invertir) b = -b;
+                            double c = cosT[fase], sn = senT[fase];
+                            if (++fase == periodo) fase = 0;
+                            ai[k] = (float) (a * c - b * sn);
+                            aq[k] = (float) (a * sn + b * c);
+                        }
+                        medioI += (si / ai.length - medioI) * 0.05;
+                        medioQ += (sq / ai.length - medioQ) * 0.05;
+                        anchas.muestras(ai, aq, 0, ai.length, MUESTREO_RTL, ajusteHz, false);
+                        continue;
+                    }
                     // Leer y reducir hasta tener SALTO muestras nuevas
                     while (nuevas < SALTO && activo) {
                         // Si el ordenador va justo y se acumulan datos (más de ~0,1 s), se tiran los viejos:
