@@ -77,6 +77,8 @@ final class Rds {
 
     /** Lo que se llama la emisora, como lo manda ella; «» = todavía no se sabe. */
     String nombre() { return nombre; }
+    /** Lo que se separa del piloto el RDS de las que lo mandan por su cuenta, en hercios. */
+    double suelto() { return corre * 3 * FS / DP / (2 * Math.PI); }
     /** El texto que manda (la canción, el programa…). */
     String texto() { return texto; }
     /** Su número: el mismo en todas las frecuencias por las que emite. */
@@ -107,6 +109,7 @@ final class Rds {
         junto = false;
         piloto = desvio = fuerza = calidad = 0;
         tpDeAntes = -1;
+        corre = 0;
     }
 
     /** En el hilo del receptor: la señal ya pasada de FM, a 288.000 muestras por segundo; 1 = 75 kHz. */
@@ -191,11 +194,11 @@ final class Rds {
         return f;
     }
 
-    private void descifrar() {
+    /** Los símbolos: uno por bit, en su momento justo y sin lo que gira la portadora. «f»: la fase del piloto. */
+    private double[] si = new double[0], sq = si;
+    private int simbolos(double[] f) {
         int n = 10 * np;
-        double[] f = seguirPiloto();
-        if (np < 480) return;      // menos de 0,4 s
-        // 1. en qué momento de cada bit sale con más fuerza
+        // en qué momento de cada bit sale con más fuerza
         final int Q = 40;
         double[] e = new double[Q], cu = new double[Q];
         for (int m = 0, k = 0; m < np; m++) {
@@ -208,9 +211,8 @@ final class Rds {
         int mejor = 0;
         for (int k = 1; k < Q; k++) if (v[k] > v[mejor]) mejor = k;
         double l = v[(mejor + Q - 1) % Q], h = v[(mejor + 1) % Q], den = l - 2 * v[mejor] + h, punto = (mejor + 0.5 + (den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (l - h) / den)) : 0)) / Q;
-        // 2. cada bit, en su momento y sin lo que giraba la portadora
-        int tope = (int) (n * PASO) + 4, nb = 0;
-        double[] si = new double[tope], sq = new double[tope];
+        int tope = (int) (n * PASO * 1.001) + 4, nb = 0;
+        if (si.length < tope) { si = new double[tope]; sq = new double[tope]; }
         double u0 = f[0] / (32 * Math.PI) - punto, t = 0;
         for (double k = Math.ceil(u0 + 2 * PASO); ; k++) {
             t = (k - u0 - (f[Math.min(np, Math.max(0, (int) (t / 10)))] - f[0]) / (32 * Math.PI)) / PASO;
@@ -224,14 +226,45 @@ final class Rds {
             si[nb] = a * cg - b * sg;
             sq[nb++] = a * sg + b * cg;
         }
-        if (nb < 200) return;
-        // 3. la fase que queda, igual para todos (o cambiando muy despacio): la da el cuadrado de cada bit
+        return nb;
+    }
+    /** Hay emisoras (sobre todo pequeñas) con el RDS por su cuenta, sin seguir al piloto: lo que se separa, en hercios. 0 = va con él. */
+    private double suelto(int nb) {
+        final int M = 4096, J = 16;
+        double[] a = new double[M], b = new double[M];
+        for (int k = 0; k < nb && k / J < M; k++) { a[k / J] += si[k] * si[k] - sq[k] * sq[k]; b[k / J] += 2 * si[k] * sq[k]; }
+        LibroGuardiaUI.LectorRtlTcp.fft(a, b);
+        double hz = 1187.5 / J / M, medio = 0;
+        int lado = (int) (24 / hz), cual = 0;
+        double[] p = new double[2 * lado + 1];
+        for (int k = -lado; k <= lado; k++) { int i = k & M - 1; p[k + lado] = a[i] * a[i] + b[i] * b[i]; medio += p[k + lado] / p.length; if (p[k + lado] > p[cual]) cual = k + lado; }
+        double f = (cual - lado) * hz, cerca = 1187.5 / nb;      // a menos de una vuelta en todo lo guardado, es el mismo pico
+        if (Math.abs(f) < cerca * 0.3 || p[cual] < 1.6 * p[lado] || p[cual] < 6 * medio) return 0;
+        return f / 2;
+    }
+    private double corre = 0;      // lo del RDS suelto, en radianes por muestra del piloto
+
+    private void descifrar() {
+        double[] f = seguirPiloto();
+        if (np < 480) return;      // menos de 0,4 s
+        for (int k = 0; k <= np; k++) f[k] += corre * k;
+        int nb;
+        for (int vez = 0; ; vez++) {
+            nb = simbolos(f);
+            if (nb < 200) return;
+            double d = vez < 3 ? suelto(nb) : 0;
+            if (d == 0) break;
+            double c = 2 * Math.PI * d * DP / FS / 3;
+            corre += c;
+            for (int k = 0; k <= np; k++) f[k] += c * k;
+        }
+        // la fase que queda, igual para todos (o cambiando muy despacio): la da el cuadrado de cada bit
         double[] s1 = new double[nb + 1], s2 = new double[nb + 1];
         double todo = 0;
         for (int k = 0; k < nb; k++) { s1[k + 1] = s1[k] + si[k] * si[k] - sq[k] * sq[k]; s2[k + 1] = s2[k] + 2 * si[k] * sq[k]; todo += si[k] * si[k] + sq[k] * sq[k]; }
         double[] x = new double[nb];
         double giro = 0, xx = 0, zz = 0, coh = 0;
-        final int LADO = piloto > 0.4 ? 2400 : 600;
+        final int LADO = 2400;
         for (int k = 0; k < nb; k++) {
             int de = Math.max(0, k - LADO), a = Math.min(nb, k + LADO);
             double p1 = s1[a] - s1[de], p2 = s2[a] - s2[de];
@@ -246,12 +279,12 @@ final class Rds {
         double ruido = zz / nb + 1e-30, a2 = Math.max(1e-30, xx / nb - ruido), am = Math.sqrt(a2);
         calidad = 10 * Math.log10(a2 / (2 * ruido));
         if (calidad < -9) { junto = false; return; }      // no hay RDS, o no hay quien lo lea
-        // 4. cada bit va dicho como «cambia» o «no cambia»: con signo + si es un 0, y tan grande como de seguro es
+        // cada bit va dicho como «cambia» o «no cambia»: con signo + si es un 0, y tan grande como de seguro es
         double sigma = Math.sqrt(ruido), am1 = am / sigma;
         double[] s = new double[nb], c = new double[nb];
         for (int k = 0; k < nb; k++) s[k] = x[k] / sigma;
         for (int k = 1; k < nb; k++) c[k] = cambio(lim(2 * am1 * s[k - 1]), lim(2 * am1 * s[k]));
-        // 5. dónde empieza cada grupo de 104 bits. El primer bloque (el número de la emisora) es siempre el mismo: sumando todos, sale de debajo del ruido
+        // dónde empieza cada grupo de 104 bits. El primer bloque (el número de la emisora) es siempre el mismo: sumando todos, sale de debajo del ruido
         int cabe = (nb - 1) / 104 + 1, ini = -1, dato = 0;
         int[] de = new int[cabe];
         double[] t27 = new double[27], sale = new double[104];
@@ -273,7 +306,7 @@ final class Rds {
         if (ini < 0 || dato == 0) { junto = false; return; }
         junto = true;
         if (dato != pi) { if (pi != 0) nombre = texto = ""; pi = dato; }
-        // 6. el segundo bloque dice de qué es cada grupo. De él, seis bits no cambian nunca (el tipo de programa)
+        // el segundo bloque dice de qué es cada grupo. De él, seis bits no cambian nunca (el tipo de programa)
         int cuantos = 0;
         for (int o = ini + 1; o + 104 <= nb; o += 104) cuantos++;
         if (cuantos == 0) return;
@@ -290,6 +323,7 @@ final class Rds {
         double[] h1 = new double[1024], nuevoPrevio = new double[1024], es = new double[cuantos];
         double[][] ps = new double[4][cuantos], rt = new double[32][cuantos];
         int bandera = -1;
+        final boolean bien = calidad > 4;
         for (int g = 0; g < cuantos; g++) {
             int o = ini + 1 + 104 * g;
             double r = 0;
@@ -300,6 +334,11 @@ final class Rds {
             for (int p = 1; p < 1024; p <<= 1) for (int u = 0; u < 1024; u += 2 * p) for (int j = u; j < u + p; j++) { double y = h1[j], z = h1[j + p]; h1[j] = y + z; h1[j + p] = y - z; }
             double mas = -1e9, todos = 0;
             for (double y : h1) mas = Math.max(mas, y);
+            if (bien) {      // un chasquido o un corte: ese grupo no vale
+                double t = 0;
+                for (int j = 0; j < 26; j++) t += Math.abs(s[o + 26 + j]);
+                if (mas < 0.85 * am1 * t) continue;
+            }
             for (int u = 0; u < 1024; u++) { h1[u] = h1[u] < mas - 25 ? 0 : previo[u] * Math.exp(h1[u] - mas); todos += h1[u]; }
             for (int u = 0; u < 1024; u++) {      // «u»: cuatro bits del tipo, uno de la versión y los cinco últimos
                 if (h1[u] == 0) continue;
@@ -314,18 +353,18 @@ final class Rds {
         if (!nom.isEmpty()) nombre = nom;
         if (bandera >= 0) {
             StringBuilder b = new StringBuilder();
-            boolean fin = false, bien = true;
+            boolean fin = false, vale = true;
             double[] t53 = new double[53];
-            for (int k = 0; k < 16 && !fin && bien; k++) {
-                int m = escoger(rt[bandera * 16 + k], ini + 1 + 51, de, es);
-                if (m == 0) { bien = false; break; }
+            for (int k = 0; k < 16 && !fin && vale; k++) {
+                int m = escoger(rt[bandera * 16 + k], c, bien ? ini + 1 : -1, 52, ini + 1 + 51, de, es);
+                if (m == 0) { vale = false; break; }
                 juntar(s, de, es, m, 53, t53, 4);
                 int d1 = 0, d2 = 0;
-                if (casar(pasos(t53, 0, am1), 0, C) && margen > 6) d1 = dato16; else bien = false;
-                if (casar(pasos(t53, 26, am1), 0, DD) && margen > 6) d2 = dato16; else if (bien && ((d1 & 255) == 13 || d1 >> 8 == 13)) d2 = 0x0D0D; else bien = false;
-                for (int j = 0; j < 4 && !fin && bien; j++) { int ch = (j < 2 ? d1 : d2) >> (j % 2 == 0 ? 8 : 0) & 255; if (ch == 13) fin = true; else b.append(letra(ch)); }
+                if (casar(pasos(t53, 0, am1), 0, C) && margen > 6) d1 = dato16; else vale = false;
+                if (casar(pasos(t53, 26, am1), 0, DD) && margen > 6) d2 = dato16; else if (vale && ((d1 & 255) == 13 || d1 >> 8 == 13)) d2 = 0x0D0D; else vale = false;
+                for (int j = 0; j < 4 && !fin && vale; j++) { int ch = (j < 2 ? d1 : d2) >> (j % 2 == 0 ? 8 : 0) & 255; if (ch == 13) fin = true; else b.append(letra(ch)); }
             }
-            if (bien && (fin || b.length() == 64)) texto = b.toString().trim().replaceAll("\\s+", " ");
+            if (vale && (fin || b.length() == 64)) texto = b.toString().trim().replaceAll("\\s+", " ");
         }
     }
     private static double lim(double v) { return v > 12 ? 12 : v < -12 ? -12 : v; }
@@ -341,8 +380,20 @@ final class Rds {
         return c;
     }
     private static int empiezan(int[] de, int k, int nb, int largo) { int g = 0; for (int o = k; o + largo <= nb && g < de.length; o += 104) de[g++] = o; return g; }
-    /** Los grupos que seguramente son de esos; «desde»: dónde empieza lo que se suma en el primero. */
-    private static int escoger(double[] p, int desde, int[] de, double[] peso) { int m = 0; for (int g = 0; g < p.length; g++) if (p[g] > 0.3) { de[m] = desde + 104 * g; peso[m++] = p[g]; } return m; }
+    /** Los grupos que seguramente son de esos; «desde»: dónde empieza lo que se suma en el primero. Con buena señal («grupo» = dónde empiezan), solo los que han llegado bien. */
+    private int escoger(double[] p, double[] c, int grupo, int bloque, int desde, int[] de, double[] peso) {
+        int m = 0;
+        for (int g = 0; g < p.length; g++) {
+            if (p[g] < 0.3) continue;
+            if (grupo >= 0) {
+                int o = grupo + 104 * g;
+                if (bloque == 52 && !(casar(c, o + 52, C) && parte < 0.04) || !(casar(c, o + 78, DD) && parte < 0.04)) continue;
+            }
+            de[m] = desde + 104 * g;
+            peso[m++] = p[g];
+        }
+        return m;
+    }
     /** Suma «largo» símbolos desde cada sitio, dándole la vuelta al que haga falta (cada repetición puede llegar entera del revés). Devuelve lo que sobresale de media, en veces el ruido. */
     private static double juntar(double[] s, int[] de, double[] peso, int n, int largo, double[] t, int vueltas) {
         if (n == 0) { Arrays.fill(t, 0, largo, 0); return 0; }
@@ -381,7 +432,7 @@ final class Rds {
         java.util.Map<String, Integer> m = new java.util.LinkedHashMap<>();
         char[] l = new char[8];
         for (int g = 0; g < cuantos && calidad > 1; g++) for (int k = 0; k < 4; k++) {
-            if (ps[k][g] < 0.9 || !casar(c, ini + 104 * g + 78, DD) || margen < 5) continue;
+            if (ps[k][g] < 0.9 || !casar(c, ini + 104 * g + 78, DD) || margen < 5 || calidad > 4 && parte > 0.04) continue;
             if (visto[k] >= 0) { if (visto[k] == dato16) igual++; else cambia++; }
             visto[k] = dato16;
             if (k == 0 || g - de0 > 14) { tiene = 0; de0 = g; }
@@ -393,7 +444,7 @@ final class Rds {
         if (cambia * 3 <= igual) {
             boolean bien = true;
             for (int k = 0; k < 4 && bien; k++) {
-                int n = escoger(ps[k], ini + 77, de, es);
+                int n = escoger(ps[k], c, calidad > 4 ? ini : -1, 78, ini + 77, de, es);
                 if (n == 0) { bien = false; break; }
                 juntar(s, de, es, n, 27, t, 5);
                 if (!casar(pasos(t, 0, am1), 0, DD) || margen < (calidad > 0 ? 7 : 10) || !vale(dato16 >> 8) || !vale(dato16 & 255)) { bien = false; break; }
@@ -413,7 +464,7 @@ final class Rds {
 
     // ---- un bloque: lo más parecido a lo que ha llegado que cuadre con su comprobación
     private int dato16 = 0;
-    private double margen = 0;
+    private double margen = 0, parte = 0;      // «parte»: lo que ha habido que cambiar, sobre todo lo que ha llegado (0 = llegó perfecto)
     private final int[] duda = new int[8];
     /** «c» desde «o»: 26 bits, + si es un 0. Deja los 16 de datos y cuánto mejor es que lo siguiente que también cuadra. */
     private boolean casar(double[] c, int o, int offset) {
@@ -461,6 +512,9 @@ final class Rds {
         if (uno > 1e8) return false;
         dato16 = mejor >> 10 & 0xFFFF;
         margen = Math.min(99, dos - uno);
+        double t = 1e-9;
+        for (int j = 0; j < 26; j++) t += Math.abs(c[o + j]);
+        parte = uno / t;
         return true;
     }
 
