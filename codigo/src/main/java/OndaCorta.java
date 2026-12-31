@@ -28,7 +28,7 @@ final class OndaCorta {
     private static final Map<String, String> CODIGOS = new HashMap<>(), ISO = new HashMap<>();
     static {
         try (InputStream is = OndaCorta.class.getResourceAsStream("/radio_codigos.txt")) {
-            for (String l : new String(is.readAllBytes(), StandardCharsets.UTF_8).split("\n")) {
+            for (String l : new String(is.readAllBytes(), StandardCharsets.UTF_8).split("\r?\n")) {      // 2.76: en Windows cada línea acaba en dos letras; sobraba una y «Español» no salía el primero
                 String[] c = l.split(";", -1);
                 if (l.startsWith("#") || c.length < 3) continue;
                 CODIGOS.put(c[0] + ";" + c[1], c[c.length - 1]);
