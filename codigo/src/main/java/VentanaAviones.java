@@ -34,7 +34,13 @@ final class VentanaAviones extends JFrame {
     private Avion elegido;
     private FichaAvion ficha;
     private final JPanel panelFicha = new JPanel(new BorderLayout(0, 6));
-    private final JLabel fVuelo = new JLabel(" "), fBillete = nota(" "), fCompania = new JLabel(" "), fFoto = new JLabel(), fAutor = nota(" "), fDe = new JLabel(" "), fA = new JLabel(" "), fDeDonde = nota(" "), fADonde = nota(" "), fRuta = nota(" "), fLlega = nota(" ");
+    /** Una letra que no empuja: si no cabe, se corta con «…» y se lee entera al poner el ratón encima. */
+    private static final class Cabe extends JLabel {
+        Cabe() { super(" "); }
+        @Override public Dimension getPreferredSize() { return new Dimension(20, super.getPreferredSize().height); }
+        @Override public Dimension getMinimumSize() { return getPreferredSize(); }
+    }
+    private final JLabel fVuelo = new JLabel(" "), fBillete = nota(" "), fCompania = new Cabe(), fFoto = new JLabel(), fAutor = letra(new Cabe(), Font.PLAIN, 11, EstiloB26.NOTA), fDe = new JLabel(" "), fA = new JLabel(" "), fDeDonde = nota(" "), fADonde = nota(" "), fRuta = letra(new Cabe(), Font.PLAIN, 13, EstiloB26.NOTA), fLlega = letra(new Cabe(), Font.PLAIN, 13, CLARO);
     private final Linea fLinea = new Linea();
     private final JPanel fDatos = new JPanel(new GridBagLayout());
     private final Map<String, JLabel[]> filas = new LinkedHashMap<>();
@@ -172,7 +178,7 @@ final class VentanaAviones extends JFrame {
     private JComponent laFicha() {
         panelFicha.setOpaque(false);
         panelFicha.setPreferredSize(new Dimension(296, 300));
-        JPanel dentro = new JPanel(new GridBagLayout());
+        JPanel dentro = new Ancha();
         dentro.setBackground(EstiloB26.FONDO);
         GridBagConstraints g = new GridBagConstraints();
         g.gridx = 0;
@@ -194,7 +200,6 @@ final class VentanaAviones extends JFrame {
         dentro.add(letra(fCompania, Font.BOLD, 14, CLARO), g);
         fFoto.setHorizontalAlignment(SwingConstants.CENTER);
         dentro.add(fFoto, g);
-        fAutor.setFont(new Font("Arial", Font.PLAIN, 11));
         fAutor.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         fAutor.addMouseListener(new MouseAdapter() { @Override public void mouseClicked(MouseEvent e) { if (ficha != null && ficha.enlace.matches("(?i)https?://.+")) LibroGuardiaUI.abrirEnElNavegador(ficha.enlace); } });
         dentro.add(fAutor, g);
@@ -213,7 +218,7 @@ final class VentanaAviones extends JFrame {
         rutaPuesta = r;
         dentro.add(r, g);
         dentro.add(fRuta, g);
-        dentro.add(letra(fLlega, Font.PLAIN, 13, CLARO), g);
+        dentro.add(fLlega, g);
         fDatos.setOpaque(false);
         for (String n : new String[]{"Avión", "Matrícula", "Fabricado", "Nº de serie", "Dueño", "Altura", "Velocidad", "Va hacia", "Sube o baja", "Transpondedor", "De ti", "Tu antena"}) fila(n);
         g.insets = new Insets(4, 0, 4, 0);
@@ -231,13 +236,22 @@ final class VentanaAviones extends JFrame {
         panelFicha.setVisible(false);
         return panelFicha;
     }
+    /** Tan ancha como el hueco que tiene, ni más ni menos. */
+    private static final class Ancha extends JPanel implements Scrollable {
+        Ancha() { super(new GridBagLayout()); }
+        @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
+        @Override public int getScrollableUnitIncrement(Rectangle r, int o, int d) { return 18; }
+        @Override public int getScrollableBlockIncrement(Rectangle r, int o, int d) { return r.height - 30; }
+        @Override public boolean getScrollableTracksViewportWidth() { return true; }
+        @Override public boolean getScrollableTracksViewportHeight() { return getParent() != null && getParent().getHeight() > getPreferredSize().height; }
+    }
     private JPanel rutaPuesta;
     private void fila(String n) {
         GridBagConstraints g = new GridBagConstraints();
         g.gridy = filas.size();
         g.anchor = GridBagConstraints.WEST;
         g.insets = new Insets(2, 0, 2, 10);
-        JLabel a = nota(n), b = letra(new JLabel(" "), Font.BOLD, 13, CLARO);
+        JLabel a = nota(n), b = letra(new Cabe(), Font.BOLD, 13, CLARO);
         fDatos.add(a, g);
         g.gridx = 1;
         g.weightx = 1;
@@ -254,7 +268,7 @@ final class VentanaAviones extends JFrame {
         l[1].setVisible(si);
         if (!si) return;
         poner(l[1], v);
-        l[1].setToolTipText(v.length() > 20 ? v : null);
+        l[1].setToolTipText(v);
         l[1].setForeground(c);
     }
 
@@ -613,7 +627,8 @@ final class VentanaAviones extends JFrame {
             fADonde.setToolTipText(f.destino.nombre());
             fLinea.hecho = hechos / Math.max(1, hechos + faltan);
             fLinea.repaint();
-            poner(fRuta, vale ? MapaAviones.miles(Math.round(hechos)) + " km hechos · le faltan " + MapaAviones.miles(Math.round(faltan)) + " km" : "<html>La ruta que consta (" + codigo(f.origen) + " → " + codigo(f.destino) + ") no cuadra con dónde está</html>");
+            poner(fRuta, vale ? MapaAviones.miles(Math.round(hechos)) + " km hechos · le faltan " + MapaAviones.miles(Math.round(faltan)) + " km" : "Consta " + codigo(f.origen) + " → " + codigo(f.destino) + ", pero no cuadra");
+            fRuta.setToolTipText(vale ? null : "Es la ruta que consta para ese número de vuelo, pero no pasa por donde está el avión");
             boolean vuela = !a.suelo && a.velocidad > 60;
             poner(fLlega, !vuela ? "En tierra" : "Llega hacia las " + hora(System.currentTimeMillis() + (long) (faltan / Math.max(a.velocidad * 1.852, faltan > 300 ? 700 : 450) * 3600_000) + 600_000) + " (aproximado)");
         }
