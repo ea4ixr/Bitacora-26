@@ -6,7 +6,7 @@ public final class Meteor {
     /** 2.73: los datos tal cual llegan (CADU), para otros programas: cada trama buena, de 1024 bytes, con su marca delante. Unos 5 MB en un pase de diez minutos. */
     private final java.io.ByteArrayOutputStream cadu = new java.io.ByteArrayOutputStream(1 << 20);
     private static final byte[] MARCA = {0x1A, (byte) 0xCF, (byte) 0xFC, 0x1D};
-    private final Lrpt lrpt = new Lrpt((canal, sitio, cuenta, dia, ms, puntos) -> foto.trozo(canal, sitio, cuenta, puntos), t -> { cadu.writeBytes(MARCA); cadu.writeBytes(t); });
+    private final Lrpt lrpt = new Lrpt((canal, sitio, cuenta, dia, ms, puntos) -> foto.trozo(canal, sitio, cuenta, ms, puntos), t -> { cadu.writeBytes(MARCA); cadu.writeBytes(t); });
     private final Demodulador demodulador = new Demodulador(lrpt::bits);
 
     public void muestras(float[] iq, int n) { demodulador.muestras(iq, n); }

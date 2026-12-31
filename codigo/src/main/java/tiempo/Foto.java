@@ -16,7 +16,7 @@ public final class Foto {
     public static final int ANCHO = (int) Math.round(SUELO / LINEA);
     private static final int CICLO = 43;      // paquetes por cada 8 líneas: 14 de cada uno de los tres canales y 1 de datos
 
-    private record Trozo(int canal, int sitio, int cuenta, byte[] puntos) { }
+    private record Trozo(int canal, int sitio, int cuenta, long ms, byte[] puntos) { }
     private final List<Trozo> primeros = new ArrayList<>();
     /** De cada canal, sus tiras de 8 líneas; null = no ha llegado. */
     private final TreeMap<Integer, ArrayList<byte[]>> canales = new TreeMap<>();
@@ -25,10 +25,15 @@ public final class Foto {
     private long vuelta = -1;
     private final Map<Integer, Integer> orden = new HashMap<>();
 
-    /** Desde el lector. */
-    public synchronized void trozo(int canal, int sitio, int cuenta, byte[] puntos) {
-        if (colocando) { colocar(new Trozo(canal, sitio, cuenta, puntos)); return; }
-        primeros.add(new Trozo(canal, sitio, cuenta, puntos));
+    /** 2.77: de cada tira, la hora a la que la hizo el satélite (ms del día, en Moscú); -1 = no se sabe. Y cuándo ha llegado aquí la primera. */
+    private final ArrayList<Long> horas = new ArrayList<>();
+    private long llego = 0;
+
+    /** Desde el lector. «ms»: la hora de a bordo. */
+    public synchronized void trozo(int canal, int sitio, int cuenta, long ms, byte[] puntos) {
+        if (llego == 0) llego = System.currentTimeMillis();
+        if (colocando) { colocar(new Trozo(canal, sitio, cuenta, ms, puntos)); return; }
+        primeros.add(new Trozo(canal, sitio, cuenta, ms, puntos));
         if (primeros.size() < 3 * CICLO) return;
         // con unos cuantos ya se sabe qué canales manda, y en qué orden van dentro de cada ciclo
         TreeSet<Integer> c = new TreeSet<>();
@@ -53,6 +58,51 @@ public final class Foto {
         if (f == null) l.set((int) fila, f = new byte[PUNTOS * 8]);
         for (int y = 0; y < 8; y++) for (int x = 0; x < 112; x++) { byte v = t.puntos()[y * 112 + x]; f[y * PUNTOS + t.sitio() * 112 + x] = v == 0 ? 1 : v; }      // el 0 es que no ha llegado
         ultima = Math.max(ultima, (int) fila);
+        while (horas.size() <= fila) horas.add(-1L);
+        if (t.ms() >= 0 && t.ms() < 86_400_000L) horas.set((int) fila, t.ms());
+    }
+    synchronized long llego() { return llego; }
+    /** La hora de la primera línea, en ms del día (la de Moscú): la que dicen entre todas las tiras. Sin ninguna, NaN. */
+    synchronized double empezo() {
+        double[] t = new double[horas.size()];
+        int n = 0;
+        for (int k = 0; k < horas.size(); k++) {
+            if (horas.get(k) < 0) continue;
+            double v = horas.get(k) - k * 8 * 1000 / 6.5;
+            if (n > 0) v += Math.rint((t[0] - v) / 86_400_000) * 86_400_000;      // el pase coge la medianoche
+            t[n++] = v;
+        }
+        if (n < 3) return Double.NaN;
+        Arrays.sort(t, 0, n);
+        return t[n / 2];
+    }
+    /** Dónde cae cada uno de los 1568 puntos en la foto enderezada, de 0 a 1. */
+    static double ancho(double punto) {
+        double a = (2 * punto / PUNTOS - 1) * angulo(SUELO / 2), g = Math.asin(Math.min(1, (TIERRA + ALTURA) / TIERRA * Math.sin(Math.abs(a)))) - Math.abs(a);
+        return Math.signum(a) * g * TIERRA / SUELO + 0.5;
+    }
+    /** De día, el canal 2 (en él la tierra sale clara y el mar oscuro), para ver dónde encajan las costas; null = es de noche o no ha llegado. */
+    synchronized Canal paraEncajar() {
+        if (!canales.containsKey(2) || oscura()) return null;
+        int[] m = margen(canales.get(2)), t = new int[256];
+        for (int v = 1; v < 256; v++) t[v] = Math.max(0, Math.min(255, 255 * (v - m[0]) / (m[1] - m[0])));
+        return new Canal(canales.get(2).toArray(new byte[0][]), t);
+    }
+    static final class Canal {
+        private final byte[][] tiras;
+        private final int[] tono;
+        private Canal(byte[][] f, int[] t) { tiras = f; tono = t; }
+        /** La media de ese punto y los de alrededor; -1 = no ha llegado. */
+        int en(double linea, double punto) {
+            int y = (int) Math.round(linea), x = (int) Math.round(punto), s = 0;
+            if (y < 1 || y >= tiras.length * 8 - 1 || x < 1 || x >= PUNTOS - 1) return -1;
+            for (int j = y - 1; j <= y + 1; j++) {
+                byte[] f = tiras[j >> 3];
+                if (f == null) return -1;
+                for (int i = x - 1; i <= x + 1; i++) { int v = f[(j & 7) * PUNTOS + i] & 0xFF; if (v == 0) return -1; s += tono[v]; }
+            }
+            return s / 9;
+        }
     }
 
     public synchronized int lineas() { return (ultima + 1) * 8; }
