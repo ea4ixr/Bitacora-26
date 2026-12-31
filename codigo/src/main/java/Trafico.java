@@ -137,7 +137,8 @@ final class Trafico {
     /** Contesta, pero que no. */
     static final class Contesta extends IOException { final int codigo; Contesta(int c, String t) { super("contesta " + c); codigo = c; } }
     private static List<Map<?, ?>> lista(String json) throws IOException {
-        if (!(Satelites.leeJson(json) instanceof Map<?, ?> m) || !((m.get("ac") != null ? m.get("ac") : m.get("aircraft")) instanceof List<?> l)) throw new IOException("no se entiende");
+        if (!(Satelites.leeJson(json) instanceof Map<?, ?> m)) throw new IOException("no se entiende");
+        if (!((m.get("ac") != null ? m.get("ac") : m.get("aircraft")) instanceof List<?> l)) { if (m.containsKey("msg") || m.containsKey("total")) return List.of(); throw new IOException("no se entiende"); }      // no hay ninguno
         List<Map<?, ?>> r = new ArrayList<>();
         for (Object o : l) if (o instanceof Map<?, ?> a) r.add(a);
         return r;
