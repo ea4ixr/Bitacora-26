@@ -11,7 +11,8 @@ final class MisRadios {
         long hz() { try { return Long.parseLong(donde); } catch (NumberFormatException e) { return 0; } }
         boolean misma(Radio r) { return tipo.equals(r.tipo) && donde.equals(r.donde); }
     }
-    static final class EnFm { final long hz; double db; String nombre; EnFm(long hz, double db, String nombre) { this.hz = hz; this.db = db; this.nombre = nombre; } }
+    /** 2.76: «mio»: el nombre lo ha puesto él, y no se le cambia; «pi»: el número que manda la emisora, 0 = no se sabe. */
+    static final class EnFm { final long hz; double db; String nombre; boolean mio = false; int pi = 0; EnFm(long hz, double db, String nombre) { this.hz = hz; this.db = db; this.nombre = nombre; } }
 
     private static File f(String n) { return new File(OndaCorta.carpeta(), n); }
     private static List<String> leer(String n) { try { return f(n).isFile() ? Files.readAllLines(f(n).toPath(), StandardCharsets.UTF_8) : List.of(); } catch (IOException e) { System.err.println("[Radio] " + n + ": " + e); return List.of(); } }
@@ -26,10 +27,18 @@ final class MisRadios {
 
     static List<EnFm> fm() {
         List<EnFm> l = new ArrayList<>();
-        for (String s : leer("fm.txt")) { String[] c = s.split("\t", -1); if (c.length >= 3 && c[0].matches("\\d+")) try { l.add(new EnFm(Long.parseLong(c[0]), Double.parseDouble(c[1]), c[2])); } catch (NumberFormatException e) { } }
+        for (String s : leer("fm.txt")) {
+            String[] c = s.split("\t", -1);
+            if (c.length < 3 || !c[0].matches("\\d+")) continue;
+            try {
+                EnFm e = new EnFm(Long.parseLong(c[0]), Double.parseDouble(c[1]), c[2]);
+                if (c.length >= 5) { e.mio = c[3].equals("MIO"); e.pi = Integer.parseInt(c[4], 16); }
+                l.add(e);
+            } catch (NumberFormatException e) { }
+        }
         return l;
     }
-    static void fm(List<EnFm> l) { List<String> s = new ArrayList<>(); for (EnFm e : l) s.add(e.hz + "\t" + Math.round(e.db) + "\t" + limpio(e.nombre)); guardar("fm.txt", s); }
+    static void fm(List<EnFm> l) { List<String> s = new ArrayList<>(); for (EnFm e : l) s.add(e.hz + "\t" + Math.round(e.db) + "\t" + limpio(e.nombre) + "\t" + (e.mio ? "MIO" : "") + "\t" + String.format("%04X", e.pi)); guardar("fm.txt", s); }
 
     static List<Radio> mias() {
         List<Radio> l = new ArrayList<>();
