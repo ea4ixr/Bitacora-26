@@ -8936,8 +8936,21 @@ public class ControlEmisora {
             String txt = txPedidoSend && app.catConectado ? "TX " + Math.max(0, SEND_MAX_SEGUNDOS - (System.currentTimeMillis() - inicioSendMs) / 1000) + " s"
                     : tx ? "TX" : "SEND";
             if (!txt.equals(b.getText())) b.setText(txt);
+            avisarSiTransmiteEnOtra(tx);
         }).start();
         return b;
+    }
+
+    /** 2.78: la FTX-1, transmitiendo por el VFO B, puede decir que está en otra frecuencia. No se sabe si sale por ahí de verdad: que lo mire en su pantalla. */
+    private long avisadaOtra = 0;
+    private void avisarSiTransmiteEnOtra(boolean tx) {
+        long otra = tx && RigDirecto.actual instanceof RigDirecto rd ? rd.transmiteEnOtra() : 0;
+        if (!tx) avisadaOtra = 0;
+        if (otra == 0 || otra == avisadaOtra) return;
+        avisadaOtra = otra;
+        String t = String.format(java.util.Locale.GERMANY, "OJO: al transmitir, la emisora dice que está en %,d y no en %,d. Mira su pantalla.", otra, ultimaFreqCatHz);
+        app.lblEstado.setText(t);
+        VentanaDigitales.avisoDeLaEmisora(t);
     }
 
     private void pulsarSend() {

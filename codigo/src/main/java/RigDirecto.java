@@ -1245,7 +1245,11 @@ final class RigDirecto implements RigCat {
             if (r.startsWith("IF")) { leerIf(r); continue; }
             if (yaesu && r.startsWith("OI")) { if (pf.dosReceptores) leerOiSub(r); else leerOi(r); continue; }   // 2.46; 2.65
             if (yaesu && r.startsWith("AI")) { if (avisando && r.equals("AI0;")) escribir("AI1;"); continue; }   // 2.47
-            if (yaesu && r.length() == 4 && r.startsWith("TX")) tx = r.charAt(2) != '0';
+            if (yaesu && r.length() == 4 && r.startsWith("TX")) {
+                boolean t = r.charAt(2) != '0';
+                if (pf.dosReceptores && t != tx) { if (t && !split && hzOi > 0) freqB = hzOi; otraAlTransmitir = 0; }      // 2.78
+                tx = t;
+            }
             if (avisando && !yaesu) {   // 2.62: los avisos de la TS-870 (lo que no se le ha preguntado)
                 if (r.startsWith("AI")) { if (r.equals("AI0;")) escribir("AI2;"); continue; }
                 if (r.equals("TX;")) tx = true;
@@ -1265,7 +1269,11 @@ final class RigDirecto implements RigCat {
             if (yaesu && dosVfo()) leerDeLosDos(r);       // 2.58
             if (r.startsWith("FB")) {
                 java.util.regex.Matcher mt = java.util.regex.Pattern.compile("^FB(\\d{8,11});$").matcher(r);
-                if (mt.find()) try { long f = Long.parseLong(mt.group(1)); if (avisando && f != freqB && !pf.dosReceptores) pedirEstado(); freqB = f; } catch (NumberFormatException ignored) { }
+                if (mt.find()) try {
+                    long f = Long.parseLong(mt.group(1));
+                    if (pf.dosReceptores && !split && (tx || recienPedidoTx())) { if (tx && vfoB) diceQueTransmiteEn(f); }      // 2.78
+                    else { if (avisando && f != freqB && !pf.dosReceptores) pedirEstado(); freqB = f; }
+                } catch (NumberFormatException ignored) { }
             }
             if (r.startsWith("FA")) {   // 2.25: para el split y el VFO B
                 java.util.regex.Matcher mt = java.util.regex.Pattern.compile("^FA(\\d{8,11});$").matcher(r);
@@ -2123,6 +2131,7 @@ final class RigDirecto implements RigCat {
         try {
             long f = Long.parseLong(r.substring(7, 16));
             if (!split) freqB = f;      // con SPLIT o con una memoria de repetidor, FB es la de transmitir
+            hzOi = f;
             ritOffsetB = Integer.parseInt(r.substring(16, 21).replace("+", ""));
             ritB = r.charAt(21) == '1';
             xitB = r.charAt(22) == '1';
@@ -2130,6 +2139,18 @@ final class RigDirecto implements RigCat {
             memB = r.charAt(24) != '0';
         } catch (RuntimeException ignored) { }
     }
+    // 2.78: FTX-1 transmitiendo por SUB (VFO B), sin SPLIT: a «FB;» puede contestar otra frecuencia, mientras «OI;» sigue diciendo la buena. En el vídeo de
+    // EA7KWF (1-ene-2027), estando en 24.915.000, 145.175.000: la de transmitir del repetidor que tiene en una memoria. Se veían las dos, una detrás de
+    // otra; cambiaba de banda cada vez, se quedaban en blanco la potencia y el ALC, y un contacto de FT8 podía guardarse en 2 m. Mientras transmite vale
+    // OI, y lo que diga FB se avisa: si de verdad sale por ahí, hay que saberlo.
+    private volatile long hzOi = 0, otraAlTransmitir = 0;
+    private void diceQueTransmiteEn(long f) {
+        boolean otra = Math.abs(f - freqB) > 20_000;      // el clarificador llega a 9.995 Hz
+        if (otra && otraAlTransmitir != f) ControlEmisora.registroCat("Transmitiendo por el VFO B: a FB; contesta " + f + " y a OI; " + freqB);
+        otraAlTransmitir = otra ? f : 0;
+    }
+    /** La frecuencia en la que dice que transmite, si no es la que tiene puesta; 0 = todo bien. */
+    long transmiteEnOtra() { return tx ? otraAlTransmitir : 0; }
     private void mirarCambioDeLado(String r) {
         String k = r.substring(0, 2);
         if (!k.equals("FT") && !k.equals("ST") && !k.equals("FR")) return;
@@ -2473,7 +2494,7 @@ final class RigDirecto implements RigCat {
                 String o = ordenModo(v);
                 if (o != null) escribir(dosVfo() && vfoB ? "MD1" + o.substring(3) : o);   // 2.48: al lado que se está usando (2.58: también la FTDX101)
             }
-            case "Tx" -> escribir(v == PM_TX ? "TX1;" : "TX0;");
+            case "Tx" -> { if (pf.dosReceptores) pideTxMs = v == PM_TX ? System.currentTimeMillis() : 0; escribir(v == PM_TX ? "TX1;" : "TX0;"); }
             case "Rit", "Xit" -> {
                 boolean on = v == PM_RITON || v == PM_XITON;
                 if (pf.clarYaesu.equals("CF710")) {   // FT-710: CF000 + RX + TX + 000

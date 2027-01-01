@@ -1393,6 +1393,8 @@ class VentanaDigitales extends JFrame {
         llenarBandas();
     }
     void decir(String t) { lblEstado.setText("  " + t); }
+    /** 2.78: algo que dice la emisora mientras transmite. */
+    static void avisoDeLaEmisora(String t) { if (instancia != null && instancia.isDisplayable()) instancia.decir(t); }
 
     private void cambiarModo(String m) {
         ponerRtty(false);
