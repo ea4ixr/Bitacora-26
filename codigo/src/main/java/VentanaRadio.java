@@ -90,7 +90,7 @@ final class VentanaRadio extends JFrame {
     }
 
     private VentanaRadio(LibroGuardiaUI app) {
-        super("Radio");
+        super(Utilidades.RADIO);
         this.app = app;
         try { setIconImages(app.getIconImages()); } catch (Exception ignored) { }
         // ---- las tablas
@@ -139,7 +139,7 @@ final class VentanaRadio extends JFrame {
         sur.add(pie, BorderLayout.SOUTH);
         todo.add(sur, BorderLayout.SOUTH);
         setContentPane(todo);
-        EstiloB26.ventana(this, "Radio");
+        EstiloB26.ventana(this, Utilidades.RADIO);
         getRootPane().registerKeyboardAction(e -> cerrar(), KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() { @Override public void windowClosing(WindowEvent e) { cerrar(); } });

@@ -8,9 +8,11 @@ final class Via {
     private Via() { }
 
     static final String DIRECTO = "DIRECTO", REPETIDOR = "REPETIDOR", WIRES = "WIRES-X", SATELITE = "SATÉLITE";
-    /** Las que se pueden elegir. */
-    static final String[] MENU = {REPETIDOR, WIRES, SATELITE};
-    /** Todas: las tres últimas solo llegan al importar un ADI de otro programa. */
+    /** Las que se pueden elegir al escribir un contacto. 2.79: con la voz digital; WIRES-X no es un modo: se pregunta dentro de C4FM. */
+    static final String[] MENU = {REPETIDOR, VozDigital.DMR, VozDigital.DSTAR, VozDigital.C4FM, VozDigital.DV, SATELITE};
+    /** 2.79: y las de un contacto ya guardado, con el botón derecho. */
+    static final String[] MENU_TABLA = {REPETIDOR, "INTERNET", SATELITE};
+    /** Todas: ECHOLINK e IRLP solo llegan al importar un ADI de otro programa. 2.79: INTERNET, también con las redes de DMR, D-STAR y C4FM. */
     private static final String[] TIPOS = {REPETIDOR, WIRES, SATELITE, "ECHOLINK", "IRLP", "INTERNET"};
 
     /** Como se guarda: en mayúsculas, sin espacios de más y corta. */

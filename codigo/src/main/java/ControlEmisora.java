@@ -6870,7 +6870,7 @@ public class ControlEmisora {
             botonesBanda.put(b, t);
             gBandas.add(t);
         }
-        JPanel gModos = new JPanel(new FilaPareja(3));   // 2.46: iguales si caben; si no, cada uno lo que necesita (VOZ DIGITAL es el más largo)
+        JPanel gModos = new JPanel(new FilaPareja(3));   // 2.46: iguales si caben; si no, cada uno lo que necesita (BANDA AÉREA es el más largo)
         gModos.setOpaque(false);
         for (String m : new String[]{"LSB", "USB", "CW", "SSB", "AM", "FM"}) {
             JToggleButton t = botonSeleccion(m);
@@ -6901,31 +6901,7 @@ public class ControlEmisora {
         gModos.add(app.btnDigitales);
         app.vigilarProgramaDigitales();
 
-        // VOZ DIGITAL: elige Digital Voice, DMR o D-STAR. Solo se guarda en el log; no se envía nada a la emisora.
-        JButton btnVozDigital = new JButton("VOZ DIGITAL", FLECHA_ABAJO);
-        btnVozDigital.setHorizontalTextPosition(SwingConstants.LEFT);
-        btnVozDigital.setIconTextGap(6);
-        estiloCtrl(btnVozDigital);
-        btnVozDigital.setFont(new Font("Arial", Font.BOLD, 12));
-        btnVozDigital.setMargin(new Insets(3, 1, 3, 1));
-        btnVozDigital.setToolTipText("Digital Voice, DMR, D-STAR o C4FM: se guarda en el log como modo elegido");
-        btnVozDigital.addActionListener(e -> {
-            JPopupMenu menu = new JPopupMenu();
-            JMenuItem dv = new JMenuItem("Digital Voice");
-            dv.addActionListener(x -> elegirModo("DIGITALVOICE"));
-            JMenuItem dmr = new JMenuItem("DMR");
-            dmr.addActionListener(x -> elegirModo("DMR"));
-            JMenuItem ds = new JMenuItem("D-STAR");
-            ds.addActionListener(x -> elegirModo("DSTAR"));
-            JMenuItem c4 = new JMenuItem("C4FM");   // 2.65
-            c4.addActionListener(x -> elegirModo("C4FM"));
-            menu.add(dv);
-            menu.add(dmr);
-            menu.add(ds);
-            menu.add(c4);
-            menu.show(btnVozDigital, 0, btnVozDigital.getHeight());
-        });
-        gModos.add(btnVozDigital);
+        // 2.79: la voz digital (DMR, D-STAR, C4FM) se elige en la lista «Vía» del contacto: ver VozDigital
         // 2.70: SATÉLITES, la última de la fila: la misma ventana que en Utilidades
         JButton btnSatelites = new JButton("SATÉLITES");
         estiloCtrl(btnSatelites);
@@ -6934,18 +6910,14 @@ public class ControlEmisora {
         btnSatelites.setToolTipText("Qué satélites pasan por aquí, hacia dónde apuntar y en qué frecuencia, sus imágenes y las fotos del tiempo");
         btnSatelites.addActionListener(e -> VentanaSatelites.abrir(app));
         gModos.add(btnSatelites);
-        // 2.75: RADIO y AVIONES. En las pantallas pequeñas no caben en esta fila: están en Utilidades
-        JButton btnRadio = new JButton("RADIO"), btnAviones = new JButton("AVIONES");
-        btnRadio.setToolTipText("Las emisoras de radio: la FM, la onda corta y media de otros países y las de internet");
-        btnAviones.setToolTipText("Los aviones que tienes cerca, en el mapa, con los datos de cada uno; y oír a las torres y a los pilotos");
-        btnRadio.addActionListener(e -> VentanaRadio.abrir(app));
-        btnAviones.addActionListener(e -> VentanaAviones.abrir(app));
-        for (JButton b : new JButton[]{btnRadio, btnAviones}) {
-            estiloCtrl(b);
-            b.setFont(new Font("Arial", Font.BOLD, 12));
-            b.setMargin(new Insets(3, 1, 3, 1));
-            gModos.add(b);
-        }
+        // 2.75: AVIONES; 2.79: BANDA AÉREA. RADIO, solo en Utilidades. En las pantallas pequeñas no cabe en esta fila: ahí, está en Utilidades
+        JButton btnAerea = new JButton("BANDA AÉREA");
+        estiloCtrl(btnAerea);
+        btnAerea.setFont(new Font("Arial", Font.BOLD, 12));
+        btnAerea.setMargin(new Insets(3, 1, 3, 1));
+        btnAerea.setToolTipText("La cascada de la banda aérea, para oír a las torres y a los pilotos, y el mapa con los aviones que tienes cerca");
+        btnAerea.addActionListener(e -> VentanaAviones.abrir(app));
+        gModos.add(btnAerea);
 
         JButton bA = botonCtrl("VFO A"), bB = botonCtrl("VFO B"), bIg = botonCtrl("A=B"), bInt = botonCtrl("A↔B");
         btnVfoA = bA;
@@ -7085,7 +7057,6 @@ public class ControlEmisora {
             cbBandaPeq.addActionListener(e -> { if (!sincronizandoPeq && cbBandaPeq.getSelectedItem() != null) elegirBanda((String) cbBandaPeq.getSelectedItem()); });
             cbModoPeq.addActionListener(e -> { if (!sincronizandoPeq && cbModoPeq.getSelectedItem() != null) elegirModo((String) cbModoPeq.getSelectedItem()); });
             gModos.remove(app.btnDigitales);
-            gModos.remove(btnVozDigital);
             gModos.remove(btnSatelites);
             btnSatelites.setPreferredSize(new Dimension(73, 30));
             for (JButton b : new JButton[]{app.btnDigitales, bMem, bAju}) { b.setFont(new Font("Arial", Font.BOLD, 12)); b.setMargin(new Insets(3, 1, 3, 1)); b.setPreferredSize(new Dimension(b == app.btnDigitales ? 70 : b == bMem ? 72 : 77, 30)); }
@@ -9530,7 +9501,7 @@ public class ControlEmisora {
     }
 
     /** Botón de modo: lo pone en el contacto y, con CAT, en la emisora. */
-    private void elegirModo(String modo) {
+    void elegirModo(String modo) {
         if (!comboContiene(app.cbModo, modo)) return;
         app.cbModo.setSelectedItem(modo);
         if (app.catConectado) {

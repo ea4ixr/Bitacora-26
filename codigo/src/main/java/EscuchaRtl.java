@@ -25,7 +25,7 @@ final class EscuchaRtl {
     final String para;
     /** 2.75: quién lo está usando, para decirlo en las demás ventanas. */
     String quien() {
-        return sat != null ? "Satélites" : switch (para) { case SSTV -> "DIGITALES → SSTV"; case CASCADA -> "la cascada"; case RADIO -> "RADIO"; case AVIONES -> "AVIONES"; default -> "la prueba del RTL-SDR"; };
+        return sat != null ? "Satélites" : switch (para) { case SSTV -> "DIGITALES → SSTV"; case CASCADA -> "la cascada"; case RADIO -> Utilidades.RADIO; case AVIONES -> Utilidades.AEREA; default -> "la prueba del RTL-SDR"; };
     }
     /** 2.72: la señal tal cual (I y Q, ReceptorRtl.FS por segundo) y, si hace falta, todo lo que se recoge de una vez. En el hilo del receptor. */
     interface Senal {
@@ -78,6 +78,10 @@ final class EscuchaRtl {
     boolean alDia() { ReceptorRtl r = receptor; return r != null && r.alDia(); }
     /** 2.75: recoger más ancho, para verlo en la cascada. */
     void ancha(boolean si) { if (receptor != null) receptor.ancha(si); }
+    /** 2.79: viéndolo ancho, que el RTL-SDR se quede quieto y se oiga donde se pinche: ver ReceptorRtl. */
+    void quieta(long de, long a) { if (receptor != null) receptor.quieta(de, a); }
+    long medio() { return receptor == null ? 0 : receptor.medio(); }
+    void mover(long medio, long f) { baja = f; if (receptor != null) receptor.mover(medio, f); }
     /** 2.72: otro modo, sin cortar la señal. */
     void otroModo(String m) {
         AudioRtl antes = audio, n = new AudioRtl(m);

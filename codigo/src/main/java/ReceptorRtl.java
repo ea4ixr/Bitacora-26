@@ -76,9 +76,16 @@ final class ReceptorRtl {
     void frecuencia(double nueva) {
         synchronized (sitio) {
             hz = nueva;
+            if (quieta()) {      // 2.79: si cae dentro de lo que ya se recoge, no se mueve nada
+                if (Math.abs(nueva - centro) > ALCANCE || Math.abs(nueva - centro) < JUSTO) { centro = medioPara(nueva); cambiada = true; }
+                else { pasos = pasosPara(nueva); return; }
+                pasos = pasosPara(nueva);
+            } else
             if (Math.abs(nueva + (sinTocar > 0 ? 0 : fuera()) - centro) <= (sinTocar > 0 ? 0 : 40_000)) return;
-            centro = Math.round(nueva) + (sinTocar > 0 ? 0 : fuera());
-            cambiada = true;
+            if (!quieta()) {
+                centro = Math.round(nueva) + (sinTocar > 0 ? 0 : fuera());
+                cambiada = true;
+            }
         }
         sintonizar();
     }
@@ -92,13 +99,62 @@ final class ReceptorRtl {
     private volatile boolean quiereAncha = false, ancha = false;
     void ancha(boolean si) { quiereAncha = si; }
     int captura() { return ancha ? 2 * CAPTURA : CAPTURA; }
-    private int fuera() { return ancha ? FUERA / 2 : FUERA; }
+    private int fuera() { return ancha ? pasos * PASO : FUERA; }
+
+    // ---- 2.79: viendo todo lo que recoge (2,3 MHz), el RTL-SDR se queda quieto y la frecuencia que se oye se mueve dentro, sin cortar el sonido.
+    private static final int PASO = FUERA / 2, VUELTA = 2 * CAPTURA / PASO;
+    /** Hasta dónde se puede oír a cada lado del centro: un poco antes del borde, donde el filtro del RTL-SDR ya quita señal. */
+    static final int ALCANCE = 1_100_000;
+    private volatile long quietaDe = 0, quietaA = 0;
+    /** Cuánto se corre la señal, en pasos de 72 kHz; 1 = como siempre. */
+    private volatile int pasos = 1;
+    private boolean quieta() { return ancha && quietaA > 0; }
+    /** Entre qué frecuencias moverse (lo que se recoge no se sale de ahí); 0 = como siempre, siguiendo a la frecuencia. */
+    void quieta(long de, long a) {
+        synchronized (sitio) {
+            quietaDe = de;
+            quietaA = a;
+            if (a == 0) pasos = 1;
+        }
+    }
+    private long medioPara(double f) { return medioPara(Math.round(f), f); }
+    /** Lo más cerca posible de «medio», sin salirse de la banda ni dejar lo que se oye justo en el centro: ahí el RTL-SDR tiene su raya, y al quitarla se iría la portadora. */
+    private long medioPara(long medio, double f) {
+        long m = Math.max(quietaDe + ALCANCE, Math.min(quietaA - ALCANCE, medio));
+        if (Math.abs(m - f) >= JUSTO) return m;
+        m = Math.round(f) + PASO;
+        return m <= quietaA - ALCANCE ? m : Math.round(f) - PASO;
+    }
+    private static final int JUSTO = 20_000;
+    private int pasosPara(double f) { return (int) Math.round((centro - f) / PASO); }
+    /** La frecuencia del centro de lo que se recoge; 0 = no está quieta. */
+    long medio() { return quieta() ? centro : 0; }
+    /** Recoger en otro sitio, oyendo «f», que tiene que caer dentro. */
+    void mover(long medio, double f) {
+        synchronized (sitio) {
+            hz = f;
+            if (!quieta()) return;
+            centro = medioPara(medio, f);
+            pasos = pasosPara(f);
+            cambiada = true;
+        }
+        sintonizar();
+    }
+    /** En la vuelta que se está mirando: a cuánto del centro está lo que se oye y cuánto se ha corrido la señal. */
+    private double corridoAhora = 0;
+    private int fueraAhora = 0;
+    int fueraAhora() { return fueraAhora; }
     /** Lo que le falta a lo recogido (crudo) para tener justo en el centro la frecuencia pedida. */
-    double corrido() { return hz - (centro - fuera()); }
+    double corrido() { return Thread.currentThread() == hilo ? corridoAhora : hz - (centro - fuera()); }
+    private volatile Thread hilo;
     /** Lo que ya venía de camino está a la velocidad de antes: se tira (unas dos décimas de segundo). */
     private static final int DE_CAMINO = 2 * 262_144;
     private void cambiarAncho(DataInputStream in) throws IOException {
-        synchronized (sitio) { ancha = quiereAncha; centro = Math.round(hz) + fuera(); }
+        synchronized (sitio) {
+            ancha = quiereAncha;
+            pasos = 1;
+            if (quieta()) { centro = medioPara(hz); pasos = pasosPara(hz); } else centro = Math.round(hz) + fuera();
+        }
         orden(0x02, captura());
         sintonizar();
         vaciar(in);
@@ -271,6 +327,8 @@ final class ReceptorRtl {
         byte[] b = null;
         double fase = 0, fi = 0, fq = 0;
         long vueltas = 0, desde = 0, ensanchado = 0;
+        int corre = 0;
+        hilo = Thread.currentThread();
         while (activo) {
             if (quiereAncha != ancha) cambiarAncho(in);
             if (cap != captura()) {      // la primera vez y al cambiar de ancho
@@ -279,7 +337,8 @@ final class ReceptorRtl {
                 D = cap / FS;
                 T = 8 * D;
                 N = MUESTRAS / DIEZMADO * D;
-                P = cap / fuera();
+                P = ancha ? VUELTA : cap / FUERA;
+                corre = 0;
                 h = pasoBajo(T, 125_000.0 / cap);
                 xi = new float[T + N];
                 xq = new float[T + N];
@@ -287,12 +346,17 @@ final class ReceptorRtl {
                 b = new byte[2 * N];
                 c = new float[P];
                 s = new float[P];
-                for (int k = 0; k < P; k++) { c[k] = (float) (Math.cos(2 * Math.PI * k / P) / 127.5); s[k] = (float) (Math.sin(2 * Math.PI * k / P) / 127.5); }
             }
             if (cambiada) { cambiada = false; if (alMomento) vaciar(in); viejas = in.available() + DE_CAMINO; }
             else if (ancha && in.available() > 700_000) oyente.hueco(vaciar(in));      // el ordenador no da abasto: se tira lo viejo, para oír y ver lo de ahora
             in.readFully(b);
             if (viejas > 0) viejas -= b.length;
+            synchronized (sitio) { fueraAhora = fuera(); corridoAhora = hz - (centro - fueraAhora); }      // 2.79: los dos a la vez
+            int v = ancha ? fueraAhora / PASO : 1;
+            if (v != corre || vueltas == 0 || ensanchado == vueltas) {      // 2.79: antes era siempre el mismo
+                corre = v;
+                for (int k = 0; k < P; k++) { double t = 2 * Math.PI * ((long) v * k % P) / P; c[k] = (float) (Math.cos(t) / 127.5); s[k] = (float) (Math.sin(t) / 127.5); }
+            }
             // correr un poco hacia arriba: lo que estaba FUERA por debajo pasa al centro
             long cuadrados = 0, si = 0, sq = 0;
             int topes = 0;

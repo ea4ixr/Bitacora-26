@@ -22,6 +22,8 @@ final class Utilidades {
 
     private static final Map<String, JDialog> abiertas = new HashMap<>();
 
+    static final String RADIO = "Radio FM y Onda Corta", AEREA = "Banda Aérea";      // 2.79
+
     static JMenu crearMenu(LibroGuardiaUI app) {
         JMenu m = new JMenu("Utilidades");
         Object[][] items = {
@@ -32,8 +34,8 @@ final class Utilidades {
                 {"Repetir la llamada CQ", "La emisora llama con tu voz grabada, escucha unos segundos y vuelve a llamar. Vale con cualquier emisora que tenga sonido con el ordenador"},   // 2.58
                 {"Propagación", "Qué bandas están abiertas ahora: señales en directo de PSK Reporter, clúster y previsión"},
                 {"Satélites", "Qué satélites de radioaficionado van a pasar, hacia dónde apuntar la antena y en qué frecuencias. Con una emisora de 2 m y 70 cm, también los sigue"},   // 2.67
-                {"Radio", "Las emisoras de radio: la FM, la onda corta y media de otros países y las de internet"},   // 2.75
-                {"Aviones", "Los aviones que tienes cerca, en el mapa, con los datos de cada uno; y oír a las torres y a los pilotos"},   // 2.75
+                {RADIO, "Las emisoras de radio: la FM, la onda corta y media de otros países y las de internet"},   // 2.75
+                {AEREA, "La cascada de la banda aérea, para oír a las torres y a los pilotos, y el mapa con los aviones que tienes cerca"},   // 2.75
                 null,
                 {"Código Q y RST", "Todo el código Q, cómo se usa, y cómo dar el RST"},
                 {"Alfabeto fonético", "Para deletrear indicativos"},
@@ -45,14 +47,15 @@ final class Utilidades {
                 {"Aprender CW", "Escuchar letras (método Koch), copiar, practicar con tu manipulador y simulador de QSO"}};   // 2.42: antes en Ayuda
         for (Object[] it : items) {
             if (it == null) { m.addSeparator(); continue; }
+            if (it[0] == AEREA && !LibroGuardiaUI.PANTALLA_PEQUENA) continue;      // 2.79: tiene su botón; en las pantallas pequeñas no cabe
             JMenuItem mi = new JMenuItem((String) it[0] + "…");
             mi.setToolTipText((String) it[1]);
             String nombre = (String) it[0];
             if (nombre.equals("Mapa de mis contactos")) mi.addActionListener(e -> MapaContactos.abrir(app));   // 2.42: su propia ventana
             else if (nombre.equals("Repetir la llamada CQ")) mi.addActionListener(e -> app.cat.abrirRepetirCq());
             else if (nombre.equals("Satélites")) mi.addActionListener(e -> VentanaSatelites.abrir(app));
-            else if (nombre.equals("Radio")) mi.addActionListener(e -> VentanaRadio.abrir(app));
-            else if (nombre.equals("Aviones")) mi.addActionListener(e -> VentanaAviones.abrir(app));
+            else if (nombre.equals(RADIO)) mi.addActionListener(e -> VentanaRadio.abrir(app));
+            else if (nombre.equals(AEREA)) mi.addActionListener(e -> VentanaAviones.abrir(app));
             else if (nombre.equals("Aprender CW")) mi.addActionListener(e -> AprenderCw.abrir(app));
             else mi.addActionListener(e -> abrir(app, nombre));
             m.add(mi);

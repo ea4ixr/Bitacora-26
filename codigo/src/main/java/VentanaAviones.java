@@ -15,8 +15,8 @@ import java.util.List;
 final class VentanaAviones extends JFrame {
     private static VentanaAviones abierta;
     private static final Color CLARO = new Color(220, 228, 240), VERDE = new Color(120, 220, 130), NARANJA = new Color(255, 170, 60), TABLA = new Color(17, 24, 36), ROJO = new Color(255, 110, 95);
-    private static final String C_FUENTE = "AVIONES_FUENTE", C_HZ = "AVIONES_HZ", C_AEROPUERTO = "AVIONES_AEROPUERTO", C_VOLUMEN = "AVIONES_VOLUMEN", C_SILENCIO = "AVIONES_SILENCIO", C_ANCHO = "AVIONES_ANCHO", C_CON = "AVIONES_CON";
-    private static final int[] ANCHOS = {10, 20, 50, 100, 200, 400, 800, 1200, 2000};
+    private static final String C_FUENTE = "AVIONES_FUENTE", C_HZ = "AVIONES_HZ", C_AEROPUERTO = "AVIONES_AEROPUERTO", C_VOLUMEN = "AVIONES_VOLUMEN", C_SILENCIO = "AVIONES_SILENCIO", C_CON = "AVIONES_CON";
+    private static final int[] ANCHOS = {10, 20, 50, 100, 200, 400, 800, 1200, 2000, CascadaPropia.ENTERA};
     private static final long DE = 108_000_000L, HASTA = 137_000_000L;
     /** Emisoras que, según su manual, reciben la banda aérea en AM. */
     private static final String OYEN = ".*(FT-991|FTX-1|FT-817|FT-857|FT-897|IC-705|IC-7100|IC-7000|IC-706).*";
@@ -62,6 +62,8 @@ final class VentanaAviones extends JFrame {
     private final JButton oir = new JButton("OÍR"), oirTodas = new JButton("OÍR TODAS"), oirOtra = new JButton("OÍR"), otraVez = new JButton("Probar otra vez"), ajustes = new JButton("RTL-SDR…");
     private final JSlider volumen = new JSlider(0, 100, Math.max(0, Math.min(100, LibroGuardiaUI.ConfigApp.getInt(C_VOLUMEN, 80)))), silencio = new JSlider(0, 25, Math.max(0, Math.min(25, LibroGuardiaUI.ConfigApp.getInt(C_SILENCIO, 8))));
     private final CascadaPropia cascada = new CascadaPropia(ANCHOS, this::pinchar, this::rueda);
+    private final BarraBanda barra = new BarraBanda(DE, HASTA, this::otroTrozo);
+    private final JPanel zonaCascada = hueco(new BorderLayout(0, 4));
     private EscuchaRtl rtl;
     private boolean conEmisora = false, poniendo = false;
     private long hz = ultima();
@@ -79,7 +81,7 @@ final class VentanaAviones extends JFrame {
     }
 
     private VentanaAviones(LibroGuardiaUI app) {
-        super("Aviones");
+        super(Utilidades.AEREA);
         this.app = app;
         try { setIconImages(app.getIconImages()); } catch (Exception ignored) { }
         String[] mia = app.leerDatosOperador(LibroGuardiaUI.operadorActual == null ? "" : LibroGuardiaUI.operadorActual);
@@ -105,9 +107,12 @@ final class VentanaAviones extends JFrame {
         cascada.panel.setPreferredSize(new Dimension(900, EstiloB26.altoPantalla() < 800 ? 124 : 180));
         cascada.panel.setModo("AM");
         cascada.panel.setSoloVer(false, 0);
-        cascada.anchoDe(C_ANCHO, 2000);
-        cascada.panel.setVisible(false);
-        sur.add(cascada.panel, BorderLayout.CENTER);
+        cascada.entera(DE, HASTA);      // 2.79: siempre se abre con todo lo que el RTL-SDR recibe de una vez
+        cascada.panel.ayudaPie = "Pincha en una señal para oírla · Rueda: mover · Ctrl + rueda: acercar o alejar · En la tira de arriba, a otro trozo de la banda";
+        zonaCascada.add(barra, BorderLayout.NORTH);
+        zonaCascada.add(cascada.panel, BorderLayout.CENTER);
+        zonaCascada.setVisible(false);
+        sur.add(zonaCascada, BorderLayout.CENTER);
         estado.setFont(new Font("Arial", Font.BOLD, 13));
         estado.setForeground(CLARO);
         JButton cerrar = new JButton("Cerrar");
@@ -122,18 +127,58 @@ final class VentanaAviones extends JFrame {
         sur.add(pie, BorderLayout.SOUTH);
         todo.add(sur, BorderLayout.SOUTH);
         setContentPane(todo);
-        EstiloB26.ventana(this, "Aviones");
+        EstiloB26.ventana(this, Utilidades.AEREA);
         getRootPane().registerKeyboardAction(e -> { if (elegido != null) elegir(null); else cerrar(); }, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() { @Override public void windowClosing(WindowEvent e) { cerrar(); } });
         int alto = EstiloB26.altoPantalla(), ancho = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds().width;
         setMinimumSize(new Dimension(Math.min(1000, ancho - 10), Math.min(600, alto - 20)));
-        setSize(Math.min(1500, ancho - 20), Math.min(900, alto - 30));
+        setSize(Math.min(1500, ancho - 20), Math.min(980, alto - 30));      // 2.79: más alta, que ahora la cascada sale siempre
         setLocationRelativeTo(app);
         losCercanos(yo);
         ponerFuente();
         reloj.start();
         latido();
+        alAbrir();
+    }
+
+    /** 2.79: la cascada, oyendo ya, sin tener que pulsar nada. Con la antena para ver aviones u oyendo con la emisora, se respeta lo elegido. */
+    private void alAbrir() {
+        if (con.getSelectedIndex() == 1 || conAntena() || ocupado() != null || hz <= 0) return;
+        String no = EscuchaRtl.pega();
+        if (no != null) { decir(no, CLARO); return; }
+        sola = true;
+        oir(hz, nombre);
+    }
+    /** Se ha puesto sola: si no hay RTL-SDR, se dice sin dar la alarma y no se deja el hueco de la cascada. */
+    private boolean sola = false;
+    private void noHay(String porQue) {
+        sola = false;
+        queriaOir = false;
+        if (porQue.contains("No encuentro")) decir("Para ver la cascada y oír a las torres hace falta un RTL-SDR enchufado", CLARO); else fallo = porQue;
+        verCascada(false);
+    }
+    private void verCascada(boolean si) { if (zonaCascada.isVisible() != si) { zonaCascada.setVisible(si); getContentPane().validate(); } }
+    /** Otro trozo de la banda: se sigue oyendo lo mismo si cae dentro; si no, la frecuencia de la lista que esté más cerca del centro. */
+    private void otroTrozo(long medio) {
+        if (rtl == null) return;
+        barre = false;
+        if (cascada.panel.quieta() && rtl.medio() > 0) {
+            long f = hz;
+            if (Math.abs(f - medio) > ReceptorRtl.ALCANCE - 20_000) {
+                f = Math.round(medio / 25_000.0) * 25_000;
+                long d = ReceptorRtl.ALCANCE - 100_000;
+                for (DatosAviones.Frecuencia x : frecuencias) if (Math.abs(x.hz() - medio) < d) { d = Math.abs(x.hz() - medio); f = x.hz(); }
+            }
+            hz = f;
+            nombre = nombreDe(f);
+            LibroGuardiaUI.ConfigApp.put(C_HZ, "" + f);
+            rtl.mover(medio, f);
+            cascada.centro(hz);
+            marcar();
+            tabla.repaint();
+            latido();
+        } else { long f = cercana(medio); oir(f, nombreDe(f)); }
     }
 
     // ------------------------------------------------------------------ cómo está hecha
@@ -465,13 +510,14 @@ final class VentanaAviones extends JFrame {
             if (trafico.fuente().equals(Trafico.ANTENA)) trafico.poner(Trafico.INTERNET);      // un solo RTL-SDR no puede con las dos cosas a la vez
             EscuchaRtl[] x = {null};
             rtl = x[0] = EscuchaRtl.propia(EscuchaRtl.AVIONES, hz, "AM", cascada.senal(), () -> {
-                if (x[0] != null && !x[0].activa() && x[0] == rtl) { fallo = x[0].fin(); rtl = null; barre = false; cascada.de(null); latido(); }
+                if (x[0] != null && !x[0].activa() && x[0] == rtl) { fallo = x[0].fin(); rtl = null; barre = false; cascada.de(null); if (sola) { String q = fallo; fallo = ""; noHay(q); } latido(); }
+                else if (x[0] == rtl && rtl != null && rtl.texto().isEmpty()) sola = false;
             });
             rtl.audio.altavoz(true);
             cascada.de(rtl);
             ponerFuente();
             llegoMs = System.currentTimeMillis();
-            if (!cascada.panel.isVisible()) { cascada.panel.setVisible(true); getContentPane().validate(); }
+            verCascada(true);
         }
         ponerSonido();
         cascada.centro(hz);
@@ -489,7 +535,7 @@ final class VentanaAviones extends JFrame {
         queriaOir = false;
         conEmisora = false;
         soltar();
-        if (cascada.panel.isVisible()) { cascada.panel.setVisible(false); getContentPane().validate(); }
+        verCascada(false);
         ponerFuente();
         tabla.repaint();
         latido();
@@ -519,6 +565,9 @@ final class VentanaAviones extends JFrame {
         double lado = cascada.panel.anchoHz() / 2 + Math.abs(cascada.panel.vista());
         for (DatosAviones.Frecuencia f : frecuencias) if (Math.abs(f.hz() - hz) < lado) m.add(new Object[]{f.hz(), !f.nota().isEmpty() && f.nota().length() < 15 ? f.nota() : f.nombre().replaceFirst("( \\(| · |,).*", "")});
         cascada.marcas(m);
+        List<Long> r = new ArrayList<>();
+        for (DatosAviones.Frecuencia f : frecuencias) r.add(f.hz());
+        barra.ver(hz + Math.round(cascada.panel.vista()), cascada.panel.anchoHz(), hz, r);
     }
 
     // ---- todas, una detrás de otra
@@ -707,7 +756,7 @@ final class VentanaAviones extends JFrame {
         if (rtl != null) {
             cascada.centro(hz);
             if (!rtl.texto().isEmpty()) cascada.panel.setAviso(rtl.texto());
-            cascada.panel.setPie("RTL-SDR · " + cascada.panel.mitad() + (rtl.audio.sinAltavoces() ? " · no se pueden abrir los altavoces: elige otros en «RTL-SDR…»" : ""));
+            cascada.panel.setPie("RTL-SDR · " + (cascada.panel.quieta() ? "2,3 MHz, lo más que recibe de una vez" : cascada.panel.mitad()) + (rtl.audio.sinAltavoces() ? " · no se pueden abrir los altavoces: elige otros en «RTL-SDR…»" : ""));
         }
         if (ya - segundoMs > 1000) segundo(ya);
         // lo que hay que decir

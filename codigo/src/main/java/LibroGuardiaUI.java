@@ -2897,7 +2897,7 @@ public class LibroGuardiaUI extends JFrame {
     record VersionNueva(String version, String url, String sha256, long tamano, String notas) { }
 
     /** Versión del programa. Tiene que ser la misma que APP_VERSION de empaquetar.bat. */
-    static final String VERSION_APP = "2.78";
+    static final String VERSION_APP = "2.79";
 
     /**
      * Pantalla pequeña (portátiles): banda y modo en desplegables, DOWN/UP encima del mando y SEND debajo,
@@ -4551,11 +4551,12 @@ public class LibroGuardiaUI extends JFrame {
                 if (escribiendo) return;
                 txtFreqTx.setText(freqTxSplit != null ? freqTxSplit : freqFormateada);   // 2.25: con split, TX = la del otro VFO
                 txtFreqRx.setText(freqFormateada);
-                if (!modoStr.isEmpty()) {
+                boolean digital = sigueEnDigital(modoStr);      // 2.79
+                if (!modoStr.isEmpty() && !digital) {
                     cbModo.setSelectedItem(modoStr);
                 }
                 detectarBandaPorFrecuencia(fFinal);
-                comprobarCatContraActividad(bandaPorFrecuencia(fFinal), modoStr);
+                comprobarCatContraActividad(bandaPorFrecuencia(fFinal), digital ? String.valueOf(cbModo.getSelectedItem()) : modoStr);
             });
         }
         // CONTROL: estado para la ventana "Control emisora" (si la emisora lo permite)
@@ -7619,13 +7620,15 @@ public class LibroGuardiaUI extends JFrame {
         cbVia.setMaximumRowCount(12);
         EstiloB26.desplegable(cbVia);
         ListCellRenderer<? super String> comoSiempre = cbVia.getRenderer();
-        cbVia.setRenderer((l, v, i, s, f) -> comoSiempre.getListCellRendererComponent(l, i < 0 ? Via.DIRECTO.equals(v) ? v : Via.corta(v) : v, i, s, f));      // cerrado, «REP.» y «SAT.»
+        cbVia.setRenderer((l, v, i, s, f) -> comoSiempre.getListCellRendererComponent(l, i < 0 ? Via.DIRECTO.equals(v) ? v : Via.corta(v.replace("…", "")) : v, i, s, f));      // cerrado, «REP.» y «SAT.»
         cbVia.addActionListener(e -> {
             if (poniendoVia || cbVia.getSelectedItem() == null) return;
             String s = cbVia.getSelectedItem().toString();
+            String cual = s.replace("…", "");
+            if (VozDigital.es(cual)) { SwingUtilities.invokeLater(() -> ponerDigital(cual)); return; }      // 2.79
             if (!s.endsWith("…")) { ponerVia(s); return; }
             SwingUtilities.invokeLater(() -> {
-                String v = pedirVia(s.substring(0, s.length() - 1));
+                String v = pedirVia(cual);
                 if (v == null) refrescarVia(); else ponerVia(v);
             });
         });
@@ -7645,35 +7648,86 @@ public class LibroGuardiaUI extends JFrame {
         String t = Via.paraVer(v);
         PorSatelite p = porSatelite;
         if (p != null && !p.via().equals(t)) porSatelite = null;      // 2.67: ha elegido otra a mano
+        digital.remove(claveVia());
         if (t.isEmpty()) viaElegida.remove(claveVia()); else { viaElegida.put(claveVia(), t); recordarVia(t); }
         refrescarVia();
     }
 
-    /** Deja en la lista DIRECTO, las últimas usadas y las tres que preguntan el nombre, con la que toca elegida. */
+    // ---- 2.79: DMR, D-STAR y C4FM se eligen en la vía: ponen el modo y escriben sus datos en el comentario
+    private final Map<String, VozDigital.Datos> digital = new HashMap<>();
+    /** Lo último que se ha escrito solo en el comentario. */
+    private String comentarioDigital = "";
+    private void ponerDigital(String tipo) {
+        VozDigital.Datos era = digital.get(claveVia()), d = VozDigital.pedir(this, tipo, era != null && era.tipo().equals(tipo) ? era.puesto() : null);
+        if (d == null) { refrescarVia(); return; }
+        porSatelite = null;
+        cat.elegirModo(d.modo());
+        modoAlElegirDigital = null;
+        digital.put(claveVia(), d);
+        if (d.via().isEmpty()) viaElegida.remove(claveVia()); else viaElegida.put(claveVia(), d.via());
+        refrescarVia();
+        escribirDigital(d.comentario());
+    }
+    /** Lo que decía la emisora al elegirlo; null = aún no ha dicho nada. */
+    private String modoAlElegirDigital = null;
+    /** Las emisoras no dicen DMR ni D-STAR (ni C4FM, casi ninguna): mientras siga en el modo en el que estaba, se queda lo elegido en la vía. */
+    private boolean sigueEnDigital(String modoEmisora) {
+        VozDigital.Datos d = digital.get(claveVia());
+        if (d == null || !d.modo().equals(cbModo.getSelectedItem()) || !VozDigital.modo(d.tipo()).equals(d.modo())) return false;
+        if (modoEmisora.equals(d.modo())) { modoAlElegirDigital = ""; return true; }      // esta sí lo dice
+        if (modoAlElegirDigital == null) modoAlElegirDigital = modoEmisora;
+        return modoEmisora.equals(modoAlElegirDigital);
+    }
+    /** Cambia lo que se escribió solo y no toca lo que haya escrito él. */
+    private void escribirDigital(String nuevo) {
+        if (txtComentario == null || nuevo.isEmpty() && comentarioDigital.isEmpty()) return;
+        String t = txtComentario.getText().trim();
+        if (!comentarioDigital.isEmpty() && t.startsWith(comentarioDigital)) t = t.substring(comentarioDigital.length()).replaceFirst("^[ ·]+", "");
+        comentarioDigital = nuevo;
+        txtComentario.setText(nuevo.isEmpty() || t.isEmpty() ? nuevo + t : nuevo + " · " + t);
+        txtComentario.setCaretPosition(0);
+    }
+    /** Ya se ha guardado el contacto: para el siguiente queda la red, el grupo, el repetidor…, pero no el ID ni lo demás del corresponsal. */
+    private void digitalParaElSiguiente() {
+        comentarioDigital = "";
+        VozDigital.Datos d = digital.get(claveVia());
+        if (d == null) return;
+        Map<String, String> x = new HashMap<>(d.puesto());
+        for (String k : new String[]{"ID", "MENSAJE", "LLAMADA"}) x.remove(k);
+        digital.put(claveVia(), new VozDigital.Datos(d.tipo(), d.modo(), d.via(), d.siguiente(), d.siguiente(), x));
+        escribirDigital(d.siguiente());
+    }
+
+    /** Deja en la lista DIRECTO, las últimas usadas y las que preguntan algo, con la que toca elegida. */
     private void refrescarVia() {
         if (cbVia == null) return;
         PorSatelite sat = porSatelite();
         String v = sat != null ? sat.via() : viaElegida.getOrDefault(claveVia(), "");
+        VozDigital.Datos d = sat != null ? null : digital.get(claveVia());      // 2.79
+        boolean voz = d != null && VozDigital.modo(d.tipo()).equals(d.modo());      // por un nodo de FM, se ve la sala o el repetidor
+        boolean sinNombre = List.of(Via.MENU).contains(v);      // 2.79: «REPETIDOR» a secas ya está en la lista, con sus puntos
         List<String> l = new ArrayList<>(List.of(Via.DIRECTO));
         l.addAll(viasRecientes());
-        if (!v.isEmpty() && !l.contains(v)) l.add(1, v);
-        for (String x : Via.MENU) l.add(x + "…");
+        if (!voz && !v.isEmpty() && !sinNombre && !l.contains(v)) l.add(1, v);
+        for (String x : Via.MENU) l.add(x.equals(VozDigital.DV) ? x : x + "…");
         poniendoVia = true;
         cbVia.setModel(new DefaultComboBoxModel<>(l.toArray(new String[0])));
-        cbVia.setSelectedItem(v.isEmpty() ? Via.DIRECTO : v);
+        cbVia.setSelectedItem(voz ? d.tipo().equals(VozDigital.DV) ? d.tipo() : d.tipo() + "…" : v.isEmpty() ? Via.DIRECTO : sinNombre ? v + "…" : v);
         poniendoVia = false;
+        if (d == null && !comentarioDigital.isEmpty()) escribirDigital(""); else if (d != null && !comentarioDigital.equals(d.comentario())) escribirDigital(d.comentario());
         if (sat != null) cbVia.setToolTipText("<html><b>Se va a apuntar así:</b><br>" + sat.decir() + "</html>");
-        else cbVia.setToolTipText("<html>" + (v.isEmpty() ? "" : "<b>" + v + "</b><br>") + "Por dónde es el contacto: directo, por un repetidor, por WiRES-X o por un satélite.<br>"
+        else cbVia.setToolTipText("<html>" + (v.isEmpty() ? "" : "<b>" + v + "</b><br>") + "Por dónde es el contacto: directo, por un repetidor, en DMR, D-STAR o C4FM, o por un satélite.<br>"
                 + "Se queda puesta mientras no cambies de banda ni de modo.</html>");
     }
 
     private static List<String> viasRecientes() {
         List<String> l = new ArrayList<>();
-        for (String x : ConfigApp.get("VIAS_RECIENTES", "").split("\\|")) { String t = Via.paraVer(x); if (!Via.tipo(t).isEmpty() && !l.contains(t)) l.add(t); }
+        for (String x : ConfigApp.get("VIAS_RECIENTES", "").split("\\|")) { String t = Via.paraVer(x); if ((Via.tipo(t).equals(Via.REPETIDOR) || Via.tipo(t).equals(Via.SATELITE)) && !Via.nombre(t).isEmpty() && !l.contains(t)) l.add(t); }      // 2.79: sin nombre salía repetido
         return l;
     }
 
     private static void recordarVia(String v) {
+        if (Via.nombre(v).isEmpty()) return;      // 2.79
         List<String> l = viasRecientes();
         l.remove(v);
         l.add(0, v);
@@ -7686,7 +7740,7 @@ public class LibroGuardiaUI extends JFrame {
         JTextField t = new JTextField(18);
         aplicarFiltroMayusculas(t);
         JPanel p = new JPanel(new BorderLayout(0, 6));
-        p.add(new JLabel(tipo.equals(Via.REPETIDOR) ? "Indicativo o nombre del repetidor:" : tipo.equals(Via.WIRES) ? "Número o nombre del nodo o de la sala:" : "Nombre del satélite (ISS, SO-50, RS-44…):"), BorderLayout.NORTH);
+        p.add(new JLabel(tipo.equals(Via.REPETIDOR) ? "Indicativo o nombre del repetidor:" : tipo.equals("INTERNET") ? "Red, sala o reflector (WIRES-X 21080, BRANDMEISTER…):" : "Nombre del satélite (ISS, SO-50, RS-44…):"), BorderLayout.NORTH);
         p.add(t, BorderLayout.CENTER);
         p.add(new JLabel("Si no lo sabes, déjalo en blanco."), BorderLayout.SOUTH);
         JOptionPane op = new JOptionPane(p, JOptionPane.PLAIN_MESSAGE, JOptionPane.OK_CANCEL_OPTION) {
@@ -7701,7 +7755,8 @@ public class LibroGuardiaUI extends JFrame {
         d.setVisible(true);
         d.dispose();
         if (!Integer.valueOf(JOptionPane.OK_OPTION).equals(op.getValue())) return null;
-        return Via.limpia(tipo + " " + t.getText());
+        String n = Via.limpia(t.getText());
+        return tipo.equals("INTERNET") && Via.tipo(n).equals(Via.WIRES) ? n : Via.limpia(tipo + " " + n);
     }
 
     /** Botón derecho en la tabla: cambiar la vía de los contactos elegidos. */
@@ -7718,7 +7773,7 @@ public class LibroGuardiaUI extends JFrame {
             m.add(i);
         }
         m.addSeparator();
-        for (String x : Via.MENU) {
+        for (String x : Via.MENU_TABLA) {
             JMenuItem i = new JMenuItem(x + "…");
             i.addActionListener(a -> { String r = pedirVia(x); if (r != null) { recordarVia(r); refrescarVia(); marcarVia(r); } });
             m.add(i);
@@ -11556,6 +11611,7 @@ public class LibroGuardiaUI extends JFrame {
         if (txtIndicativo == null) return;
         txtIndicativo.setText("");
         if (txtComentario != null) txtComentario.setText("");
+        digitalParaElSiguiente();      // 2.79
         txtNombre.setText("");
         txtQth.setText("");
         txtGrid.setText("");
@@ -11570,6 +11626,7 @@ public class LibroGuardiaUI extends JFrame {
     private void limpiarFormularioTrasGuardar() {
         txtIndicativo.setText("");
         if (txtComentario != null) txtComentario.setText("");
+        digitalParaElSiguiente();      // 2.79
         txtNombre.setText("");
         txtQth.setText("");
         txtGrid.setText("");
@@ -13202,7 +13259,20 @@ public class LibroGuardiaUI extends JFrame {
         private volatile double vistaSuya = 0;
         double vistaAhora() { return aparte ? vistaSuya : vistaHz; }
         private void verDesde(double v) { if (aparte) vistaSuya = v; else vistaHz = v; }
-        void centrar() { verDesde(0); repaint(); }
+        void centrar() { if (!quieta) verDesde(0); repaint(); }
+        /** 2.79: lo que se ve no se mueve con la frecuencia: es todo lo que recoge el RTL-SDR de una vez, y dentro se oye donde se pinche. */
+        private volatile boolean quieta = false;
+        void quieta(boolean si) { quieta = si; if (!si) verDesde(0); }
+        boolean quieta() { return quieta; }
+        /** «medio»: la frecuencia que queda en el centro del dibujo. */
+        void setCentroQuieto(long hz, long medio) {
+            long antes = centroHz + Math.round(vistaAhora());
+            if (hz == centroHz && medio == antes) return;
+            if (centroHz > 0 && Math.abs(medio - antes) > 20_000) cambioCentroNs = System.nanoTime();
+            centroHz = hz;
+            verDesde(medio - hz);
+            repaint();
+        }
         /** Lo que se dice a la derecha del pie; null = lo de siempre. */
         String ayudaPie;
         /** Rayas con su nombre encima de la cascada (emisoras, frecuencias de torre): {hercios, texto}. */
@@ -13266,7 +13336,7 @@ public class LibroGuardiaUI extends JFrame {
                 @Override public void mousePressed(MouseEvent e) {
                     if (aparte || e.getY() < getHeight() - 6) {
                         if (barrido != null && barrido.seVe()) return;
-                        if (SwingUtilities.isLeftMouseButton(e) && ventanaAudio == null) {   // con el audio no hay nada más que ver a los lados
+                        if (SwingUtilities.isLeftMouseButton(e) && ventanaAudio == null && !quieta) {   // con el audio no hay nada más que ver a los lados
                             arrastrandoVista = true;
                             seMovioVista = false;
                             xInicioVista = e.getX();
@@ -13317,7 +13387,7 @@ public class LibroGuardiaUI extends JFrame {
                     if (!SwingUtilities.isLeftMouseButton(e) || centroHz <= 0 || alPinchar == null) return;
                     if (seMovioVista) { seMovioVista = false; return; }   // ha sido un arrastre, no un clic
                     long hz = hzEnX(e.getX());
-                    verDesde(0);   // al elegir una señal, la cascada se vuelve a centrar en la emisora
+                    if (!quieta) verDesde(0);   // al elegir una señal, la cascada se vuelve a centrar en la emisora
                     alPinchar.accept(Math.round(hz / 10.0) * 10);   // a 10 Hz
                 }
             };
